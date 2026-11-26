@@ -47,7 +47,22 @@ const jwksFor = (publicKeyPem: string, kid: string, alg: string): { keys: object
     keys: [{ ...(crypto.createPublicKey(publicKeyPem).export({ format: 'jwk' }) as Record<string, unknown>), alg, use: 'sig', kid }]
 });
 
-export const buildInternalJwks = (): { keys: object[] } => jwksFor(internalKey.publicKey, INTERNAL_KID, 'ES256');
+/** The `kid` tenant-service itself puts on the tokens it mints: the key's RFC 7638 thumbprint (InternalTokenService). */
+function thumbprintKid(publicKeyPem: string): string {
+    const { crv, kty, x, y } = crypto.createPublicKey(publicKeyPem).export({ format: 'jwk' }) as Record<string, string>;
+    return crypto.createHash('sha256').update(JSON.stringify({ crv, kty, x, y })).digest('base64url');
+}
+
+/**
+ * The same key under both `kid`s: the tests' own tokens use INTERNAL_KID, the tokens the app mints in an exchange use
+ * the thumbprint, and every service must verify both.
+ */
+export const buildInternalJwks = (): { keys: object[] } => ({
+    keys: [
+        ...jwksFor(internalKey.publicKey, INTERNAL_KID, 'ES256').keys,
+        ...jwksFor(internalKey.publicKey, thumbprintKid(internalKey.publicKey), 'ES256').keys
+    ]
+});
 export const buildHydraJwks = (): { keys: object[] } => jwksFor(hydraKey.publicKey, HYDRA_KID, 'RS256');
 
 // ─── Token factories ──────────────────────────────────────────────────────────

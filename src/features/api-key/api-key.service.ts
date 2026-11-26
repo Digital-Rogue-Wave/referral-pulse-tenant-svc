@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma-gen/generated/client';
-import { createHmac, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes } from 'crypto';
 
 import { DatabaseService } from '@app/database/database.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
@@ -30,7 +30,7 @@ import {
 } from '@domains/api-key';
 import { PlanLimitService } from '@app/features/billing/plan-limit.service';
 
-/** DB Model §3 Redis `apikey:{key_prefix}:{key_hash8}` — 300 s, dropped on revoke and rotate. */
+/** v5.2 DB Model §3 Redis `apikey:{key_hash}` — 300 s, dropped on revoke and rotate. */
 const KEY_CACHE_TTL_SECONDS = 300;
 /** `last_used_at` is written at most this often per key, instead of on every request. */
 const LAST_USED_WRITE_INTERVAL_SECONDS = 60;
@@ -47,13 +47,17 @@ export interface ResolvedApiKey {
 /**
  * API keys for ingestion and the SDK (API Contract §2 — keys never reach configuration endpoints).
  *
- * The stored hash is HMAC-SHA256 with a server-side pepper: a 256-bit random key needs no slow hash,
- * and a deterministic hash makes validation a single indexed lookup with a cache that revocation can
- * clear. The raw key is returned once, at creation or rotation, and never stored.
+ * The stored hash is the SHA-256 of the full key (v5.2 DB Model §3): a 256-bit random key needs no slow hash, and a
+ * deterministic hash makes validation a single indexed lookup — here and in Event Ingestion's edge copy — with a cache
+ * that revocation can clear. The raw key is returned once, at creation or rotation, and never stored.
+ *
+ * Keys issued before v5.2 were stored as HMAC-SHA256 with `API_KEY_HASH_PEPPER`. Since the raw key is never kept, such
+ * a row is moved to SHA-256 the first time its key is presented; until then the peppered hash finds it.
  */
 @Injectable()
 export class ApiKeyService {
-    private readonly pepper: string;
+    /** Only to find keys issued before v5.2 (see the class comment). */
+    private readonly legacyPepper: string;
 
     constructor(
         private readonly prisma: DatabaseService,
@@ -66,7 +70,7 @@ export class ApiKeyService {
         configService: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(ApiKeyService.name);
-        this.pepper = configService.getOrThrow('tokenIssuer.apiKeyHashPepper', { infer: true });
+        this.legacyPepper = configService.getOrThrow('tokenIssuer.apiKeyHashPepper', { infer: true });
     }
 
     /** Tenant-scoped ApiKey delegate */
@@ -225,9 +229,9 @@ export class ApiKeyService {
      */
     async validateKey(rawKey: string): Promise<ResolvedApiKey | null> {
         const keyHash = this.hash(rawKey);
-        const cacheKey = this.cacheKey(rawKey.slice(-4), keyHash);
+        const cacheKey = this.cacheKey(keyHash);
         const cached = await this.redis.get<ResolvedApiKey & { expiresAt: string | null }>(cacheKey, { tenantScoped: false });
-        const resolved = cached ?? (await this.loadActive(keyHash, cacheKey));
+        const resolved = cached ?? (await this.loadActive(rawKey, keyHash, cacheKey));
         if (!resolved || (resolved.expiresAt && new Date(resolved.expiresAt).getTime() <= Date.now())) {
             return null;
         }
@@ -236,18 +240,32 @@ export class ApiKeyService {
         return { id: resolved.id, tenantId: resolved.tenantId, keyType: resolved.keyType };
     }
 
-    private async loadActive(keyHash: string, cacheKey: string): Promise<(ResolvedApiKey & { expiresAt: string | null }) | null> {
-        // Privileged read: the key is what tells us the tenant (v5.2 DB Model §0.8).
-        const row = await this.privileged.apiKey.findUnique({
-            where: { keyHash },
-            select: { id: true, tenantId: true, keyType: true, expiresAt: true, revokedAt: true, deletedAt: true }
-        });
+    private async loadActive(rawKey: string, keyHash: string, cacheKey: string): Promise<(ResolvedApiKey & { expiresAt: string | null }) | null> {
+        const row = (await this.findByHash(keyHash)) ?? (await this.upgradeLegacy(rawKey, keyHash));
         if (!row || row.revokedAt || row.deletedAt) {
             return null;
         }
         const resolved = { id: row.id, tenantId: row.tenantId, keyType: row.keyType, expiresAt: row.expiresAt?.toISOString() ?? null };
         await this.redis.set(cacheKey, resolved, { tenantScoped: false, ttl: KEY_CACHE_TTL_SECONDS });
         return resolved;
+    }
+
+    private findByHash(keyHash: string) {
+        // Privileged read: the key is what tells us the tenant (v5.2 DB Model §0.8).
+        return this.privileged.apiKey.findUnique({
+            where: { keyHash },
+            select: { id: true, tenantId: true, keyType: true, expiresAt: true, revokedAt: true, deletedAt: true }
+        });
+    }
+
+    /** A key issued before v5.2: found by its peppered hash and, if still live, moved to the SHA-256 one. */
+    private async upgradeLegacy(rawKey: string, keyHash: string) {
+        const row = await this.findByHash(this.legacyHash(rawKey));
+        if (row && !row.revokedAt && !row.deletedAt) {
+            await this.privileged.apiKey.update({ where: { id: row.id }, data: { keyHash } });
+            this.logger.log('API key hash moved to SHA-256', { apiKeyId: row.id });
+        }
+        return row;
     }
 
     /** `last_used_at` at most once a minute per key — validation runs on every ingestion request. */
@@ -261,7 +279,8 @@ export class ApiKeyService {
     }
 
     private async forget(key: ApiKeyProps): Promise<void> {
-        await this.redis.del(this.cacheKey(key.keyPrefix, key.keyHash), false);
+        // Only a SHA-256 row is ever cached: a legacy row is upgraded before its first cache write.
+        await this.redis.del(this.cacheKey(key.keyHash), false);
     }
 
     /** A key that can still be changed: not revoked (a revoked key answers 409, it still exists). */
@@ -301,10 +320,14 @@ export class ApiKeyService {
     }
 
     private hash(rawKey: string): string {
-        return createHmac('sha256', this.pepper).update(rawKey, 'utf8').digest('hex');
+        return createHash('sha256').update(rawKey, 'utf8').digest('hex');
     }
 
-    private cacheKey(keyPrefix: string, keyHash: string): string {
-        return `apikey:${keyPrefix}:${keyHash.slice(0, 8)}`;
+    private legacyHash(rawKey: string): string {
+        return createHmac('sha256', this.legacyPepper).update(rawKey, 'utf8').digest('hex');
+    }
+
+    private cacheKey(keyHash: string): string {
+        return `apikey:${keyHash}`;
     }
 }
