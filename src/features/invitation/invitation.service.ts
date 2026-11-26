@@ -101,6 +101,7 @@ export class InvitationService {
                 expiresAt
             }
         })) as InvitationProps;
+        await this.usersService.addInvited(tx, { tenantId: params.tenantId, email: params.email, role: params.role });
         // The invitation email needs the raw token, so this in-process event carries it; it is never published.
         this.txEventEmitter.emitAfterCommit(
             'invitation.created',
@@ -169,7 +170,10 @@ export class InvitationService {
             throw new NotFoundException(`Invitation with ID ${id} not found`);
         }
 
-        await this.invitation.update({ where: { id }, data: { status: InvitationStatusEnum.REVOKED } });
+        await this.prisma.$transaction(async (tx) => {
+            await tx.invitation.update({ where: { id }, data: { status: InvitationStatusEnum.REVOKED } });
+            await this.usersService.removeInvited(tx, existing.tenantId, existing.email);
+        });
         this.logger.log(`Invitation revoked: ${id}`, { invitationId: id, revokedBy: actingUserId });
     }
 

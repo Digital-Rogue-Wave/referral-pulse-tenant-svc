@@ -84,5 +84,5 @@ Then('a Keto {string} effect is queued for that member', async function (operati
 Then('{string} is on the audit trail for that member', async function (action: string) {
     const rows = await fixturesPrisma.auditLog.findMany({ where: { tenantId: theCompany().tenantId, action, targetId: memberId } });
     assert.strictEqual(rows.length, 1, `audit rows for ${action}: ${rows.length}`);
-    assert.strictEqual(rows[0]!.actorUserId, theCompany().ownerUserId);
+    assert.strictEqual(rows[0]!.actor, `user:${theCompany().ownerUserId}`);
 });

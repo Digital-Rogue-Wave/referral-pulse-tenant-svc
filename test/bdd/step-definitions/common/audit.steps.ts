@@ -47,7 +47,7 @@ Given('that company has an audit row', async function () {
         data: {
             id: probeId,
             tenantId: theCompany().tenantId,
-            actorUserId: 'system',
+            actor: 'service:tenant-svc',
             action: PROBE_ACTION,
             reason: 'original',
             occurredAt: new Date()
@@ -71,7 +71,7 @@ Then(
     "that row is by the Owner, from currency {string} to {string}, with the response's request id",
     async function (this: BddWorldInterface, from: string, to: string) {
         const [row] = await rowsOf('tenant_setting.updated');
-        assert.strictEqual(row!.actorUserId, theCompany().ownerUserId);
+        assert.strictEqual(row!.actor, `user:${theCompany().ownerUserId}`);
         assert.deepStrictEqual(row!.before, { currencyCode: from });
         assert.deepStrictEqual(row!.after, { currencyCode: to });
         const requestId = this.response?.headers['x-request-id'] as string | undefined;

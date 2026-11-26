@@ -22,7 +22,7 @@ const ADMIN_TENANT_ID = 'default-tenant';
 /** The tenant the last successful creation returned; one per scenario. */
 let createdTenant: { id: string; slug: string } | null = null;
 /** Tenants created through the Ory sign-up hook in this scenario, in order. */
-let signedUp: { tenantCreated: boolean; tenantId: string | null }[] = [];
+let signedUp: { status: number; tenantCreated: boolean; tenantId: string | null }[] = [];
 
 async function removeProvisionedTenants(): Promise<void> {
     const tenants = await fixturesPrisma.tenant.findMany({ where: { slug: { startsWith: SLUG_PREFIX } }, select: { id: true } });
@@ -92,26 +92,37 @@ Given('{string} is signed in with the Ory identity {string}', function (this: Bd
 
 // ─── When ────────────────────────────────────────────────────────────────────
 
-When('I create the tenant {string} for the owner {string}', async function (this: BddWorldInterface, name: string, ownerEmail: string) {
-    await postTenant(this, { name, slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`, owner_email: ownerEmail });
-});
+When(
+    /^I create the tenant "([^"]+)" in "([A-Z]{2})" for the owner "([^"]+)"$/,
+    async function (this: BddWorldInterface, name: string, country: string, ownerEmail: string) {
+        await postTenant(this, { name, slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`, owner_email: ownerEmail, billing_country: country });
+    }
+);
 
 When('I create another tenant with the same slug for the owner {string}', async function (this: BddWorldInterface, ownerEmail: string) {
     const taken = newTenant().slug;
-    await postTenant(this, { name: 'Acme Again', slug: taken, owner_email: ownerEmail });
+    await postTenant(this, { name: 'Acme Again', slug: taken, owner_email: ownerEmail, billing_country: 'DE' });
 });
 
-When(/^(?:a|another) company named "([^"]+)" signs up through the Ory sign-up hook$/, async function (this: BddWorldInterface, name: string) {
-    // The run id keeps the name unique per run, so a leftover tenant from an earlier run never collides.
-    const company = `${name} ${RUN_ID}`;
-    const identityId = `kratos-bdd-prov-${randomUUID()}`;
-    const response = await this.agent()
-        .post('/api/v1/webhook/ory/signup')
-        .set('x-ory-api-key', String(process.env['ORY_WEBHOOK_API_KEY']))
-        .send({ identity: { id: identityId, traits: { email: `${identityId}@acme.com`, tenantName: company } } });
-    const body = response.body as { tenant_created?: boolean; tenant_id?: string };
-    signedUp.push({ tenantCreated: response.status === 201 && body.tenant_created === true, tenantId: body.tenant_id ?? null });
-});
+When(
+    /^(?:a|another) company named "([^"]+)" signs up through the Ory sign-up hook( without a country)?$/,
+    async function (this: BddWorldInterface, name: string, withoutCountry?: string) {
+        // The run id keeps the name unique per run, so a leftover tenant from an earlier run never collides.
+        const company = `${name} ${RUN_ID}`;
+        const identityId = `kratos-bdd-prov-${randomUUID()}`;
+        const traits = { email: `${identityId}@acme.com`, tenantName: company, ...(withoutCountry ? {} : { company: { country: 'fr' } }) };
+        const response = await this.agent()
+            .post('/api/v1/webhook/ory/signup')
+            .set('x-ory-api-key', String(process.env['ORY_WEBHOOK_API_KEY']))
+            .send({ identity: { id: identityId, traits } });
+        const body = response.body as { tenant_created?: boolean; tenant_id?: string };
+        signedUp.push({
+            status: response.status,
+            tenantCreated: response.status === 201 && body.tenant_created === true,
+            tenantId: body.tenant_id ?? null
+        });
+    }
+);
 
 // ─── Then ────────────────────────────────────────────────────────────────────
 
@@ -158,9 +169,48 @@ Then("the second tenant's slug is the first one's plus a 6-character suffix", as
     assert.strictEqual(second!.slug, `${first!.slug}-${second!.id.slice(-6).toLowerCase()}`);
 });
 
-Then('the new tenant has no members yet', async function () {
-    const members = await fixturesPrisma.user.count({ where: { tenantId: newTenant().id } });
-    assert.strictEqual(members, 0);
+Then(
+    /^the new tenant row is on plan "([a-z]+)" in "([A-Z]{2})", region "([a-z0-9-]+)", retention (\d+) months and "([a-z_]+)"$/,
+    async function (plan: string, country: string, region: string, retention: string, verification: string) {
+        const row = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id } });
+        assert.deepStrictEqual(
+            {
+                plan: row.plan,
+                billingCountry: row.billingCountry,
+                dataRegion: row.dataRegion,
+                retentionMonths: row.retentionMonths,
+                verificationStatus: row.verificationStatus
+            },
+            { plan, billingCountry: country, dataRegion: region, retentionMonths: Number(retention), verificationStatus: verification }
+        );
+    }
+);
+
+Then('the new tenant has exactly one user: an invited {string} {string} with no Ory identity', async function (role: string, email: string) {
+    const users = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
+    assert.strictEqual(users.length, 1, `Expected one user, found ${users.length}`);
+    assert.deepStrictEqual(
+        { email: users[0]!.email, role: users[0]!.role, status: users[0]!.status, kratosIdentityId: users[0]!.kratosIdentityId },
+        { email, role, status: 'invited', kratosIdentityId: null }
+    );
+});
+
+Then(
+    /^"tenant\.created" is queued exactly once for the new tenant, keyed on its id, with plan "([a-z]+)" and billing country "([A-Z]{2})"$/,
+    async function (plan: string, country: string) {
+        const rows = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
+        assert.strictEqual(rows.length, 1, `Expected one tenant.created outbox row, found ${rows.length}`);
+        const row = rows[0] as unknown as { externalId: string; payload: { properties?: Record<string, unknown> } };
+        assert.strictEqual(row.externalId, `tenant.created:${newTenant().id}`);
+        assert.strictEqual(row.payload.properties?.['plan'], plan);
+        assert.strictEqual(row.payload.properties?.['billing_country'], country);
+    }
+);
+
+Then('the sign-up was refused with status {int}', function (status: number) {
+    assert.strictEqual(signedUp.length, 1);
+    assert.strictEqual(signedUp[0]!.status, status);
+    assert.strictEqual(signedUp[0]!.tenantId, null);
 });
 
 Then('the new tenant has exactly one pending {string} invitation for {string}', async function (role: string, email: string) {
@@ -179,13 +229,14 @@ Then('{string} is queued in the outbox for the new tenant', async function (even
 Then('the creation of the new tenant is audit-logged with the Super Admin as actor', async function () {
     const rows = await fixturesPrisma.auditLog.findMany({ where: { tenantId: newTenant().id, action: 'tenant.created' } });
     assert.strictEqual(rows.length, 1, `Expected one tenant.created audit row, found ${rows.length}`);
-    assert.strictEqual(rows[0]!.actorUserId, `staff:${BDD_STAFF_IDENTITY}`);
+    assert.strictEqual(rows[0]!.actor, `super_admin:${BDD_STAFF_IDENTITY}`);
 });
 
-Then('{string} is the {string} of the new tenant', async function (email: string, role: string) {
-    const member = await fixturesPrisma.user.findFirst({ where: { tenantId: newTenant().id, email, deletedAt: null } });
-    assert.ok(member, `${email} is not a member of the new tenant`);
-    assert.strictEqual(member.role, role);
+Then('{string} is the active {string} of the new tenant and still its only user', async function (email: string, role: string) {
+    const users = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id, deletedAt: null } });
+    assert.strictEqual(users.length, 1, `Expected the invited row to be activated, found ${users.length} users`);
+    assert.deepStrictEqual({ email: users[0]!.email, role: users[0]!.role, status: users[0]!.status }, { email, role, status: 'active' });
+    assert.ok(users[0]!.kratosIdentityId, 'The Ory identity was not linked on acceptance');
 });
 
 Then('no invitation exists for {string}', async function (email: string) {

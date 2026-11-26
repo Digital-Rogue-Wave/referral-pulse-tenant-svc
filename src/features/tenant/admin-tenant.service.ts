@@ -33,7 +33,14 @@ export class AdminTenantService {
         const slug = await this.tenants.freeSlug(dto.name, id, dto.slug);
 
         const { tenant, invitation } = await this.prisma.$transaction(async (tx) => {
-            const inserted = await this.tenants.insertTenant(tx, { id, name: dto.name, slug, ownerIdentityId: null, actingUserId: adminUserId });
+            const inserted = await this.tenants.insertTenant(tx, {
+                id,
+                name: dto.name,
+                slug,
+                billingCountry: dto.billingCountry,
+                ownerIdentityId: null,
+                actingUserId: adminUserId
+            });
             const ownerInvitation = await this.invitations.issue(tx, {
                 tenantId: id,
                 email: dto.ownerEmail,

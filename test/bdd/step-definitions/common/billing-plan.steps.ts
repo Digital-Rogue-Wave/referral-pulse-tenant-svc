@@ -60,7 +60,12 @@ Given('a company has signed itself up for billing', async function (this: BddWor
     const response = await this.agent()
         .post('/api/v1/webhook/ory/signup')
         .set('x-ory-api-key', String(process.env['ORY_WEBHOOK_API_KEY']))
-        .send({ identity: { id: identityId, traits: { email: `${identityId}@acme.com`, tenantName: `bdd-bp ${randomUUID().slice(0, 8)}` } } });
+        .send({
+            identity: {
+                id: identityId,
+                traits: { email: `${identityId}@acme.com`, tenantName: `bdd-bp ${randomUUID().slice(0, 8)}`, company: { country: 'DE' } }
+            }
+        });
     assert.strictEqual(response.status, 201, `Sign-up failed: ${JSON.stringify(response.body)}`);
     const tenantId = (response.body as { tenant_id: string }).tenant_id;
     const owner = await fixturesPrisma.user.findFirstOrThrow({ where: { tenantId, kratosIdentityId: identityId }, select: { id: true } });

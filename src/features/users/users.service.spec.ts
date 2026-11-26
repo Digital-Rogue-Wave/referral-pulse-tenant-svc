@@ -48,7 +48,7 @@ describe('UsersService — tenant membership', () => {
     let planLimits: MockProxy<PlanLimitService>;
     let rows: Map<string, Row>;
     let tx: {
-        user: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
+        user: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
         role: { findUnique: jest.Mock };
         userRole: { deleteMany: jest.Mock; create: jest.Mock };
     };
@@ -66,6 +66,8 @@ describe('UsersService — tenant membership', () => {
                     async ({ where }: { where: { kratosIdentityId: string } }) =>
                         [...rows.values()].find((r) => r.kratosIdentityId === where.kratosIdentityId) ?? null
                 ),
+                // No invited row unless a test puts one there.
+                findFirst: jest.fn().mockResolvedValue(null),
                 create: jest.fn(async ({ data }: { data: Omit<Row, 'id' | 'deletedAt'> }) => ({ id: 'new-user', deletedAt: null, ...data })),
                 update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => ({ ...rows.get(where.id)!, ...data })),
                 delete: jest.fn()
@@ -120,6 +122,48 @@ describe('UsersService — tenant membership', () => {
                 'user.registered',
                 expect.objectContaining({ tenantId: TENANT, role: RoleEnum.OWNER })
             );
+        });
+    });
+
+    describe('given an invitation (v5.2 DB Model users.status)', () => {
+        it('then the invitee is written as an invited user with no Ory identity and no role projection', async () => {
+            tx.user.findFirst.mockResolvedValueOnce(null);
+
+            await service.addInvited(tx as never, { tenantId: TENANT, email: 'Bob@Acme.io', role: RoleEnum.OWNER });
+
+            expect(tx.user.create).toHaveBeenCalledWith({
+                data: { tenantId: TENANT, email: 'Bob@Acme.io', emailHash: hashEmail('bob@acme.io'), role: RoleEnum.OWNER, status: 'invited' }
+            });
+            expect(tx.userRole.create).not.toHaveBeenCalled();
+            expect(events.emitAfterCommit).not.toHaveBeenCalled();
+        });
+
+        it('then an address that is already an active member is refused', async () => {
+            tx.user.findFirst.mockResolvedValueOnce({ id: 'u-active', status: 'active', deletedAt: null });
+
+            await expect(service.addInvited(tx as never, { tenantId: TENANT, email: 'bob@acme.io', role: RoleEnum.OPERATOR })).rejects.toMatchObject({
+                status: 409
+            });
+        });
+
+        it('then accepting activates the invited row instead of creating a second user', async () => {
+            seed({ id: 'u-invited', tenantId: TENANT, kratosIdentityId: null, role: RoleEnum.OWNER, deletedAt: null } as never);
+            tx.user.findFirst.mockResolvedValueOnce({ id: 'u-invited' });
+
+            await service.joinByInvitation(
+                tx as never,
+                TENANT,
+                { identityId: 'kratos-bob', email: 'bob@acme.io', name: 'Bob' },
+                RoleEnum.OWNER,
+                null
+            );
+
+            expect(tx.user.create).not.toHaveBeenCalled();
+            expect(tx.user.update).toHaveBeenCalledWith({
+                where: { id: 'u-invited' },
+                data: expect.objectContaining({ kratosIdentityId: 'kratos-bob', status: 'active', role: RoleEnum.OWNER })
+            });
+            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.registered', expect.objectContaining({ tenantId: TENANT }));
         });
     });
 

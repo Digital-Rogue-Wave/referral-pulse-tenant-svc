@@ -78,7 +78,9 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 trial_started_at: iso(e.trialStartedAt),
                 trial_ends_at: iso(e.trialEndsAt),
                 data_region: e.residency?.dataRegion ?? null,
-                retention_months: e.residency?.retentionMonths ?? null
+                retention_months: e.residency?.retentionMonths ?? null,
+                plan: e.account?.plan ?? null,
+                billing_country: e.account?.billingCountry ?? null
             }
         }
     ],

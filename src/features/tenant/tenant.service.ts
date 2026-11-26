@@ -119,7 +119,7 @@ export class TenantService {
         return tenantResponseMapper.toResponse(tenant) as TenantProfileResponse;
     }
 
-    /** `GET /v1/tenant` (v5.2 API §3.17): the tenant record, with the plan from its billing row (Free until it has one). */
+    /** `GET /v1/tenant` (v5.2 API §3.17): the tenant record; `plan` is the row's own, kept in step by the billing webhook. */
     async getRecord(): Promise<TenantRecordResponse> {
         const tenantId = this.tenantContext.getTenantId()!;
         const tenant = await this.prisma.tenant.findFirst({
@@ -132,14 +132,13 @@ export class TenantService {
                 billingCountry: true,
                 retentionMonths: true,
                 dataRegion: true,
-                billing: { select: { plan: true } }
+                plan: true
             }
         });
         if (!tenant) {
             throw new NotFoundException(`Tenant ${tenantId} not found`);
         }
-        const { billing, ...record } = tenant;
-        return { ...record, plan: billing?.plan ?? BillingPlanEnum.FREE };
+        return tenant;
     }
 
     /**
@@ -183,7 +182,7 @@ export class TenantService {
      * gets a 409 (`'conflict'`).
      */
     async create(
-        data: Pick<CreateTenantDto, 'name'> & { slug?: string },
+        data: Pick<CreateTenantDto, 'name' | 'billingCountry'> & { slug?: string },
         owner: MemberIdentity,
         options: { file?: Express.Multer.File | Express.MulterS3.File; onExisting: 'return' | 'conflict' }
     ): Promise<TenantResponse> {
@@ -207,6 +206,7 @@ export class TenantService {
                 id,
                 name: data.name,
                 slug,
+                billingCountry: data.billingCountry,
                 imageId,
                 ownerIdentityId: owner.identityId
             });
@@ -252,7 +252,15 @@ export class TenantService {
      */
     async insertTenant(
         tx: Prisma.TransactionClient,
-        params: { id: string; name: string; slug: string; imageId?: string; ownerIdentityId: string | null; actingUserId?: string }
+        params: {
+            id: string;
+            name: string;
+            slug: string;
+            billingCountry: string;
+            imageId?: string;
+            ownerIdentityId: string | null;
+            actingUserId?: string;
+        }
     ): Promise<{ tenant: Tenant }> {
         const trialStartedAt = this.dateService.nowMoment().toDate();
         const trialEndsAt = this.dateService.nowMoment().add(TRIAL_PERIOD_DAYS, 'days').toDate();
@@ -261,6 +269,7 @@ export class TenantService {
                 id: params.id,
                 name: params.name,
                 slug: params.slug,
+                billingCountry: params.billingCountry.toUpperCase(),
                 imageId: params.imageId ?? null,
                 status: TenantStatus.ACTIVE,
                 verificationStatus: VerificationStatus.UNVERIFIED,
@@ -292,7 +301,8 @@ export class TenantService {
                 {
                     dataRegion: created.dataRegion,
                     retentionMonths: created.retentionMonths
-                }
+                },
+                { plan: created.plan, billingCountry: created.billingCountry }
             )
         );
         return { tenant: created };
@@ -301,7 +311,7 @@ export class TenantService {
     /** Self-service tenant creation by a signed-in identity that has no tenant yet. */
     async createForIdentity(
         identityId: string,
-        data: Pick<CreateTenantDto, 'name' | 'slug'>,
+        data: Pick<CreateTenantDto, 'name' | 'slug' | 'billingCountry'>,
         file?: Express.Multer.File | Express.MulterS3.File
     ): Promise<TenantResponse> {
         const owner = await this.usersService.identityOf(identityId);

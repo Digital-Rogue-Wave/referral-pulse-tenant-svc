@@ -19,7 +19,7 @@ Feature: Super Admin company verification decisions (US1.6.2)
     Then the response status should be 200
     And the company's verification reads "verified"
     And "tenant.verified" is in the outbox with status "verified" decided by "staff:kratos-bdd-staff"
-    And the audit log records "tenant.verified" by "staff:kratos-bdd-staff" with the reason "Registry extract matches"
+    And the audit log records "tenant.verified" by "super_admin:kratos-bdd-staff" with the reason "Registry extract matches"
     And the account_verification workflow was signalled "verified"
 
 @us-1.6.2

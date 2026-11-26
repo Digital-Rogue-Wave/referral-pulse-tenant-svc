@@ -51,7 +51,7 @@ describe('Break-glass access', () => {
             expect(audit).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     tenantId: TENANT,
-                    actorUserId: `staff:${STAFF}`,
+                    actor: `super_admin:${STAFF}`,
                     action: 'break_glass.opened',
                     reason: 'incident INC-42: payouts stuck'
                 })
@@ -99,7 +99,7 @@ describe('Break-glass access', () => {
             expect(audit).toHaveBeenCalledWith({
                 data: expect.objectContaining({
                     action: 'break_glass.read',
-                    actorUserId: `staff:${STAFF}`,
+                    actor: `super_admin:${STAFF}`,
                     reason: 'incident INC-42',
                     after: expect.objectContaining({ method: 'GET', uri: '/api/v1/rewards', grant_id: 'g1' })
                 })

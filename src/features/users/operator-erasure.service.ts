@@ -15,7 +15,7 @@ import { erasedMemberData, isErasedMember } from './member-erasure';
 /** What erasure keeps, and why — returned in every receipt so the subject can be told (Product Spec). */
 const RETAINED = ['audit_log: the operator id (not identifying) on past actions, for tenant lifetime + 12 months (API §8.3)'];
 
-type Member = { id: string; tenantId: string; role: string; email: string; kratosIdentityId: string; deletedAt: Date | null };
+type Member = { id: string; tenantId: string; role: string; email: string; kratosIdentityId: string | null; deletedAt: Date | null };
 
 /**
  * Identity's part of a data-subject erasure: every operator record of the subject is anonymised in place,
@@ -49,7 +49,7 @@ export class OperatorErasureService {
             return this.receipt(dto, 'blocked', [], now, 'owner_of_active_tenant');
         }
 
-        for (const identity of new Set(live.map((member) => member.kratosIdentityId))) {
+        for (const identity of new Set(live.flatMap((member) => (member.kratosIdentityId ? [member.kratosIdentityId] : [])))) {
             await this.kratos.deleteIdentity(identity);
         }
         await this.prisma.$transaction(async (tx) => {

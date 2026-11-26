@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ulid } from 'ulid';
+import { SERVICE_ACTOR } from '@app/features/audit-log/audited-actions';
 
 import { BullJobsService } from '@common/bulljobs';
 import { ALL_PERMISSIONS, Permission, splitPermission } from '@common/auth/authz/permission-catalog';
@@ -97,7 +98,7 @@ export class BreakGlassService {
             data: {
                 id: ulid(),
                 tenantId: job.tenantId,
-                actorUserId: 'system',
+                actor: SERVICE_ACTOR,
                 action: 'break_glass.expired',
                 targetType: 'staff',
                 targetId: job.staffIdentityId,
@@ -112,7 +113,7 @@ export class BreakGlassService {
             data: {
                 id: ulid(),
                 tenantId: grant.tenantId,
-                actorUserId: `staff:${grant.staffIdentityId}`,
+                actor: `super_admin:${grant.staffIdentityId}`,
                 action,
                 targetType: 'tenant',
                 targetId: grant.tenantId,

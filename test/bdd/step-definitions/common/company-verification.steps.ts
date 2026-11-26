@@ -130,9 +130,9 @@ Then('the account_verification workflow was signalled {string}', function (statu
 });
 
 Then('the audit log records {string} by {string} with the reason {string}', async function (action: string, actor: string, reason: string) {
-    const rows = await fixturesPrisma.auditLog.findMany({ where: { action, tenantId: theCompany().tenantId, actorUserId: actor } });
+    const rows = await fixturesPrisma.auditLog.findMany({ where: { action, tenantId: theCompany().tenantId, actor } });
     assert.ok(
         rows.some((row) => row.reason === reason),
-        `audit rows: ${JSON.stringify(rows.map((r) => [r.actorUserId, r.reason]))}`
+        `audit rows: ${JSON.stringify(rows.map((r) => [r.actor, r.reason]))}`
     );
 });

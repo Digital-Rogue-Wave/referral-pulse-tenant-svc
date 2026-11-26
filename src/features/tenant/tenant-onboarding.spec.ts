@@ -83,7 +83,7 @@ describe('TenantService.create — tenant onboarding', () => {
 
     describe('given an identity with no tenant', () => {
         it('then the tenant and its Owner are created in the same transaction, and tenant.created is emitted', async () => {
-            const tenant = await service.create({ name: 'Acme' }, owner, { onExisting: 'conflict' });
+            const tenant = await service.create({ name: 'Acme', billingCountry: 'DE' }, owner, { onExisting: 'conflict' });
 
             expect(prisma.$transaction).toHaveBeenCalledTimes(1);
             // The Owner and the outbox rows that follow belong to the new tenant (row-level security).
@@ -95,7 +95,7 @@ describe('TenantService.create — tenant onboarding', () => {
         });
 
         it('then the tenant starts unverified, with no verification until the Owner opens one (E1 D15)', async () => {
-            await service.create({ name: 'Acme' }, owner, { onExisting: 'conflict' });
+            await service.create({ name: 'Acme', billingCountry: 'DE' }, owner, { onExisting: 'conflict' });
 
             expect(tx.tenantVerification.create).not.toHaveBeenCalled();
             expect(tx.tenant.create).toHaveBeenCalledWith({ data: expect.objectContaining({ verificationStatus: 'unverified' }) });
@@ -103,7 +103,9 @@ describe('TenantService.create — tenant onboarding', () => {
 
         it('then a taken slug is refused with 409 before anything is written', async () => {
             (prisma.tenant.count as jest.Mock).mockResolvedValue(1);
-            const error = await service.create({ name: 'Acme', slug: 'acme' }, owner, { onExisting: 'conflict' }).catch((e: BaseException) => e);
+            const error = await service
+                .create({ name: 'Acme', billingCountry: 'DE', slug: 'acme' }, owner, { onExisting: 'conflict' })
+                .catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.CONFLICT);
             expect(prisma.$transaction).not.toHaveBeenCalled();
         });
@@ -111,7 +113,7 @@ describe('TenantService.create — tenant onboarding', () => {
         it('then a second company with the same name still signs up, its slug suffixed with the end of its ULID', async () => {
             (prisma.tenant.count as jest.Mock).mockResolvedValueOnce(1).mockResolvedValueOnce(0);
 
-            await service.create({ name: 'Acme' }, owner, { onExisting: 'return' });
+            await service.create({ name: 'Acme', billingCountry: 'DE' }, owner, { onExisting: 'return' });
 
             const { data } = tx.tenant.create.mock.calls[0][0] as { data: { id: string; slug: string } };
             expect(data.slug).toBe(`acme-${data.id.slice(-6).toLowerCase()}`);
@@ -125,13 +127,15 @@ describe('TenantService.create — tenant onboarding', () => {
         });
 
         it('then a replayed signup hook gets the existing tenant back and nothing is created', async () => {
-            const tenant = await service.create({ name: 'Acme' }, owner, { onExisting: 'return' });
+            const tenant = await service.create({ name: 'Acme', billingCountry: 'DE' }, owner, { onExisting: 'return' });
             expect(tenant.id).toBe('tenant-existing');
             expect(prisma.$transaction).not.toHaveBeenCalled();
         });
 
         it('then asking for a second tenant is refused with 409', async () => {
-            const error = await service.create({ name: 'Other' }, owner, { onExisting: 'conflict' }).catch((e: BaseException) => e);
+            const error = await service
+                .create({ name: 'Other', billingCountry: 'DE' }, owner, { onExisting: 'conflict' })
+                .catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.CONFLICT);
         });
     });

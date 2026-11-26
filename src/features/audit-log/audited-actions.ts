@@ -62,8 +62,28 @@ const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEn
  * (a Stripe webhook, dunning, a scheduled job). US1.9.1 F4 / US1.8.2 F9: those changes alter what a tenant
  * may do, so they belong on the trail too; `NOT_OPERATOR_ACTIONS` keeps the noise out.
  */
+/** The actor of this service's own automated actions (jobs, SLA checks, expiries). */
+export const SERVICE_ACTOR = 'service:tenant-svc';
+
+/**
+ * v5.2 DB Model `audit_log.actor`: `user:{id}` · `service:{name}` · `super_admin:{id}`. A platform principal acts as
+ * `staff:{identity}` (E1 D17) and is recorded as a Super Admin; a KYB provider's decision as the service it came from.
+ */
+export function toAuditActor(raw: string | null | undefined): string {
+    if (!raw || raw === 'system') {
+        return SERVICE_ACTOR;
+    }
+    if (raw.startsWith('staff:')) {
+        return `super_admin:${raw.slice('staff:'.length)}`;
+    }
+    if (raw.startsWith('provider:')) {
+        return `service:${raw.slice('provider:'.length)}`;
+    }
+    return /^(user|service|super_admin):/.test(raw) ? raw : `user:${raw}`;
+}
+
 export function auditActor(event: BaseDomainEvent): string {
-    return event.userId || 'system';
+    return toAuditActor(event.userId);
 }
 
 /**

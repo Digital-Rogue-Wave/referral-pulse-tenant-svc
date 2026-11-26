@@ -40,7 +40,12 @@ async function signUp(world: BddWorldInterface): Promise<string> {
         .agent()
         .post('/api/v1/webhook/ory/signup')
         .set('x-ory-api-key', String(process.env['ORY_WEBHOOK_API_KEY']))
-        .send({ identity: { id: identityId, traits: { email: `${identityId}@acme.com`, tenantName: `bdd-bp rls ${randomUUID().slice(0, 8)}` } } });
+        .send({
+            identity: {
+                id: identityId,
+                traits: { email: `${identityId}@acme.com`, tenantName: `bdd-bp rls ${randomUUID().slice(0, 8)}`, company: { country: 'DE' } }
+            }
+        });
     assert.strictEqual(response.status, 201, `Sign-up failed: ${JSON.stringify(response.body)}`);
     return (response.body as { tenant_id: string }).tenant_id;
 }

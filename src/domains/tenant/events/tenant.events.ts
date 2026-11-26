@@ -18,7 +18,9 @@ export class TenantCreatedEvent extends BaseDomainEvent {
         public readonly trialEndsAt: Date,
         public readonly userId?: string,
         /** Residency and raw-data retention (API §8.3) — services holding event data apply them. */
-        public readonly residency?: { dataRegion: string; retentionMonths: number }
+        public readonly residency?: { dataRegion: string; retentionMonths: number },
+        /** v5.2 Event Model §5.11: the plan and billing country on the tenant row. */
+        public readonly account?: { plan: string; billingCountry: string }
     ) {
         super();
     }

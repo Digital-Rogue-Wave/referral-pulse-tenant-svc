@@ -6,7 +6,7 @@ import { ListQueryDto } from '@common/http-contract/cursor-page';
 export interface AuditLogProps {
     id: string;
     tenantId: string;
-    actorUserId: string;
+    actor: string;
     action: string;
     targetType: string | null;
     targetId: string | null;
@@ -42,7 +42,7 @@ export class AuditLogQueryDto extends ListQueryDto {
     @IsOptional()
     @IsString()
     @Length(1, 80)
-    actorUserId?: string;
+    actor?: string;
 
     @ApiPropertyOptional({ format: 'date-time' })
     @IsOptional()
@@ -61,7 +61,7 @@ export class AuditLogResponse {
     id!: string;
 
     @ApiProperty()
-    actorUserId!: string;
+    actor!: string;
 
     @ApiProperty({ example: 'user.role_changed' })
     action!: string;
@@ -90,7 +90,7 @@ export class AuditLogResponse {
 
 export const toAuditLogResponse = (row: AuditLogProps): AuditLogResponse => ({
     id: row.id,
-    actorUserId: row.actorUserId,
+    actor: row.actor,
     action: row.action,
     targetType: row.targetType,
     targetId: row.targetId,

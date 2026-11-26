@@ -423,6 +423,10 @@ export class StripeWebhookService {
         if (count === 0) {
             this.logger.warn('Ignoring a Stripe event older than the state already applied', { stripeEventId: event.id, type: event.type });
         }
+        // v5.2 DB Model §3: the tenant row carries the plan too (lower-case), in the same transaction.
+        if (count === 1 && typeof data.plan === 'string') {
+            await tx.tenant.update({ where: { id: billing.tenantId }, data: { plan: data.plan.toLowerCase() } });
+        }
         return count === 1;
     }
 

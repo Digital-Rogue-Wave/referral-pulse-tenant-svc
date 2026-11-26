@@ -162,7 +162,8 @@ export class PlanLimitService {
 
     async seatsInUse(tenantId: string): Promise<number> {
         const [users, invitations] = await Promise.all([
-            this.prisma.user.count({ where: { tenantId, deletedAt: null } }),
+            // An invited user holds its seat through its pending invitation, so it is not counted twice.
+            this.prisma.user.count({ where: { tenantId, deletedAt: null, status: { not: 'invited' } } }),
             this.prisma.invitation.count({ where: { tenantId, status: InvitationStatusEnum.PENDING, expiresAt: { gt: new Date() } } })
         ]);
         return users + invitations;

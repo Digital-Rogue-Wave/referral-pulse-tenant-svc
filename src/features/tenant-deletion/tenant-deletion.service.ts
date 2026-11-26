@@ -58,7 +58,10 @@ export class TenantDeletionService {
         await this.billing.closeForDeletion(tenantId);
         const members = await this.prisma.user.findMany({ where: { tenantId }, select: { id: true, kratosIdentityId: true } });
         for (const member of members.filter((m) => !isErasedMember(m))) {
-            await this.kratos.deleteIdentity(member.kratosIdentityId);
+            // An invited user who never accepted has no Ory identity to delete.
+            if (member.kratosIdentityId) {
+                await this.kratos.deleteIdentity(member.kratosIdentityId);
+            }
         }
 
         await this.prisma.$transaction(async (tx) => {

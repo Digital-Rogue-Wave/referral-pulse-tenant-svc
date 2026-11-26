@@ -21,8 +21,10 @@ model Tenant {
   domainVerificationStatus String    @default("unverified") @map("domain_verification_status") @db.VarChar(50)
   domainVerificationToken  String?   @map("domain_verification_token") @db.VarChar(255)
   // DB Model §3: EU-first residency and the tenant's own raw-data retention window (API §8.3, 6–36 months).
-  /// ISO 3166-1 alpha-2 of the tenant's billing country. Nullable because the country is not known at provisioning.
-  billingCountry           String?   @map("billing_country") @db.Char(2)
+  /// ISO 3166-1 alpha-2 of the tenant's billing country (v5.2 DB Model §3: NOT NULL; every creation path requires it).
+  billingCountry           String    @map("billing_country") @db.Char(2)
+  /// v5.2 DB Model §3: free · starter · growth · scale · enterprise, kept in step with the billing row by the Stripe webhook.
+  plan                     String    @default("free") @db.VarChar(20)
   /// DB Model v5.2 §3: the secrets the tenant's backend signs widget tokens with and Event Ingestion verifies
   /// them with (API §4.1). One or two entries `{kid, secret_encrypted, created_at}`, newest first, each secret
   /// AES-256-GCM sealed (`WidgetSecretVault`; a 64-hex value is a legacy plain row, sealed on first read).

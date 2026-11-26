@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ulid } from 'ulid';
+import { toAuditActor } from '@app/features/audit-log/audited-actions';
 
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
@@ -60,7 +61,7 @@ export class AdminVerificationService {
             data: {
                 id: ulid(),
                 tenantId: row.tenantId,
-                actorUserId: staffActor,
+                actor: toAuditActor(staffActor),
                 action: 'tenant_verification.evidence_read',
                 targetType: 'tenant_verification',
                 targetId: row.id,

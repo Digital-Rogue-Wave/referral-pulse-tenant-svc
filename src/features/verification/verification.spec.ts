@@ -235,7 +235,7 @@ describe('Super Admin review (US1.6.2)', () => {
         expect(w.auditLog.create).toHaveBeenCalledWith({
             data: expect.objectContaining({
                 tenantId: TENANT,
-                actorUserId: 'staff:ops-1',
+                actor: 'super_admin:ops-1',
                 action: 'tenant_verification.evidence_read',
                 targetId: VERIFICATION
             })
@@ -307,7 +307,7 @@ describe('The 7-day review SLA (US1.6.1 AC3)', () => {
         expect(w.metrics.createCounter).toHaveBeenCalledWith('kyb_review_sla_breached_total');
         expect(logger.error).toHaveBeenCalled();
         expect(w.auditLog.create).toHaveBeenCalledWith({
-            data: expect.objectContaining({ action: 'tenant_verification.sla_breached', actorUserId: 'system' })
+            data: expect.objectContaining({ action: 'tenant_verification.sla_breached', actor: 'service:tenant-svc' })
         });
     });
 

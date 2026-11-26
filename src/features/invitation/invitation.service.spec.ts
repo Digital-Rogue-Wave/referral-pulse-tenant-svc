@@ -194,13 +194,13 @@ describe('InvitationService', () => {
             expect(txEventEmitter.emitAfterCommit).toHaveBeenCalledWith('invitation.resent', expect.anything());
         });
 
-        it('then revoke sets the invitation status to REVOKED', async () => {
+        it('then revoke sets the invitation status to REVOKED and removes the invited user, in one transaction', async () => {
             delegate.findUnique.mockResolvedValue(pending);
-            delegate.update.mockResolvedValue({ ...pending, status: InvitationStatusEnum.REVOKED });
 
             await service.revoke('inv-1', 'actor-1');
 
-            expect(delegate.update).toHaveBeenCalledWith({ where: { id: 'inv-1' }, data: { status: InvitationStatusEnum.REVOKED } });
+            expect(tx.invitation.update).toHaveBeenCalledWith({ where: { id: 'inv-1' }, data: { status: InvitationStatusEnum.REVOKED } });
+            expect(usersService.removeInvited).toHaveBeenCalledWith(tx, pending.tenantId, pending.email);
         });
     });
 });

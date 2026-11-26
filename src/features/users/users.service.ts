@@ -105,6 +105,34 @@ export class UsersService {
         return this.createMembership(tx, { tenantId, identity, role, assignedBy: invitedBy });
     }
 
+    /**
+     * v5.2 DB Model users.status `invited`: the invitee is a user of the tenant from the moment they are invited, with
+     * no Ory identity and no Keto role yet. Accepting the invitation activates this row (`createMembership`). A
+     * re-invitation of the same address reuses it; a removed membership with that address is history and is replaced.
+     */
+    async addInvited(tx: Prisma.TransactionClient, params: { tenantId: string; email: string; role: RoleEnum }): Promise<UserProps> {
+        const existing = (await tx.user.findFirst({
+            where: { tenantId: params.tenantId, email: { equals: params.email, mode: 'insensitive' } }
+        })) as UserProps | null;
+        if (existing && !existing.deletedAt && existing.status !== 'invited') {
+            throw new BaseException('duplicate_resource', `${params.email} is already a member of this tenant`, HttpStatus.CONFLICT);
+        }
+        if (existing?.status === 'invited' && !existing.deletedAt) {
+            return (await tx.user.update({ where: { id: existing.id }, data: { role: params.role } })) as UserProps;
+        }
+        if (existing) {
+            await tx.user.delete({ where: { id: existing.id } });
+        }
+        return (await tx.user.create({
+            data: { tenantId: params.tenantId, email: params.email, emailHash: hashEmail(params.email), role: params.role, status: 'invited' }
+        })) as UserProps;
+    }
+
+    /** A revoked invitation leaves no invited user behind; a member who already joined is untouched. */
+    async removeInvited(tx: Prisma.TransactionClient, tenantId: string, email: string): Promise<void> {
+        await tx.user.deleteMany({ where: { tenantId, status: 'invited', email: { equals: email, mode: 'insensitive' } } });
+    }
+
     async findAll(query: ListQueryDto): Promise<CursorPage<UserResponse>> {
         return cursorPage(this.prisma.user, this.tenantAware.withTenantFilter({ deletedAt: null }), query, (row) =>
             userResponseMapper.toResponse(row as UserProps)
@@ -162,6 +190,9 @@ export class UsersService {
             this.txEventEmitter.emitAfterCommit('user.removed', new UserRemovedEvent(id, target.tenantId, target.role, actor.userId));
         });
 
+        if (!target.kratosIdentityId) {
+            return;
+        }
         await this.kratos.revokeSessions(target.kratosIdentityId).catch((error: unknown) => {
             this.logger.warn('Could not revoke the removed user’s Ory sessions', {
                 userId: id,
@@ -292,16 +323,24 @@ export class UsersService {
             await tx.user.delete({ where: { id: existing.id } });
         }
 
-        const saved = (await tx.user.create({
-            data: {
-                tenantId: input.tenantId,
-                kratosIdentityId: input.identity.identityId,
-                email: input.identity.email,
-                emailHash: hashEmail(input.identity.email),
-                name: input.identity.name ?? null,
-                role: input.role
-            }
-        })) as UserProps;
+        const member = {
+            kratosIdentityId: input.identity.identityId,
+            email: input.identity.email,
+            emailHash: hashEmail(input.identity.email),
+            name: input.identity.name ?? null,
+            role: input.role,
+            status: 'active'
+        };
+        // An invitation already made this person an `invited` user of the tenant: accepting activates that row.
+        const invited = await tx.user.findFirst({
+            where: { tenantId: input.tenantId, status: 'invited', deletedAt: null, email: { equals: input.identity.email, mode: 'insensitive' } },
+            select: { id: true }
+        });
+        const saved = (
+            invited
+                ? await tx.user.update({ where: { id: invited.id }, data: member })
+                : await tx.user.create({ data: { tenantId: input.tenantId, ...member } })
+        ) as UserProps;
         await this.replaceRoleProjection(tx, saved, input.role, input.assignedBy);
 
         this.txEventEmitter.emitAfterCommit(
@@ -324,6 +363,9 @@ export class UsersService {
     }
 
     private async endSessions(target: UserProps, reason: string): Promise<void> {
+        if (!target.kratosIdentityId) {
+            return;
+        }
         await this.kratos.revokeSessions(target.kratosIdentityId).catch((error: unknown) => {
             this.logger.warn(`Could not revoke the ${reason} user’s Ory sessions`, {
                 userId: target.id,

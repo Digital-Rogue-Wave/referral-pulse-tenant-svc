@@ -57,6 +57,10 @@ export class CreateTenantDto {
     @ApiProperty()
     @IsString()
     slug!: string;
+
+    @ApiProperty({ description: 'ISO 3166-1 alpha-2 billing country (v5.2 DB Model §3: required)', example: 'DE' })
+    @IsISO31661Alpha2()
+    billingCountry!: string;
 }
 
 export class UpdateTenantDto {
@@ -192,6 +196,10 @@ export class AdminCreateTenantDto {
     @ApiProperty()
     @IsEmail()
     ownerEmail!: string;
+
+    @ApiProperty({ description: 'ISO 3166-1 alpha-2 billing country (v5.2 DB Model §3: required)', example: 'DE' })
+    @IsISO31661Alpha2()
+    billingCountry!: string;
 }
 
 export class SuspendTenantDto {

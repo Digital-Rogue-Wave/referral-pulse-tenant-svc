@@ -12,7 +12,8 @@ model User {
   name             String?   @db.VarChar(255)
   role             String    @default("operator") @db.VarChar(50)
   // One Ory identity belongs to exactly one tenant (DB Model §3 `users` UNIQUE(kratos_identity_id)).
-  kratosIdentityId String    @unique @map("kratos_identity_id") @db.VarChar(64)
+  /// Null while the user is `invited`: the Ory identity exists only once they accept.
+  kratosIdentityId String?   @unique @map("kratos_identity_id") @db.VarChar(64)
   lastLoginAt      DateTime? @map("last_login_at") @db.Timestamptz
   // `invited` | `active` | `disabled` (DB Model §3). A removed operator is `disabled` with `deleted_at` set;
   // a disabled one (reversible, E1 decision D5) is `disabled` with `disabled_at` set and no `deleted_at`.

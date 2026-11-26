@@ -5,6 +5,7 @@ import { NOTIFICATION_WEBHOOK_SVC_FIFO, EmailSqsEvents } from '@app/types';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisKeyBuilder } from '@common/redis/redis-key.builder';
 import { SideEffectService } from '@common/side-effects/side-effect.service';
+import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 
 import { EmailEvent } from '@domains/common/events';
 import { InvitationCreatedEvent, InvitationResentEvent } from '@domains/invitation';
@@ -27,7 +28,8 @@ export class EmailNotificationListener {
     constructor(
         private readonly sideEffectService: SideEffectService,
         private readonly logger: AppLoggerService,
-        private readonly redisKeyBuilder: RedisKeyBuilder
+        private readonly redisKeyBuilder: RedisKeyBuilder,
+        private readonly tenantContext: TenantContextService
     ) {
         this.logger.setContext(EmailNotificationListener.name);
     }
@@ -80,6 +82,14 @@ export class EmailNotificationListener {
      */
     @OnEvent('invitation.created', { async: true })
     async handleInvitationCreated(event: InvitationCreatedEvent): Promise<void> {
+        // A Super Admin provisioning a tenant (US1.1.1) acts from no tenant of its own: the email belongs to the
+        // invitation's tenant, which keys its idempotency and its FIFO group.
+        await this.tenantContext.runWithContext({ ...this.tenantContext.snapshot(), tenantId: event.tenantId }, () =>
+            this.queueInvitationEmail(event)
+        );
+    }
+
+    private async queueInvitationEmail(event: InvitationCreatedEvent): Promise<void> {
         try {
             await this.sideEffectService.createSqsSideEffect(
                 'invitation',

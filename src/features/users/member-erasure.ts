@@ -20,4 +20,4 @@ export function erasedMemberData(userId: string, erasedAt: Date): Prisma.UserUpd
 }
 
 /** True when the operator record was already erased (a retried erasure is a no-op). */
-export const isErasedMember = (user: { kratosIdentityId: string }): boolean => user.kratosIdentityId.startsWith('erased:');
+export const isErasedMember = (user: { kratosIdentityId: string | null }): boolean => user.kratosIdentityId?.startsWith('erased:') ?? false;

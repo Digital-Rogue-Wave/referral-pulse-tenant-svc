@@ -215,6 +215,7 @@ async function seedTestTenant() {
             id: TEST_TENANT_ID,
             name: 'Test Tenant (dev)',
             slug: 'test-tenant-dev',
+            billingCountry: 'DE',
             status: 'active',
             paymentStatus: 'active'
         }
@@ -253,6 +254,7 @@ async function seedDefaultTenant() {
             id: DEFAULT_TENANT_ID,
             name: 'Default Tenant (dev)',
             slug: 'default-tenant',
+            billingCountry: 'DE',
             status: 'active',
             paymentStatus: 'active'
         }

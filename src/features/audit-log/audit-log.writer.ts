@@ -84,7 +84,7 @@ export class AuditLogWriter implements OnModuleInit {
         return {
             id: event.eventId,
             tenantId: event.tenantId,
-            actorUserId: actor,
+            actor,
             action: entry.action,
             targetType: entry.targetType,
             targetId: entry.targetId,

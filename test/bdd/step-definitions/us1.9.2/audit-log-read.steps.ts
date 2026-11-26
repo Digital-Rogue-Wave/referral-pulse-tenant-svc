@@ -40,7 +40,9 @@ Given('that company changed its currency from {string} to {string}', async funct
 });
 
 Given('another company has an audit entry {string}', async function (action: string) {
-    await fixturesPrisma.auditLog.create({ data: { id: ulid(), tenantId: OTHER_TENANT, actorUserId: 'system', action, occurredAt: new Date() } });
+    await fixturesPrisma.auditLog.create({
+        data: { id: ulid(), tenantId: OTHER_TENANT, actor: 'service:tenant-svc', action, occurredAt: new Date() }
+    });
 });
 
 Given('I am a member of that billing company without tenant:read', function (this: BddWorldInterface) {
@@ -65,7 +67,7 @@ Then(
     function (this: BddWorldInterface, action: string, from: string, to: string) {
         const [first] = page(this).data;
         assert.strictEqual(first!.action, action);
-        assert.strictEqual(first!.actor_user_id, theCompany().ownerUserId);
+        assert.strictEqual(first!.actor, `user:${theCompany().ownerUserId}`);
         assert.deepStrictEqual(first!.before, { currency_code: from });
         assert.deepStrictEqual(first!.after, { currency_code: to });
     }

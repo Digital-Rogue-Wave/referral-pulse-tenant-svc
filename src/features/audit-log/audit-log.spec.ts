@@ -12,7 +12,7 @@ import { TenantDeletedEvent, TenantUpdatedEvent } from '@domains/tenant/events/t
 import { TenantSettingUpdatedEvent } from '@domains/tenant-setting';
 import { UserLoggedInEvent, UserRoleChangedEvent } from '@domains/user';
 
-import { auditActor, toAuditEntry } from './audited-actions';
+import { auditActor, toAuditActor, toAuditEntry } from './audited-actions';
 import { AuditLogWriter } from './audit-log.writer';
 
 const revoked = (userId?: string) =>
@@ -62,10 +62,19 @@ describe('Audited actions', () => {
         expect(toAuditEntry(new UserLoggedInEvent('u1', 't1', 'password', 'u1'))).toBeNull();
     });
 
-    it('names the operator, and the system for a change nobody in the dashboard made', () => {
-        expect(auditActor(new UserRoleChangedEvent('u2', 't1', 'viewer', 'operator', 'u1'))).toBe('u1');
-        expect(auditActor(new UserRoleChangedEvent('u2', 't1', 'viewer', 'operator'))).toBe('system');
-        expect(auditActor(new TenantDeletedEvent('t1', 't1', 'Acme', 'acme'))).toBe('system');
+    it('names the operator, and this service for a change nobody in the dashboard made (v5.2 actor form)', () => {
+        expect(auditActor(new UserRoleChangedEvent('u2', 't1', 'viewer', 'operator', 'u1'))).toBe('user:u1');
+        expect(auditActor(new UserRoleChangedEvent('u2', 't1', 'viewer', 'operator'))).toBe('service:tenant-svc');
+        expect(auditActor(new TenantDeletedEvent('t1', 't1', 'Acme', 'acme'))).toBe('service:tenant-svc');
+    });
+
+    it.each([
+        ['staff:kratos-ops-1', 'super_admin:kratos-ops-1'],
+        ['provider:sumsub', 'service:sumsub'],
+        ['service:payout-worker', 'service:payout-worker'],
+        ['01USER0000000000000000000U', 'user:01USER0000000000000000000U']
+    ])('records %s as %s', (raw, actor) => {
+        expect(toAuditActor(raw)).toBe(actor);
     });
 });
 
@@ -104,7 +113,7 @@ describe('AuditLogWriter', () => {
         expect(row).toMatchObject({
             id: event.eventId,
             tenantId: 't1',
-            actorUserId: 'u1',
+            actor: 'user:u1',
             action: 'api_key.revoked',
             requestId: 'req_01',
             ipHash: sha256Hex('203.0.113.9')
@@ -123,7 +132,7 @@ describe('AuditLogWriter', () => {
 
     it('records an event without an operator under the system (US1.9.1 F4)', async () => {
         await writer.onEmitted(revoked());
-        expect(createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ actorUserId: 'system' })] }));
+        expect(createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ actor: 'service:tenant-svc' })] }));
     });
 
     it('counts a row it could not write outside a transaction, without failing the action (F8)', async () => {
