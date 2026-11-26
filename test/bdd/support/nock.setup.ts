@@ -24,6 +24,27 @@ let jwksScope: nock.Scope;
 let ketoScope: nock.Scope;
 const deniedSubjects = new Set<string>();
 
+interface KetoCheck {
+    namespace: string;
+    object: string;
+    relation: string;
+    subject_id: string;
+}
+
+/** Subjects whose Keto answers come from their own tuples (`namespace:relation` on one object) instead of allow-all. */
+const tuplesBySubject = new Map<string, { object: string; permissions: ReadonlySet<string> }>();
+/** Every check Keto received for a subject with tuples, in order. */
+const checksBySubject = new Map<string, KetoCheck[]>();
+
+function answerCheck(check: KetoCheck): boolean {
+    const tuples = tuplesBySubject.get(check.subject_id);
+    if (!tuples) {
+        return !deniedSubjects.has(check.subject_id);
+    }
+    checksBySubject.get(check.subject_id)!.push(check);
+    return check.object === tuples.object && tuples.permissions.has(`${check.namespace}:${check.relation}`);
+}
+
 /**
  * Register all persistent nock interceptors.
  * Call once from BeforeAll.
@@ -41,7 +62,21 @@ export function setupNock(): void {
     ketoScope = nock(KETO_READ_BASE)
         .persist()
         .post(KETO_CHECK_PATH)
-        .reply(200, (_uri, body) => ({ allowed: !deniedSubjects.has(String((body as { subject_id?: unknown }).subject_id)) }));
+        .reply(200, (_uri, body) => ({ allowed: answerCheck(body as KetoCheck) }));
+}
+
+/**
+ * Keto holds exactly these tuples for the subject on one object (the tenant): every other check is denied. Use a
+ * fresh subject per scenario: decisions are cached in Redis.
+ */
+export function setKetoTuples(subjectId: string, object: string, permissions: readonly string[]): void {
+    tuplesBySubject.set(subjectId, { object, permissions: new Set(permissions) });
+    checksBySubject.set(subjectId, []);
+}
+
+/** The checks Keto received for a subject given tuples with `setKetoTuples`. */
+export function ketoChecksFor(subjectId: string): readonly KetoCheck[] {
+    return checksBySubject.get(subjectId) ?? [];
 }
 
 /**

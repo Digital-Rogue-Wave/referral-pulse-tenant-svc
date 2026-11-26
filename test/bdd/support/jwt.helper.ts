@@ -119,6 +119,29 @@ export function makeExpiredToken(tenantId: string): string {
     );
 }
 
+/**
+ * The access token Ory Hydra gives the dashboard after a Kratos sign-in (authorization-code flow): `sub` is the
+ * Kratos identity, the audience the dashboard client's. This is what the gateway hands to the token exchange.
+ */
+export function makeHydraUserToken(kratosIdentityId: string, expiresInSeconds = 900): string {
+    return jwt.sign({}, hydraKey.privateKey, {
+        algorithm: 'RS256',
+        keyid: HYDRA_KID,
+        issuer: HYDRA_ISSUER,
+        audience: HYDRA_AUDIENCE,
+        subject: kratosIdentityId,
+        expiresIn: expiresInSeconds
+    });
+}
+
+/** The same token with one payload claim changed after signing: the signature no longer matches. */
+export function tamperPayload(token: string, claim: string, value: unknown): string {
+    const [header, payload, signature] = token.split('.');
+    const claims = JSON.parse(Buffer.from(payload!, 'base64url').toString('utf8')) as Record<string, unknown>;
+    claims[claim] = value;
+    return [header, Buffer.from(JSON.stringify(claims)).toString('base64url'), signature].join('.');
+}
+
 /** A Hydra client-credentials token — a service calling tenant-service on the mesh (tenant-less by design). */
 export function makeServiceToken(clientId = 'svc-bdd-client'): string {
     return jwt.sign({ client_id: clientId }, hydraKey.privateKey, {
