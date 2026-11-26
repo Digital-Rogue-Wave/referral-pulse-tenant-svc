@@ -3,7 +3,7 @@ import { ConfigService, ConfigModule } from '@nestjs/config';
 
 import { SqsModule } from '@ssut/nestjs-sqs';
 
-import { Environment, TENANT_SVC_FIFO } from '@app/types';
+import { Environment, AUDIT_TRAIL_FIFO, TENANT_SVC_FIFO } from '@app/types';
 
 import type { AllConfigType } from '@config/config.type';
 
@@ -55,7 +55,8 @@ export class MessagingModule {
                         // it the owner of the consent registry while API Contract §3.15 puts consent on
                         // touch events and nowhere else — so the only way to hold the registry is to
                         // read the bus. Recorded in NOTE.md §V5.16; §2.1 is being corrected.
-                        const inbound = queues.filter((queue) => queue.name === TENANT_SVC_FIFO);
+                        // And the audit sink's input, `audit-trail.fifo` (Product Spec R-CPL-01, US1.9.1 F1).
+                        const inbound = queues.filter((queue) => queue.name === TENANT_SVC_FIFO || queue.name === AUDIT_TRAIL_FIFO);
                         const consumers =
                             sqs.pollingEnabled && inbound.length > 0
                                 ? inbound.map((queue) => ({

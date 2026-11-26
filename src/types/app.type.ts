@@ -500,6 +500,8 @@ export type EmailDeliveryStrategy =
 
 // Inter-service queues (FIFO)
 export const TENANT_SVC_FIFO = 'tenant-svc.fifo' as const;
+/** The platform audit sink's input: `audit.logged` records from the other services (US1.9.1 F1). */
+export const AUDIT_TRAIL_FIFO = 'audit-trail.fifo' as const;
 export const REWARD_SVC_FIFO = 'reward-svc.fifo' as const;
 export const CAMPAIGN_SVC_FIFO = 'campaign-svc.fifo' as const;
 export const ANALYTICS_SVC_FIFO = 'analytics-svc.fifo' as const;
