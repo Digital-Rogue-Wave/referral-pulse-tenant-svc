@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 
+import { AllowNoTenant } from '@common/auth/allow-no-tenant.decorator';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import type { IAuthenticatedUser } from '@app/types';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
@@ -20,8 +21,10 @@ import { UsersService, UserMeResponse } from './users.service';
 export class UsersController {
     constructor(private readonly usersService: UsersService) {}
 
+    /** v5.2 API §3.17: any JWT — a token with no tenant (invitee, removed or disabled member) gets its email only. */
+    @AllowNoTenant()
     @Get('me')
-    @ApiOperation({ summary: 'Get the current user profile, role and permissions' })
+    @ApiOperation({ summary: 'The caller: id, email, role, perms snapshot and tenant' })
     @ApiOkResponse({ description: 'The authenticated user profile' })
     async getMe(@CurrentUser() user: IAuthenticatedUser): Promise<UserMeResponse> {
         return this.usersService.getMe(user);

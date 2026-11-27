@@ -9,9 +9,7 @@ Feature: Team invitations (US1.2.3)
     And I have a valid JWT for tenant "default-tenant"
 
   @needs-clean-invitations
-@us-1.2.3
-@ac-us-1.2.3-2
-@evidence-partial
+@extension
   Scenario: Create a pending invitation
     When I send a POST request to "/api/v1/invitations" with body:
       """
@@ -22,10 +20,7 @@ Feature: Team invitations (US1.2.3)
     And the response should contain a "status" field
 
   @needs-clean-invitations
-@us-1.2.3
-@ac-us-1.2.3-1
-@ac-us-1.2.3-2
-@evidence-partial
+@extension
   Scenario: Invite a user through the v5.2 route (API §3.17, US1.2.3)
     When I send a POST request to "/api/v1/users/invite" with body:
       """
@@ -70,9 +65,7 @@ Feature: Team invitations (US1.2.3)
     And the response should not contain a "token_hash" field
 
   @needs-pending-invitation
-@us-1.2.3
-@ac-us-1.2.3-2
-@evidence-partial
+@extension
   Scenario: Accept an invitation with the matching Ory identity provisions membership
     Given I have an invitee token for email "invitee-bdd@acme.com"
     When I send a POST request to "/api/v1/invitations/public/bdd-invite-token/accept" with that token

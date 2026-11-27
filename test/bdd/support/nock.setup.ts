@@ -96,6 +96,11 @@ export function denyKetoFor(subjectId: string): void {
     deniedSubjects.add(subjectId);
 }
 
+/** Expect Kratos to be asked to end every session of this identity; `isDone()` on the scope tells whether it was. */
+export function expectKratosSessionRevocation(identityId: string): nock.Scope {
+    return nock(KRATOS_ADMIN_BASE).delete(`/admin/identities/${identityId}/sessions`).reply(204);
+}
+
 /** Make Kratos (the credential authority) know an identity with this email. */
 export function stubKratosIdentity(identityId: string, email: string): void {
     nock(KRATOS_ADMIN_BASE).persist().get(`/admin/identities/${identityId}`).reply(200, { id: identityId, schema_id: 'default', traits: { email } });

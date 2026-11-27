@@ -30,13 +30,17 @@ import { TenantEvents, TenantOwnershipTransferredEvent } from '@domains/tenant/e
 import { RoleGrantPolicy } from './role-grant.policy';
 import { PlanLimitService } from '@app/features/billing/plan-limit.service';
 
+/**
+ * `GET /v1/users/me` (v5.2 API §3.17): "the caller: id, email, role, perms[] snapshot, tenant", for any JWT. A token
+ * with no tenant (an invitee, a removed or disabled member) has no user id, role, permissions or tenant.
+ */
 export interface UserMeResponse {
-    userId: string;
-    tenantId: string;
+    id: string | null;
     email: string | null;
     name: string | null;
     role: string | null;
-    permissions: string[];
+    perms: string[];
+    tenant: { id: string; name: string; slug: string } | null;
 }
 
 /** The identity being made a member — always read from Ory, never from a request body. */
@@ -276,14 +280,23 @@ export class UsersService {
     }
 
     async getMe(authUser: IAuthenticatedUser): Promise<UserMeResponse> {
-        const record = await this.prisma.user.findFirst({ where: { id: authUser.userId, tenantId: authUser.tenantId, deletedAt: null } });
+        if (!authUser.tenantId || !authUser.userId) {
+            return { id: null, email: authUser.email ?? null, name: null, role: null, perms: [], tenant: null };
+        }
+        const [record, tenant] = await Promise.all([
+            this.prisma.user.findFirst({
+                where: { id: authUser.userId, tenantId: authUser.tenantId, deletedAt: null },
+                select: { email: true, name: true, role: true }
+            }),
+            this.prisma.tenant.findUnique({ where: { id: authUser.tenantId }, select: { id: true, name: true, slug: true } })
+        ]);
         return {
-            userId: authUser.userId,
-            tenantId: authUser.tenantId,
-            email: record?.email ?? null,
+            id: authUser.userId,
+            email: record?.email ?? authUser.email ?? null,
             name: record?.name ?? null,
             role: record?.role ?? null,
-            permissions: authUser.perms ?? []
+            perms: authUser.perms ?? [],
+            tenant
         };
     }
 

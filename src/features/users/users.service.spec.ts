@@ -246,6 +246,33 @@ describe('UsersService — tenant membership', () => {
         });
     });
 
+    describe('when the caller reads /users/me (v5.2 API §3.17)', () => {
+        it('then a member gets id, email, role, perms and their tenant', async () => {
+            seed(member('op', RoleEnum.OPERATOR));
+            (prisma as unknown as { tenant: unknown }).tenant = {
+                findUnique: jest.fn().mockResolvedValue({ id: TENANT, name: 'Acme', slug: 'acme' })
+            };
+
+            const me = await service.getMe({ ...actorAs('op'), perms: ['users:read'] });
+
+            expect(me).toEqual({
+                id: 'op',
+                email: 'op@acme.io',
+                name: null,
+                role: RoleEnum.OPERATOR,
+                perms: ['users:read'],
+                tenant: { id: TENANT, name: 'Acme', slug: 'acme' }
+            });
+        });
+
+        it('then a token with no tenant (an invitee) gets its email and nothing of any tenant', async () => {
+            const me = await service.getMe({ userId: '', tenantId: '', email: 'invitee@acme.test', source: 'dashboard' });
+
+            expect(me).toEqual({ id: null, email: 'invitee@acme.test', name: null, role: null, perms: [], tenant: null });
+            expect(prisma.user.findFirst).not.toHaveBeenCalled();
+        });
+    });
+
     describe('when removing a member', () => {
         it('then the member is disabled, their role projection cleared, sessions revoked and user.removed emitted', async () => {
             seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
