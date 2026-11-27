@@ -149,6 +149,21 @@ export function makeHydraUserToken(kratosIdentityId: string, expiresInSeconds = 
     });
 }
 
+/**
+ * The access token Ory Hydra gives the platform console after a staff sign-in (E1 D17): its own client and audience,
+ * `sub` the staff Kratos identity. The exchange turns it into a platform token, or a break-glass token inside a window.
+ */
+export function makePlatformConsoleHydraToken(staffIdentityId: string, expiresInSeconds = 900): string {
+    return jwt.sign({ client_id: 'platform-console' }, hydraKey.privateKey, {
+        algorithm: 'RS256',
+        keyid: HYDRA_KID,
+        issuer: HYDRA_ISSUER,
+        audience: 'platform-console',
+        subject: staffIdentityId,
+        expiresIn: expiresInSeconds
+    });
+}
+
 /** The same token with one payload claim changed after signing: the signature no longer matches. */
 export function tamperPayload(token: string, claim: string, value: unknown): string {
     const [header, payload, signature] = token.split('.');
