@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { SessionModule } from '@app/features/session/session.module';
+
 import { ApiKeyModule } from '@app/features/api-key/api-key.module';
 import { BreakGlassModule } from '@app/features/break-glass/break-glass.module';
 
@@ -14,7 +16,7 @@ import { TokenExchangeCallerGuard } from './token-exchange-caller.guard';
  * internal JWT out, plus the JWKS that verifies it.
  */
 @Module({
-    imports: [ApiKeyModule, BreakGlassModule],
+    imports: [ApiKeyModule, BreakGlassModule, SessionModule],
     controllers: [IdentityGatewayController],
     providers: [CredentialResolverService, InternalTokenService, TokenExchangeCallerGuard, ExchangeCacheListener]
 })

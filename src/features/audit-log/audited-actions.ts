@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma-gen/generated/client';
 
+import { SERVICE_ACTOR, toAuditActor } from '@common/events/actor';
 import { isPublishedEvent, toPublishedEvents, type FlatProperties } from '@common/events/outbox/published-events';
 import type { BaseDomainEvent } from '@domains/common/events';
 
@@ -62,25 +63,8 @@ const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEn
  * (a Stripe webhook, dunning, a scheduled job). US1.9.1 F4 / US1.8.2 F9: those changes alter what a tenant
  * may do, so they belong on the trail too; `NOT_OPERATOR_ACTIONS` keeps the noise out.
  */
-/** The actor of this service's own automated actions (jobs, SLA checks, expiries). */
-export const SERVICE_ACTOR = 'service:tenant-svc';
-
-/**
- * v5.2 DB Model `audit_log.actor`: `user:{id}` · `service:{name}` · `super_admin:{id}`. A platform principal acts as
- * `staff:{identity}` (E1 D17) and is recorded as a Super Admin; a KYB provider's decision as the service it came from.
- */
-export function toAuditActor(raw: string | null | undefined): string {
-    if (!raw || raw === 'system') {
-        return SERVICE_ACTOR;
-    }
-    if (raw.startsWith('staff:')) {
-        return `super_admin:${raw.slice('staff:'.length)}`;
-    }
-    if (raw.startsWith('provider:')) {
-        return `service:${raw.slice('provider:'.length)}`;
-    }
-    return /^(user|service|super_admin):/.test(raw) ? raw : `user:${raw}`;
-}
+// The actor form is shared with the published events (their `actor` property), so it lives in common/events.
+export { SERVICE_ACTOR, toAuditActor };
 
 export function auditActor(event: BaseDomainEvent): string {
     return toAuditActor(event.userId);
@@ -129,7 +113,8 @@ function reasonOf(properties: Record<string, unknown>): string | null {
  * under the same `<field>` name. Without a `previous_` property, `after` is the properties as published.
  */
 function splitReplaced(properties: FlatProperties): Pick<AuditEntry, 'before' | 'after'> {
-    const replaced = Object.keys(properties).filter((key) => key.startsWith(PREVIOUS));
+    // A `previous_<field>` that is null names nothing replaced (v5.2 user.* events carry `previous_role: null`).
+    const replaced = Object.keys(properties).filter((key) => key.startsWith(PREVIOUS) && properties[key] !== null && properties[key] !== undefined);
     if (replaced.length === 0) {
         return { before: null, after: properties };
     }

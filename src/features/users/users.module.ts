@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { SessionModule } from '@app/features/session/session.module';
+
 import { PlanLimitModule } from '@app/features/billing/plan-limit.module';
 
 import { KetoReconcilerWorker } from './keto-reconciler.worker';
@@ -15,7 +17,7 @@ import { UsersController } from './users.controller';
  * See referralai_db_tables_per_service.md and referralai_api_contract.
  */
 @Module({
-    imports: [PlanLimitModule],
+    imports: [PlanLimitModule, SessionModule],
     controllers: [UsersController, OperatorErasureController, OperatorContactController],
     providers: [UsersService, OperatorErasureService, KetoReconcilerWorker],
     exports: [UsersService, OperatorErasureService]

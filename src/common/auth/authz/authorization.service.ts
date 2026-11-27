@@ -70,12 +70,15 @@ export class AuthorizationService {
 
     private async decide(namespace: string, object: string, relation: string, subject: string): Promise<boolean> {
         const key = `keto:decision:${subject}:${relation}:${namespace}:${object}`;
-        const cached = await this.redis.get<string>(key, { tenantScoped: false, serialize: false });
+        // The cache is best effort (US1.2.4 AC3): with Redis down every decision goes to Keto, never to a refusal.
+        const cached = await this.redis.get<string>(key, { tenantScoped: false, serialize: false }).catch(() => undefined);
         if (cached !== undefined) {
             return cached === 'allow';
         }
         const allowed = await this.keto.check(namespace, object, relation, subject);
-        await this.redis.set(key, allowed ? 'allow' : 'deny', { tenantScoped: false, serialize: false, ttl: DECISION_TTL_SECONDS });
+        await this.redis
+            .set(key, allowed ? 'allow' : 'deny', { tenantScoped: false, serialize: false, ttl: DECISION_TTL_SECONDS })
+            .catch(() => undefined);
         return allowed;
     }
 }

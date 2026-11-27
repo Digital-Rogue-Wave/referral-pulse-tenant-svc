@@ -878,6 +878,17 @@ tenant claims through the credential-exchange cache. The answer is still no `ses
 `tenant.deleted`, so revocation takes effect on the next request. That is the one thing the index was for, with no
 table to keep in step with Ory. A cached entry never outlives the internal JWT it holds (`INTERNAL_JWT_TTL_SECONDS`).
 
+*Superseded for `sessions` 2026-11-27 (US1.2.4; Ahmed: "Build per v5.2").* v5.2 keeps the table and its Redis mirror,
+and US1.2.4 AC3 needs a fallback when Redis is down. Built with one writer, so it cannot go stale the way this decision
+feared: the token exchange opens a row per exchanged Hydra access token (`token_hash` = SHA-256 of the token, unique)
+and mirrors it to `tenant:{tenant_id}:session:{token_hash}`; removal, disable and erasure revoke a member's sessions
+synchronously (`UsersService.endSessions`, `OperatorErasureService`), tenant deletion through `ExchangeCacheListener`.
+A cached exchange is used only while its session is mirrored; a revoked session's token is refused (401), and a new
+sign-in of a removed member still carries no tenant. Redis is best effort on the exchange path (exchange cache, session
+mirror, Keto decision cache): with Redis down the exchange reads `users`, `sessions` and Keto. Expired rows are purged
+hourly (`SessionSweeperWorker`). `ip_hash` and `user_agent` stay null: the gateway does not forward them yet.
+**`oauth2_clients` stays not built** — the rest of this decision stands.
+
 ## V5.9 T3 — what was done and what was left, with reasons
 
 Scoped down after reading the code. Of the four §3 items, only one had a consumer, and that one was

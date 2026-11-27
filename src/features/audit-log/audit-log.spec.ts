@@ -59,7 +59,7 @@ describe('Audited actions', () => {
     });
 
     it('ignores sign-ins, which are not actions on the tenant', () => {
-        expect(toAuditEntry(new UserLoggedInEvent('u1', 't1', 'password', 'u1'))).toBeNull();
+        expect(toAuditEntry(new UserLoggedInEvent('u1', 't1', 'password', 'owner', 'u1'))).toBeNull();
     });
 
     it('names the operator, and this service for a change nobody in the dashboard made (v5.2 actor form)', () => {

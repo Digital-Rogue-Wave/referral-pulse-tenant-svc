@@ -1,4 +1,5 @@
 import type { BaseDomainEvent } from '@domains/common/events';
+import { toAuditActor } from '@common/events/actor';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
 import type { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
 import type { ConnectionCreatedEvent, ConnectionRevokedEvent, ConnectionRotatedEvent, ConnectionVerifiedEvent } from '@domains/connection';
@@ -191,13 +192,19 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
 
-    // ── Operators (Event Model v2.1 §4.12) ──
+    // ── Operators (v5.2 Event Model §5.11: user_id, tenant_id, role, previous_role, actor — never credentials) ──
     'user.registered': (e: UserRegisteredEvent) => [
         {
             eventType: 'user.registered',
             externalId: `user.registered:${e.aggregateId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.role_changed': (e: UserRoleChangedEvent) => [
@@ -205,7 +212,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.role_changed',
             externalId: `user.role_changed:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, previous_role: e.oldRole.toLowerCase(), new_role: e.newRole.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.newRole.toLowerCase(),
+                previous_role: e.oldRole.toLowerCase(),
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.removed': (e: UserRemovedEvent) => [
@@ -213,7 +226,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.removed',
             externalId: `user.removed:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.anonymised': (e: UserAnonymisedEvent) => [
@@ -237,7 +256,14 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.logged_in',
             externalId: `user.logged_in:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, auth_method: e.authMethod }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId),
+                auth_method: e.authMethod
+            }
         }
     ],
 

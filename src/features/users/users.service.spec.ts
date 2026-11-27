@@ -1,4 +1,5 @@
 import { PlanLimitService } from '@app/features/billing/plan-limit.service';
+import { SessionIndexService } from '@app/features/session/session-index.service';
 import { LimitExceededException } from '@app/features/billing/exceptions/limit-exceeded.exception';
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpStatus } from '@nestjs/common';
@@ -46,6 +47,7 @@ describe('UsersService — tenant membership', () => {
     let kratos: MockProxy<KratosService>;
     let events: MockProxy<TransactionEventEmitterService>;
     let planLimits: MockProxy<PlanLimitService>;
+    let sessions: MockProxy<SessionIndexService>;
     let rows: Map<string, Row>;
     let tx: {
         user: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
@@ -94,7 +96,8 @@ describe('UsersService — tenant membership', () => {
                 { provide: TransactionEventEmitterService, useValue: events },
                 { provide: KratosService, useValue: kratos },
                 { provide: AppLoggerService, useValue: mock<AppLoggerService>() },
-                { provide: PlanLimitService, useValue: (planLimits = mock<PlanLimitService>()) }
+                { provide: PlanLimitService, useValue: (planLimits = mock<PlanLimitService>()) },
+                { provide: SessionIndexService, useValue: (sessions = mock<SessionIndexService>()) }
             ]
         }).compile();
 
@@ -282,6 +285,7 @@ describe('UsersService — tenant membership', () => {
             expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { status: 'disabled', deletedAt: expect.any(Date) } });
             expect(tx.userRole.deleteMany).toHaveBeenCalledWith({ where: { userId: 'op' } });
             expect(kratos.revokeSessions).toHaveBeenCalledWith('kratos-op');
+            expect(sessions.revokeUser).toHaveBeenCalledWith('op');
             expect(events.emitAfterCommit).toHaveBeenCalledWith('user.removed', expect.objectContaining({ aggregateId: 'op', tenantId: TENANT }));
         });
 

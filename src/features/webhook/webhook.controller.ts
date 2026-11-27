@@ -82,11 +82,14 @@ export class WebhookController {
         const authMethod = (body.authentication_method as string) ?? 'password';
 
         // Resolve the platform user to scope the event to its tenant; identities with no membership are ignored.
-        const user = await this.prisma.user.findFirst({ where: { kratosIdentityId, deletedAt: null }, select: { id: true, tenantId: true } });
+        const user = await this.prisma.user.findFirst({
+            where: { kratosIdentityId, deletedAt: null },
+            select: { id: true, tenantId: true, role: true }
+        });
         if (user) {
             await this.prisma.$transaction(async (tx) => {
                 await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-                this.txEventEmitter.emitAfterCommit('user.logged_in', new UserLoggedInEvent(user.id, user.tenantId, authMethod, user.id));
+                this.txEventEmitter.emitAfterCommit('user.logged_in', new UserLoggedInEvent(user.id, user.tenantId, authMethod, user.role, user.id));
             });
         }
 

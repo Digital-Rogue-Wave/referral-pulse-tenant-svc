@@ -27,6 +27,7 @@ model User {
   // Relations
   tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   userRoles UserRole[]
+  sessions  Session[]
 
   @@unique([tenantId, email])
   @@index([tenantId])

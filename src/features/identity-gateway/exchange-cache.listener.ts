@@ -5,6 +5,8 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantDeletedEvent, TenantEvents } from '@domains/tenant/events/tenant.events';
 import { UserRemovedEvent, UserRoleChangedEvent } from '@domains/user';
 
+import { SessionIndexService } from '@app/features/session/session-index.service';
+
 import { CredentialResolverService } from './credential-resolver.service';
 
 /**
@@ -16,6 +18,7 @@ import { CredentialResolverService } from './credential-resolver.service';
 export class ExchangeCacheListener {
     constructor(
         private readonly credentials: CredentialResolverService,
+        private readonly sessions: SessionIndexService,
         private readonly logger: AppLoggerService
     ) {
         this.logger.setContext(ExchangeCacheListener.name);
@@ -38,6 +41,8 @@ export class ExchangeCacheListener {
 
     @OnEvent(TenantEvents.DELETED, { async: true })
     async onTenantDeleted(event: TenantDeletedEvent): Promise<void> {
+        // A deleted tenant's sessions are revoked too (its members' rows go with the tenant, so nothing else would).
+        await this.drop(() => this.sessions.revokeTenant(event.tenantId), { tenantId: event.tenantId, reason: `${TenantEvents.DELETED}: sessions` });
         await this.drop(() => this.credentials.forgetTenant(event.tenantId), { tenantId: event.tenantId, reason: TenantEvents.DELETED });
     }
 

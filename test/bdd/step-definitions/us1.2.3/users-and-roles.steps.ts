@@ -18,7 +18,7 @@ import { BDD_OWNER, makeActiveUserToken, makeHydraUserToken, makeInviteeToken } 
 import { denyKetoFor, expectKratosSessionRevocation, stubKratosIdentity } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 
-interface NewUser {
+export interface NewUser {
     tenantId: string;
     email: string;
     kratosIdentityId: string;
@@ -56,7 +56,8 @@ After({ tags: '@users-and-roles' }, async function () {
 const ownerToken = (tenantId: string): string => makeActiveUserToken(tenantId);
 const idempotent = (): string => `us123-${ulid()}`;
 
-function theNewUser(): NewUser {
+/** The user this scenario invited (shared with the US1.2.4 identity-event steps). */
+export function theNewUser(): NewUser {
     assert.ok(newUser, 'No user was invited in this scenario');
     return newUser;
 }

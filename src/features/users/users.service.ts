@@ -29,6 +29,7 @@ import { TenantEvents, TenantOwnershipTransferredEvent } from '@domains/tenant/e
 
 import { RoleGrantPolicy } from './role-grant.policy';
 import { PlanLimitService } from '@app/features/billing/plan-limit.service';
+import { SessionIndexService } from '@app/features/session/session-index.service';
 
 /**
  * `GET /v1/users/me` (v5.2 API §3.17): "the caller: id, email, role, perms[] snapshot, tenant", for any JWT. A token
@@ -71,7 +72,8 @@ export class UsersService {
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly kratos: KratosService,
         private readonly logger: AppLoggerService,
-        private readonly planLimits: PlanLimitService
+        private readonly planLimits: PlanLimitService,
+        private readonly sessions: SessionIndexService
     ) {
         this.logger.setContext(UsersService.name);
     }
@@ -194,15 +196,7 @@ export class UsersService {
             this.txEventEmitter.emitAfterCommit('user.removed', new UserRemovedEvent(id, target.tenantId, target.role, actor.userId));
         });
 
-        if (!target.kratosIdentityId) {
-            return;
-        }
-        await this.kratos.revokeSessions(target.kratosIdentityId).catch((error: unknown) => {
-            this.logger.warn('Could not revoke the removed user’s Ory sessions', {
-                userId: id,
-                reason: error instanceof Error ? error.message : 'unknown'
-            });
-        });
+        await this.endSessions(target, 'removed');
         this.logger.log('User removed', { userId: id, removedBy: actor.userId });
     }
 
@@ -375,7 +369,18 @@ export class UsersService {
         return target;
     }
 
+    /**
+     * Ends a member's sessions now, not when their tokens expire: revoked in the session index (v5.2 DB Model §3, US1.2.4),
+     * so their tokens are refused on the next request, and ended in Ory Kratos.
+     */
     private async endSessions(target: UserProps, reason: string): Promise<void> {
+        try {
+            await this.sessions.revokeUser(target.id);
+        } catch (error) {
+            this.logger.error(`Could not revoke the ${reason} user’s sessions`, error instanceof Error ? error.stack : undefined, {
+                userId: target.id
+            });
+        }
         if (!target.kratosIdentityId) {
             return;
         }

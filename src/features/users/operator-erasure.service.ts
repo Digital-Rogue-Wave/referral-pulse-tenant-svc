@@ -6,6 +6,7 @@ import { RoleEnum } from '@common/enums/role.enum';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { PRODUCING_SERVICE } from '@common/events/outbox/event-outbox.writer';
+import { SessionIndexService } from '@app/features/session/session-index.service';
 import { ErasureReceiptResponse, OperatorErasureDto } from '@domains/erasure';
 import { TenantStatus } from '@domains/tenant/tenant.types';
 import { UserAnonymisedEvent, UserRemovedEvent } from '@domains/user';
@@ -31,6 +32,7 @@ export class OperatorErasureService {
         private readonly prisma: PrivilegedDatabaseService,
         private readonly kratos: KratosService,
         private readonly txEventEmitter: TransactionEventEmitterService,
+        private readonly sessions: SessionIndexService,
         private readonly logger: AppLoggerService
     ) {
         this.logger.setContext(OperatorErasureService.name);
@@ -70,6 +72,10 @@ export class OperatorErasureService {
             }
         });
 
+        // An erased member's sessions end with the identity (US1.2.4): their tokens are refused on the next request.
+        for (const member of live) {
+            await this.sessions.revokeUser(member.id);
+        }
         this.logger.log('Operator data erased', { dsrId: dto.dsrId, records: live.length });
         return this.receipt(
             dto,

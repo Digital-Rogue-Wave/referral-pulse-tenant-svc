@@ -9,10 +9,12 @@ import type { IInternalTokenClaims, IJwtPayload } from '@app/types';
 
 import { AuthorizationService } from '@common/auth/authz/authorization.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
+import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisService } from '@common/redis/redis.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { ApiKeyService } from '@app/features/api-key/api-key.service';
 import { BREAK_GLASS_PERMISSIONS, BreakGlassService } from '@app/features/break-glass/break-glass.service';
+import { OpenedSession, SessionIndexService } from '@app/features/session/session-index.service';
 import { ApiKeyType } from '@domains/api-key';
 import { TenantStatus } from '@domains/tenant/tenant.types';
 
@@ -46,10 +48,13 @@ export interface ExchangeContext {
  *   is resolved from Keto now. An identity with no membership yet (an invitee) gets a token without a
  *   tenant, usable only on tenant-optional routes.
  *
- * Closed tenants are refused here, once, instead of in every service. A removed member is not refused: their
- * token simply carries no tenant, like an invitee's, and their cached exchanges are dropped on removal (`forgetUser`).
+ * Closed tenants are refused here, once, instead of in every service. A member's exchange opens a session in the session
+ * index (v5.2 DB Model §3 `sessions`, US1.2.4); removal, disable and tenant closure revoke it, and a revoked session's
+ * token is refused. A new sign-in of a removed member carries no tenant, like an invitee's.
  * User-token exchanges are cached by credential hash until shortly before the minted internal JWT expires (at most
- * `INTERNAL_JWT_TTL_SECONDS`), and indexed per user so a removal or role change takes effect on the next request.
+ * `INTERNAL_JWT_TTL_SECONDS`); a cached member exchange is used only while Redis still mirrors its session, so a
+ * revocation takes effect on the next request. Redis is best effort throughout: when it fails, the exchange is resolved
+ * from Postgres (users, sessions) and Keto, so valid sessions keep working.
  */
 /** The cached exchange keys of one user (`authn:exchange:*`), so they can be dropped together. */
 function userExchangesKey(userId: string): string {
@@ -74,8 +79,11 @@ export class CredentialResolverService {
         private readonly apiKeys: ApiKeyService,
         private readonly authorization: AuthorizationService,
         private readonly internalTokens: InternalTokenService,
-        private readonly breakGlass: BreakGlassService
+        private readonly breakGlass: BreakGlassService,
+        private readonly sessions: SessionIndexService,
+        private readonly logger: AppLoggerService
     ) {
+        this.logger.setContext(CredentialResolverService.name);
         const auth = configService.getOrThrow('auth', { infer: true });
         this.platformConsoleClientId = auth.platformConsoleClientId;
         this.hydraJwks = new JwksClient({ jwksUri: auth.jwksUri, cache: true, rateLimit: true });
@@ -97,15 +105,43 @@ export class CredentialResolverService {
             return this.resolvePlatformToken(credential, context);
         }
 
-        const cacheKey = `authn:exchange:${createHash('sha256').update(credential).digest('hex')}`;
-        const cached = await this.redis.get<ResolvedCredential>(cacheKey, { tenantScoped: false });
-        if (cached && new Date(cached.expiresAt).getTime() - Date.now() > 30_000) {
+        const tokenHash = createHash('sha256').update(credential).digest('hex');
+        const cacheKey = `authn:exchange:${tokenHash}`;
+        const cached = await this.cached(cacheKey);
+        if (cached && new Date(cached.expiresAt).getTime() - Date.now() > 30_000 && (await this.sessionStillOpen(cached, tokenHash))) {
             return { ...cached, expiresAt: new Date(cached.expiresAt) };
         }
 
-        const resolved = await this.resolveUserToken(credential);
+        const resolved = await this.resolveUserToken(credential, tokenHash);
+        await this.cache(cacheKey, resolved);
+        return resolved;
+    }
+
+    /** A cached member exchange counts only while its session is mirrored: revocation drops the mirror. */
+    private async sessionStillOpen(cached: ResolvedCredential, tokenHash: string): Promise<boolean> {
+        const tenantId = cached.claims.tenant_id;
+        if (!cached.claims.user_id || !tenantId) {
+            return true;
+        }
+        return this.sessions.isMirrored(tenantId, tokenHash);
+    }
+
+    /** Best effort: an unreadable cache is a miss, resolved from Postgres and Keto (US1.2.4 AC3). */
+    private async cached(cacheKey: string): Promise<ResolvedCredential | undefined> {
+        try {
+            return await this.redis.get<ResolvedCredential>(cacheKey, { tenantScoped: false });
+        } catch (error) {
+            this.warnRedis('read', error);
+            return undefined;
+        }
+    }
+
+    private async cache(cacheKey: string, resolved: ResolvedCredential): Promise<void> {
         const ttl = Math.floor((resolved.expiresAt.getTime() - Date.now()) / 1000) - 30;
-        if (ttl > 0) {
+        if (ttl <= 0) {
+            return;
+        }
+        try {
             await this.redis.set(cacheKey, resolved, { tenantScoped: false, ttl });
             if (resolved.claims.user_id) {
                 await this.redis.addToSet(userExchangesKey(resolved.claims.user_id), cacheKey, ttl);
@@ -113,8 +149,13 @@ export class CredentialResolverService {
             if (resolved.claims.tenant_id) {
                 await this.redis.addToSet(tenantExchangesKey(resolved.claims.tenant_id), cacheKey, ttl);
             }
+        } catch (error) {
+            this.warnRedis('write', error);
         }
-        return resolved;
+    }
+
+    private warnRedis(operation: 'read' | 'write', error: unknown): void {
+        this.logger.warn(`Exchange cache ${operation} failed; resolving without it`, { reason: error instanceof Error ? error.message : 'unknown' });
     }
 
     /**
@@ -207,13 +248,13 @@ export class CredentialResolverService {
         return { ...this.internalTokens.issue(`api_key:${apiKey.id}`, claims, notAfter), claims };
     }
 
-    private async resolveUserToken(token: string): Promise<ResolvedCredential> {
+    private async resolveUserToken(token: string, tokenHash: string): Promise<ResolvedCredential> {
         const payload = await this.verifyHydraToken(token);
         const identityId = payload.sub;
         const user = await this.prisma.user.findFirst({
             // A disabled member (E1 D5) resolves like an identity with no membership: no tenant, no perms.
             where: { kratosIdentityId: identityId, deletedAt: null, disabledAt: null },
-            select: { id: true, tenantId: true, email: true }
+            select: { id: true, tenantId: true, email: true, role: true }
         });
 
         const claims: IInternalTokenClaims = {
@@ -228,11 +269,29 @@ export class CredentialResolverService {
         };
         if (user) {
             await this.assertTenantOpen(user.tenantId);
+            await this.assertSessionOpen({
+                tokenHash,
+                userId: user.id,
+                tenantId: user.tenantId,
+                role: user.role,
+                expiresAt: new Date(payload.exp * 1000)
+            });
             claims.perms = await this.authorization.resolvePermissions(user.id, user.tenantId);
+        } else if (await this.sessions.wasRevoked(tokenHash)) {
+            // A removed or disabled member presenting the token of their revoked session; a new sign-in of theirs has no
+            // session yet and carries no tenant, like an invitee's.
+            throw this.unauthenticated('authentication_error', 'This session was revoked');
         }
 
         const subject = user ? `user:${user.id}` : `identity:${identityId}`;
         return { ...this.internalTokens.issue(subject, claims, new Date(payload.exp * 1000)), claims };
+    }
+
+    /** Opens (or finds) the token's session; a revoked one is refused: the token was issued before a removal or disable. */
+    private async assertSessionOpen(session: OpenedSession): Promise<void> {
+        if ((await this.sessions.open(session)) === 'revoked') {
+            throw this.unauthenticated('authentication_error', 'This session was revoked');
+        }
     }
 
     /** A deleted/closed tenant authenticates nobody. Suspension and locks are enforced per route by the tenant guards. */

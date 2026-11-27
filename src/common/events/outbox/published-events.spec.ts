@@ -59,7 +59,7 @@ const EVENTS: BaseDomainEvent[] = [
     new UserRoleChangedEvent('u2', T, 'viewer', 'admin', 'u1'),
     new UserRemovedEvent('u2', T, 'operator', 'u1'),
     new UserInvitedEvent('inv1', T, 'operator', 'u1'),
-    new UserLoggedInEvent('u1', T, 'password', 'u1'),
+    new UserLoggedInEvent('u1', T, 'password', 'owner', 'u1'),
     new UserAnonymisedEvent('u2', T, 'dsr1'),
     new ApiKeyCreatedEvent(
         'k1',
@@ -185,6 +185,22 @@ describe('Published events — the wire contract of every tenant-service event',
         const [draft] = toPublishedEvents(event.eventType, event);
 
         expect(draft!.properties).not.toHaveProperty('verification_required_above');
+    });
+
+    it('gives every user.* event user_id, tenant_id, role, previous_role and actor (v5.2 Event Model §5.11, US1.2.4)', () => {
+        const props = (type: string) => toPublishedEvents(type, EVENTS.find((e) => e.eventType === type)!)[0]!.properties;
+
+        expect(props('user.registered')).toEqual({ user_id: 'u1', tenant_id: T, role: 'owner', previous_role: null, actor: 'service:tenant-svc' });
+        expect(props('user.role_changed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'admin', previous_role: 'viewer', actor: 'user:u1' });
+        expect(props('user.removed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'operator', previous_role: null, actor: 'user:u1' });
+        expect(props('user.logged_in')).toEqual({
+            user_id: 'u1',
+            tenant_id: T,
+            role: 'owner',
+            previous_role: null,
+            actor: 'user:u1',
+            auth_method: 'password'
+        });
     });
 
     it('tells consumers which tenant a revoked key belonged to, as api_key.created does (US1.4.2 F2)', () => {
