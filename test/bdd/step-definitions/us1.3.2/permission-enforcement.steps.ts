@@ -5,9 +5,6 @@
  */
 
 import { After, DataTable, Given, Then, When } from '@cucumber/cucumber';
-import { RequestMethod } from '@nestjs/common';
-import { METHOD_METADATA, PATH_METADATA, VERSION_METADATA } from '@nestjs/common/constants';
-import { ModulesContainer } from '@nestjs/core';
 import assert from 'assert';
 import * as jwt from 'jsonwebtoken';
 import { ulid } from 'ulid';
@@ -21,6 +18,7 @@ import { getTestApp } from '../../support/app.bootstrap';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeHydraUserToken } from '../../support/jwt.helper';
 import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
+import { declares, registeredRoutes, type RegisteredRoute } from '../../support/routes';
 import type { BddWorldInterface } from '../../support/world';
 
 const FIFTEEN_MINUTES = 15 * 60;
@@ -72,39 +70,8 @@ function checksSinceRemoval(permission: string) {
         .filter((check) => check.namespace === namespace && check.relation === relation);
 }
 
-/** `METHOD /v{version}/{controller path}/{handler path}` for every route handler the application registered. */
-function registeredRoutes(): { route: string; handler: object; controller: object }[] {
-    const routes: { route: string; handler: object; controller: object }[] = [];
-    for (const module of getTestApp().get(ModulesContainer).values()) {
-        for (const wrapper of module.controllers.values()) {
-            const controller = wrapper.metatype as unknown as { prototype: Record<string, unknown> } | null;
-            if (!controller) {
-                continue;
-            }
-            const base = String(Reflect.getMetadata(PATH_METADATA, controller) ?? '');
-            // A version-neutral controller carries a symbol, a multi-version one an array: only a plain string is a prefix.
-            const declaredVersion: unknown = Reflect.getMetadata(VERSION_METADATA, controller);
-            const version = typeof declaredVersion === 'string' ? declaredVersion : undefined;
-            for (const name of Object.getOwnPropertyNames(controller.prototype)) {
-                const handler = controller.prototype[name];
-                if (name === 'constructor' || typeof handler !== 'function' || Reflect.getMetadata(PATH_METADATA, handler) === undefined) {
-                    continue;
-                }
-                const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as number];
-                const path = [version ? `v${version}` : '', base, String(Reflect.getMetadata(PATH_METADATA, handler))]
-                    .flatMap((part) => part.split('/'))
-                    .filter(Boolean)
-                    .join('/');
-                routes.push({ route: `${method} /${path}`, handler, controller });
-            }
-        }
-    }
-    return routes;
-}
-
-function declaresAuthorization(handler: object, controller: object): boolean {
-    const declared = (key: string): boolean => Reflect.getMetadata(key, handler) !== undefined || Reflect.getMetadata(key, controller) !== undefined;
-    return [PERMISSIONS_KEY, SERVICE_CAPABILITIES_KEY, PLATFORM_ADMIN_KEY, IS_PUBLIC_KEY].some(declared);
+function declaresAuthorization(route: RegisteredRoute): boolean {
+    return [PERMISSIONS_KEY, SERVICE_CAPABILITIES_KEY, PLATFORM_ADMIN_KEY, IS_PUBLIC_KEY].some((key) => declares(route, key));
 }
 
 // ─── Given / When ────────────────────────────────────────────────────────────
@@ -179,7 +146,7 @@ Then(
         const selfScoped = new Set(table.hashes().map((row) => `${row['method']} ${row['path']}`));
         const routes = registeredRoutes();
         assert.ok(routes.length > 50, `Only ${routes.length} routes found`);
-        const undeclared = routes.filter(({ handler, controller }) => !declaresAuthorization(handler, controller)).map(({ route }) => route);
+        const undeclared = routes.filter((route) => !declaresAuthorization(route)).map(({ route }) => route);
         assert.deepStrictEqual(undeclared.sort(), [...selfScoped].sort());
     }
 );
