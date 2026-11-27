@@ -115,8 +115,8 @@ describe('InvitationService', () => {
             expect(delegate.create).not.toHaveBeenCalled();
         });
 
-        it('then nobody can invite an Owner', async () => {
-            usersService.roleOf.mockResolvedValue(RoleEnum.OWNER);
+        it('then only an Owner can invite an Owner (v5.2 co-Owners, US1.3.1)', async () => {
+            usersService.roleOf.mockResolvedValue(RoleEnum.OPERATOR);
             await expect(service.create(admin, { email: 'x@acme.com', role: RoleEnum.OWNER })).rejects.toBeInstanceOf(BaseException);
         });
 

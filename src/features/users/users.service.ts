@@ -152,7 +152,7 @@ export class UsersService {
     async updateRole(actor: IAuthenticatedUser, id: string, dto: UpdateUserRoleDto): Promise<UserResponse> {
         const actorRole = await this.roleOf(actor);
         const target = await this.findMember(id);
-        RoleGrantPolicy.assertCanManage(actorRole, actor.userId, { id: target.id, role: target.role as RoleEnum });
+        RoleGrantPolicy.assertCanManage(actorRole, actor.userId, { id: target.id, role: target.role as RoleEnum }, { ownRoleChange: true });
         RoleGrantPolicy.assertCanGrant(actorRole, dto.role);
         if (target.role === dto.role) {
             return userResponseMapper.toResponse(target);

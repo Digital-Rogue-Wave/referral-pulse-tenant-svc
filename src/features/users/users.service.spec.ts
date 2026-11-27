@@ -194,9 +194,12 @@ describe('UsersService — tenant membership', () => {
     describe('when adding a member', () => {
         beforeEach(() => kratos.getIdentity.mockResolvedValue({ id: 'kratos-new', schema_id: 'default', traits: { email: 'new@acme.io' } }));
 
-        it('then nobody can grant the Owner role directly', async () => {
+        it('then an Owner can add another Owner: a tenant may have several (v5.2 R-ACT-01, US1.3.1)', async () => {
             seed(member('owner', RoleEnum.OWNER));
-            await expectStatus(service.addUser(actorAs('owner'), { kratosIdentityId: 'kratos-new', role: RoleEnum.OWNER }), HttpStatus.FORBIDDEN);
+
+            await service.addUser(actorAs('owner'), { kratosIdentityId: 'kratos-new', role: RoleEnum.OWNER });
+
+            expect(tx.user.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: RoleEnum.OWNER }) });
         });
 
         it('then a Viewer cannot grant a role above their own', async () => {
@@ -230,9 +233,30 @@ describe('UsersService — tenant membership', () => {
             await expectStatus(service.updateRole(actorAs('o1'), 'o2', { role: RoleEnum.VIEWER }), HttpStatus.FORBIDDEN);
         });
 
-        it('then nobody can change their own role', async () => {
+        it('then the last Owner cannot step down (409, US1.3.1 AC3)', async () => {
             seed(member('owner', RoleEnum.OWNER));
-            await expectStatus(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), HttpStatus.FORBIDDEN);
+            await expectStatus(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), HttpStatus.CONFLICT);
+        });
+
+        it('then an Owner can step down while another Owner remains', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('co', RoleEnum.OWNER));
+
+            await service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR });
+
+            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'owner' }, data: { role: RoleEnum.OPERATOR } });
+        });
+
+        it('then an Owner can make a member an Owner', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
+
+            await service.updateRole(actorAs('owner'), 'op', { role: RoleEnum.OWNER });
+
+            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { role: RoleEnum.OWNER } });
+        });
+
+        it('then nobody but an Owner changes their own role', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
+            await expectStatus(service.updateRole(actorAs('op'), 'op', { role: RoleEnum.VIEWER }), HttpStatus.FORBIDDEN);
         });
 
         it('then the Owner can move an Operator to Support, replacing the projection and emitting user.role_changed', async () => {
