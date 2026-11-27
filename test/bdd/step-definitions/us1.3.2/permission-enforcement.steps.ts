@@ -142,7 +142,7 @@ Given(
     }
 );
 
-Given('that internal JWT expires at most 15 minutes after it was issued', function () {
+Then('that internal JWT expires at most 15 minutes after it was issued', function () {
     const { iat, exp } = jwt.decode(theInternalToken()) as jwt.JwtPayload;
     assert.ok(iat && exp && exp - iat > 0 && exp - iat <= FIFTEEN_MINUTES, `Lifetime ${String(exp! - iat!)}s is not within (0, 900]`);
 });

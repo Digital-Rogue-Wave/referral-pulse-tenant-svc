@@ -71,7 +71,7 @@ Feature: The permission catalogue is enforced — snapshot for coarse checks, li
   Scenario: A snapshot-checked action keeps working until the JWT expires
     Given the Owner of a fresh tenant has signed in, Keto holding the Owner role's tuples for them
     And the gateway has exchanged their Hydra access token for an internal JWT carrying "users:read"
-    And that internal JWT expires at most 15 minutes after it was issued
+    Then that internal JWT expires at most 15 minutes after it was issued
     Given Keto no longer holds the Owner's "users:read" tuple
     When the Owner lists the tenant's users with the same internal JWT
     Then the response status should be 200
