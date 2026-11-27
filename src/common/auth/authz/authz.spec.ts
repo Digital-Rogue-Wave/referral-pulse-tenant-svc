@@ -217,9 +217,31 @@ describe('AuthorizationService', () => {
 
     it('caches denials too', async () => {
         keto.check.mockResolvedValue(false);
-        await service.userHas('u1', 't1', 'tenant:billing');
-        expect(await service.userHas('u1', 't1', 'tenant:billing')).toBe(false);
+        await service.userHas('u1', 't1', 'campaigns:write');
+        expect(await service.userHas('u1', 't1', 'campaigns:write')).toBe(false);
         expect(keto.check).toHaveBeenCalledTimes(1);
+    });
+
+    it('never consults or fills the decision cache for a live-checked permission (US1.3.2 AC2)', async () => {
+        cache.set('keto:decision:user:u1:approve:rewards:t1', 'allow');
+        keto.check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+        expect(await service.userHas('u1', 't1', 'rewards:approve')).toBe(true);
+        // The tuple is removed: the very next check is refused, whatever the cache holds.
+        expect(await service.userHas('u1', 't1', 'rewards:approve')).toBe(false);
+
+        expect(keto.check).toHaveBeenCalledTimes(2);
+        expect(redis.get).not.toHaveBeenCalled();
+        expect(redis.set).not.toHaveBeenCalled();
+    });
+
+    it('asks Keto live for a service’s narrow permission on a tenant', async () => {
+        keto.check.mockResolvedValue(true);
+        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
+        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
+        expect(keto.check).toHaveBeenCalledTimes(2);
+        expect(keto.check).toHaveBeenCalledWith('payouts', 't1', 'confirm', 'service:payout-worker');
+        expect(redis.get).not.toHaveBeenCalled();
     });
 
     it('resolves the perms snapshot as exactly the catalog permissions Keto grants', async () => {

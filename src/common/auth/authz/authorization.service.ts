@@ -13,9 +13,12 @@ import {
     serviceSubject,
     userSubject
 } from './keto-tuples';
-import { ALL_PERMISSIONS, Permission, splitPermission } from './permission-catalog';
+import { ALL_PERMISSIONS, LIVE_CHECK_PERMISSIONS, Permission, splitPermission } from './permission-catalog';
 
-/** DB Model §3 Redis: `keto:decision:*`, 30–60 s — short enough that a role change lands within a minute. */
+/**
+ * DB Model §3 Redis: `keto:decision:*`, 30–60 s — short enough that a role change lands within a minute. Never
+ * consulted for a live-checked permission (DB §3, API §2 "Enforcement split", US1.3.2 AC2).
+ */
 const DECISION_TTL_SECONDS = 45;
 
 /**
@@ -29,9 +32,15 @@ export class AuthorizationService {
         private readonly redis: RedisService
     ) {}
 
-    /** Live-check a tenant-scoped permission for a user (object = the tenant). */
+    /**
+     * Check a tenant-scoped permission for a user (object = the tenant). A live-checked permission always asks Keto, so
+     * it is refused as soon as its tuple is removed; any other may be answered from the decision cache.
+     */
     async userHas(userId: string, tenantId: string, permission: Permission): Promise<boolean> {
         const { namespace, relation } = splitPermission(permission);
+        if (LIVE_CHECK_PERMISSIONS.has(permission)) {
+            return this.keto.check(namespace, tenantId, relation, userSubject(userId));
+        }
         return this.decide(namespace, tenantId, relation, userSubject(userId));
     }
 
@@ -53,13 +62,12 @@ export class AuthorizationService {
      */
     async serviceHasPermission(clientId: string, tenantId: string, permission: Permission): Promise<boolean> {
         const { namespace, relation } = splitPermission(permission);
-        return this.decide(namespace, tenantId, relation, serviceSubject(clientId));
+        return this.keto.check(namespace, tenantId, relation, serviceSubject(clientId));
     }
 
     /**
      * The `perms` snapshot for the internal JWT (API §2): every catalog permission the user holds in
-     * their tenant. Checks run in parallel and share the decision cache, so a warm token re-mint costs
-     * Redis round-trips only.
+     * their tenant. Checks run in parallel; the snapshot ones share the decision cache, the live ones ask Keto.
      */
     async resolvePermissions(userId: string, tenantId: string): Promise<Permission[]> {
         const decisions = await Promise.all(
