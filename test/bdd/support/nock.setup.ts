@@ -31,8 +31,8 @@ interface KetoCheck {
     subject_id: string;
 }
 
-/** Subjects whose Keto answers come from their own tuples (`namespace:relation` on one object) instead of allow-all. */
-const tuplesBySubject = new Map<string, { object: string; permissions: ReadonlySet<string> }>();
+/** Subjects whose Keto answers come from their own tuples (`namespace:relation` on an object) instead of allow-all. */
+const tuplesBySubject = new Map<string, { object: string; permissions: ReadonlySet<string> }[]>();
 /** Every check Keto received for a subject with tuples, in order. */
 const checksBySubject = new Map<string, KetoCheck[]>();
 
@@ -42,7 +42,7 @@ function answerCheck(check: KetoCheck): boolean {
         return !deniedSubjects.has(check.subject_id);
     }
     checksBySubject.get(check.subject_id)!.push(check);
-    return check.object === tuples.object && tuples.permissions.has(`${check.namespace}:${check.relation}`);
+    return tuples.some(({ object, permissions }) => check.object === object && permissions.has(`${check.namespace}:${check.relation}`));
 }
 
 /**
@@ -70,8 +70,23 @@ export function setupNock(): void {
  * fresh subject per scenario: decisions are cached in Redis.
  */
 export function setKetoTuples(subjectId: string, object: string, permissions: readonly string[]): void {
-    tuplesBySubject.set(subjectId, { object, permissions: new Set(permissions) });
+    tuplesBySubject.set(subjectId, [{ object, permissions: new Set(permissions) }]);
     checksBySubject.set(subjectId, []);
+}
+
+/** Back to the default allow-all answer for the subject, for subjects other scenarios share (e.g. a service client id). */
+export function clearKetoTuples(subjectId: string): void {
+    tuplesBySubject.delete(subjectId);
+    checksBySubject.delete(subjectId);
+}
+
+/** Keto also holds these tuples for the subject on another object (after `setKetoTuples`), e.g. a service capability. */
+export function addKetoTuples(subjectId: string, object: string, permissions: readonly string[]): void {
+    const held = tuplesBySubject.get(subjectId) ?? [];
+    tuplesBySubject.set(subjectId, [...held, { object, permissions: new Set(permissions) }]);
+    if (!checksBySubject.has(subjectId)) {
+        checksBySubject.set(subjectId, []);
+    }
 }
 
 /** The checks Keto received for a subject given tuples with `setKetoTuples`. */

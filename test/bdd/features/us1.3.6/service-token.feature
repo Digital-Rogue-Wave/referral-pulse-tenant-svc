@@ -7,9 +7,7 @@ Feature: Service token authentication (US1.3.6)
   Background:
     Given the application is running
 
-@us-1.3.6
-@ac-us-1.3.6-1
-@evidence-partial
+@extension
   Scenario: Service token can access internal endpoint
     Given I have a service token for tenant "default-tenant"
     When I send a GET request to "/api/v1/internal/tenants/default-tenant/status" with that token
