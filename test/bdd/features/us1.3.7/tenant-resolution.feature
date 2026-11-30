@@ -7,9 +7,7 @@ Feature: Tenant resolution for a non-existent tenant (US1.3.7)
   Background:
     Given the application is running
 
-@us-1.3.7
-@ac-us-1.3.7-2
-@evidence-partial
+@extension
   Scenario: Valid JWT for non-existent tenant returns 404
     Given I have a valid JWT for tenant "bdd-nonexistent-tenant-xyz"
     When I send a GET request to "/api/v1/billing/plan" with that token

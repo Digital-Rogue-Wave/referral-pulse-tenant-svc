@@ -17,7 +17,8 @@ export interface TenantAccessState {
 
 /** Short enough that a change made by another pod (which cannot evict this pod's view) is seen quickly. */
 const TTL_SECONDS = 15;
-const key = (tenantId: string): string => `tenant-access:${tenantId}`;
+/** Under the tenant, like every key of tenant data (US1.3.7 AC3): `tenant:{tenant_id}:access`. */
+const key = (tenantId: string): string => `${tenantId}:access`;
 
 /**
  * Cache of the tenant state read on every request by `TenantAccessGuard`. Entries live 15 s and are

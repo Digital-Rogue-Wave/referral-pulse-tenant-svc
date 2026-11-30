@@ -23,7 +23,8 @@ export const BREAK_GLASS_EXPIRE_JOB = 'expire';
  */
 export const BREAK_GLASS_PERMISSIONS: readonly Permission[] = ALL_PERMISSIONS.filter((permission) => splitPermission(permission).relation === 'read');
 
-const grantKey = (staffIdentityId: string, tenantId: string): string => `break-glass:${staffIdentityId}:${tenantId}`;
+/** A window is access to one tenant's data, so it lives under that tenant (US1.3.7 AC3). A request is found by its id. */
+const grantKey = (staffIdentityId: string, tenantId: string): string => `${tenantId}:break-glass:${staffIdentityId}`;
 const requestKey = (requestId: string): string => `break-glass-request:${requestId}`;
 const superAdmin = (staffIdentityId: string): string => `super_admin:${staffIdentityId}`;
 const NOT_TENANT_SCOPED = { tenantScoped: false } as const;

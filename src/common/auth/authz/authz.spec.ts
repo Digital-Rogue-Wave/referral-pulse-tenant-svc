@@ -210,6 +210,8 @@ describe('AuthorizationService', () => {
 
         expect(keto.check).toHaveBeenCalledTimes(1);
         expect(keto.check).toHaveBeenCalledWith('campaigns', 't1', 'write', 'user:u1');
+        // Under the tenant (DB Model v5.2 §3 tenant:{tenant_id}:keto:decision:…, US1.3.7 AC3).
+        expect(redis.set.mock.calls[0]![0]).toBe('t1:keto:decision:user:u1:write:campaigns');
         const ttl = (redis.set.mock.calls[0]![2] as { ttl: number }).ttl;
         expect(ttl).toBeGreaterThanOrEqual(30);
         expect(ttl).toBeLessThanOrEqual(60);
@@ -257,6 +259,11 @@ describe('AuthorizationService', () => {
         // E1 D17: the subject is the staff identity, never a tenant user.
         expect(keto.check).toHaveBeenCalledWith('platform', 'referralai', 'admin', 'staff:kratos-9');
         expect(keto.check).toHaveBeenCalledWith('services', 'tenant_status.read', 'call', 'service:workflow-svc');
+        // Platform and service-capability decisions are not tenant data: their cache keys stay global.
+        expect(redis.set.mock.calls.map(([key]) => key)).toEqual([
+            'keto:decision:staff:kratos-9:admin:platform:referralai',
+            'keto:decision:service:workflow-svc:call:services:tenant_status.read'
+        ]);
     });
 });
 

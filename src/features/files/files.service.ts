@@ -36,8 +36,9 @@ export class FilesService {
     }
 
     /** Look up a file by id scoped to the current tenant (controller-facing). */
-    async findOneForTenant(id: string): Promise<NullableType<File>> {
-        return this.findOne({ id, tenantId: this.requireTenantId() });
+    /** Another tenant's file, or none, is a 404 — never an empty 200 (US1.3.7 AC2). */
+    async findOneForTenant(id: string): Promise<File> {
+        return this.findOneOrFail({ id, tenantId: this.requireTenantId() });
     }
 
     async findOne(where: Prisma.FileWhereInput): Promise<NullableType<File>> {

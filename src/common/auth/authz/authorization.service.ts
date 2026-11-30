@@ -41,7 +41,7 @@ export class AuthorizationService {
         if (LIVE_CHECK_PERMISSIONS.has(permission)) {
             return this.keto.check(namespace, tenantId, relation, userSubject(userId));
         }
-        return this.decide(namespace, tenantId, relation, userSubject(userId));
+        return this.decide(namespace, tenantId, relation, userSubject(userId), tenantId);
     }
 
     /**
@@ -76,8 +76,14 @@ export class AuthorizationService {
         return decisions.filter(([, allowed]) => allowed).map(([permission]) => permission);
     }
 
-    private async decide(namespace: string, object: string, relation: string, subject: string): Promise<boolean> {
-        const key = `keto:decision:${subject}:${relation}:${namespace}:${object}`;
+    /**
+     * A decision about a tenant's object is cached under the tenant (DB Model v5.2 §3
+     * `tenant:{tenant_id}:keto:decision:…`, US1.3.7 AC3); the platform and service-capability decisions are not tenant
+     * data and stay global.
+     */
+    private async decide(namespace: string, object: string, relation: string, subject: string, tenantId?: string): Promise<boolean> {
+        const decision = `keto:decision:${subject}:${relation}:${namespace}`;
+        const key = tenantId ? `${tenantId}:${decision}` : `${decision}:${object}`;
         // The cache is best effort (US1.2.4 AC3): with Redis down every decision goes to Keto, never to a refusal.
         const cached = await this.redis.get<string>(key, { tenantScoped: false, serialize: false }).catch(() => undefined);
         if (cached !== undefined) {

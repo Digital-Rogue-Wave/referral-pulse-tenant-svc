@@ -26,17 +26,17 @@ export class ExchangeCacheListener {
 
     @OnEvent('user.removed', { async: true })
     async onUserRemoved(event: UserRemovedEvent): Promise<void> {
-        await this.forget(event.aggregateId, 'user.removed');
+        await this.forget(event.tenantId, event.aggregateId, 'user.removed');
     }
 
     @OnEvent('user.disabled', { async: true })
-    async onUserDisabled(event: { aggregateId: string }): Promise<void> {
-        await this.forget(event.aggregateId, 'user.disabled');
+    async onUserDisabled(event: { aggregateId: string; tenantId: string }): Promise<void> {
+        await this.forget(event.tenantId, event.aggregateId, 'user.disabled');
     }
 
     @OnEvent('user.role_changed', { async: true })
     async onUserRoleChanged(event: UserRoleChangedEvent): Promise<void> {
-        await this.forget(event.aggregateId, 'user.role_changed');
+        await this.forget(event.tenantId, event.aggregateId, 'user.role_changed');
     }
 
     @OnEvent(TenantEvents.DELETED, { async: true })
@@ -46,8 +46,8 @@ export class ExchangeCacheListener {
         await this.drop(() => this.credentials.forgetTenant(event.tenantId), { tenantId: event.tenantId, reason: TenantEvents.DELETED });
     }
 
-    private async forget(userId: string, reason: string): Promise<void> {
-        await this.drop(() => this.credentials.forgetUser(userId), { userId, reason });
+    private async forget(tenantId: string, userId: string, reason: string): Promise<void> {
+        await this.drop(() => this.credentials.forgetUser(tenantId, userId), { tenantId, userId, reason });
     }
 
     private async drop(forget: () => Promise<number>, context: Record<string, string>): Promise<void> {

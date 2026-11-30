@@ -338,8 +338,8 @@ describe('CredentialResolverService', () => {
             const tokenLifetime = Math.round((resolved.expiresAt.getTime() - Date.now()) / 1000);
             expect(cacheKey).toMatch(/^authn:exchange:[0-9a-f]{64}$/);
             expect(options?.ttl).toBeLessThanOrEqual(tokenLifetime - 29);
-            expect(redis.addToSet).toHaveBeenCalledWith('authn:exchange:user:u1', cacheKey, options?.ttl);
-            expect(redis.addToSet).toHaveBeenCalledWith('authn:exchange:tenant:t1', cacheKey, options?.ttl);
+            expect(redis.addToSet).toHaveBeenCalledWith('t1:authn:exchange:user:u1', cacheKey, options?.ttl);
+            expect(redis.addToSet).toHaveBeenCalledWith('t1:authn:exchanges', cacheKey, options?.ttl);
         });
 
         it('then it opens the token’s session in the index, keyed by the token hash (US1.2.4)', async () => {
@@ -417,7 +417,7 @@ describe('CredentialResolverService', () => {
 
             await expect(resolver.forgetTenant('t1')).resolves.toBe(1);
 
-            expect(redis.takeSet).toHaveBeenCalledWith('authn:exchange:tenant:t1');
+            expect(redis.takeSet).toHaveBeenCalledWith('t1:authn:exchanges');
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:ccc', false);
         });
     });
@@ -426,9 +426,9 @@ describe('CredentialResolverService', () => {
         it('then every cached exchange of theirs is dropped, so the next request resolves them again', async () => {
             redis.takeSet.mockResolvedValue(['authn:exchange:aaa', 'authn:exchange:bbb']);
 
-            await expect(resolver.forgetUser('u1')).resolves.toBe(2);
+            await expect(resolver.forgetUser('t1', 'u1')).resolves.toBe(2);
 
-            expect(redis.takeSet).toHaveBeenCalledWith('authn:exchange:user:u1');
+            expect(redis.takeSet).toHaveBeenCalledWith('t1:authn:exchange:user:u1');
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:aaa', false);
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:bbb', false);
         });

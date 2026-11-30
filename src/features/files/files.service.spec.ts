@@ -48,6 +48,12 @@ describe('FilesService', () => {
         expect(prisma.file.findFirst).toHaveBeenCalledWith({ where: { id: 'file-1', tenantId, deletedAt: null } });
     });
 
+    it("findOneForTenant answers 404 for another tenant's file, never an empty 200 (US1.3.7 AC2)", async () => {
+        (prisma.file.findFirst as jest.Mock).mockResolvedValue(null);
+
+        await expect(service.findOneForTenant('file-of-another-tenant')).rejects.toMatchObject({ status: 404 });
+    });
+
     it('uploadFile stores via S3Service and stamps the tenant + returned location', async () => {
         s3.upload.mockResolvedValue({ key: `tenants/${tenantId}/x.png`, bucket: 'b', location: 's3://b/tenants/t/x.png', etag: 'e' });
         (prisma.file.create as jest.Mock).mockImplementation(({ data }: { data: Record<string, unknown> }) =>

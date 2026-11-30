@@ -15,7 +15,6 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { File } from '@prisma-gen/generated/client';
-import type { NullableType } from '@app/types';
 import { FileDto, PresignedUrlResponseDto } from '@domains/files';
 
 import { FilesService } from './files.service';
@@ -91,7 +90,7 @@ export class FilesController {
     @Get(':id')
     @ApiOkResponse({ type: FileDto })
     @HttpCode(HttpStatus.OK)
-    async findOne(@Param('id') id: string): Promise<NullableType<File>> {
+    async findOne(@Param('id') id: string): Promise<File> {
         return this.filesService.findOneForTenant(id);
     }
 

@@ -56,14 +56,18 @@ export interface ExchangeContext {
  * revocation takes effect on the next request. Redis is best effort throughout: when it fails, the exchange is resolved
  * from Postgres (users, sessions) and Keto, so valid sessions keep working.
  */
-/** The cached exchange keys of one user (`authn:exchange:*`), so they can be dropped together. */
-function userExchangesKey(userId: string): string {
-    return `authn:exchange:user:${userId}`;
+/**
+ * The cached exchange keys of one member (`authn:exchange:*`), so they can be dropped together. Under the tenant, like
+ * every key of tenant data (US1.3.7 AC3); the exchange cache itself is keyed by the credential's hash, which resolves
+ * the tenant (global by design, like `apikey:{hash}`).
+ */
+function userExchangesKey(tenantId: string, userId: string): string {
+    return `${tenantId}:authn:exchange:user:${userId}`;
 }
 
 /** The cached exchange keys that carry one tenant, so a deleted tenant's can be dropped together. */
 function tenantExchangesKey(tenantId: string): string {
-    return `authn:exchange:tenant:${tenantId}`;
+    return `${tenantId}:authn:exchanges`;
 }
 
 @Injectable()
@@ -144,7 +148,7 @@ export class CredentialResolverService {
         try {
             await this.redis.set(cacheKey, resolved, { tenantScoped: false, ttl });
             if (resolved.claims.user_id) {
-                await this.redis.addToSet(userExchangesKey(resolved.claims.user_id), cacheKey, ttl);
+                await this.redis.addToSet(userExchangesKey(resolved.claims.tenant_id ?? '', resolved.claims.user_id), cacheKey, ttl);
             }
             if (resolved.claims.tenant_id) {
                 await this.redis.addToSet(tenantExchangesKey(resolved.claims.tenant_id), cacheKey, ttl);
@@ -162,8 +166,8 @@ export class CredentialResolverService {
      * Drops every cached exchange of `userId`, so their next request is resolved again from the database and Keto.
      * Called when a member is removed or their role changes (US1.2.4 F1).
      */
-    async forgetUser(userId: string): Promise<number> {
-        return this.dropExchanges(userExchangesKey(userId));
+    async forgetUser(tenantId: string, userId: string): Promise<number> {
+        return this.dropExchanges(userExchangesKey(tenantId, userId));
     }
 
     /** Drops every cached exchange that carries `tenantId`: a deleted tenant authenticates nobody, cached or not. */

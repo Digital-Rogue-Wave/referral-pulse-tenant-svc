@@ -127,7 +127,7 @@ Given(
         if (staleCache) {
             const [namespace, relation] = permission.split(':');
             // The key the decision cache uses (DB §3 `keto:decision`): a stale "allow" that a live check must ignore.
-            seededDecisionKey = `keto:decision:${subject()}:${relation}:${namespace}:${tenantId}`;
+            seededDecisionKey = `${tenantId}:keto:decision:${subject()}:${relation}:${namespace}`;
             await redis().set(seededDecisionKey, 'allow', { tenantScoped: false, serialize: false, ttl: 45 });
         }
     }

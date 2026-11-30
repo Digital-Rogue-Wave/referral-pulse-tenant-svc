@@ -34,7 +34,7 @@ let scene: Scene | null = null;
 After({ tags: '@super-admin' }, async function () {
     if (scene) {
         for (const identity of Object.values(scene.staff)) {
-            await getTestApp().get(RedisService).del(`break-glass:${identity}:${scene.tenantId}`, false);
+            await getTestApp().get(RedisService).del(`${scene.tenantId}:break-glass:${identity}`, false);
         }
         await purgeAuditRows([scene.tenantId]);
         await fixturesPrisma.userRole.deleteMany({ where: { userId: scene.ownerId } });

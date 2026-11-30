@@ -59,7 +59,7 @@ describe('Break-glass access', () => {
                 expect.objectContaining({ requesterIdentityId: STAFF, tenantId: TENANT, reason: REASON }),
                 { tenantScoped: false, ttl: 4 * 3600 }
             );
-            expect(redis.set).not.toHaveBeenCalledWith(`break-glass:${STAFF}:${TENANT}`, expect.anything(), expect.anything());
+            expect(redis.set).not.toHaveBeenCalledWith(`${TENANT}:break-glass:${STAFF}`, expect.anything(), expect.anything());
             expect(bullJobs.addDelayedJob).not.toHaveBeenCalled();
             expect(audit).toHaveBeenCalledWith({
                 data: expect.objectContaining({ tenantId: TENANT, actor: `super_admin:${STAFF}`, action: 'break_glass.requested', reason: REASON })
@@ -103,7 +103,7 @@ describe('Break-glass access', () => {
             expect(BREAK_GLASS_TTL_SECONDS).toBe(3600);
             expect(redis.del).toHaveBeenCalledWith('break-glass-request:01REQUEST00000000000000001', false);
             expect(redis.set).toHaveBeenCalledWith(
-                `break-glass:${STAFF}:${TENANT}`,
+                `${TENANT}:break-glass:${STAFF}`,
                 expect.objectContaining({ staffIdentityId: STAFF, tenantId: TENANT, reason: REASON }),
                 { tenantScoped: false, ttl: 3600 }
             );
@@ -192,7 +192,7 @@ describe('Break-glass access', () => {
 
             await service.expire({ tenantId: TENANT, grantId: 'g1', staffIdentityId: STAFF });
 
-            expect(redis.del).toHaveBeenCalledWith(`break-glass:${STAFF}:${TENANT}`, false);
+            expect(redis.del).toHaveBeenCalledWith(`${TENANT}:break-glass:${STAFF}`, false);
             expect(audit).toHaveBeenCalledWith({
                 data: expect.objectContaining({ action: 'break_glass.expired', tenantId: TENANT, targetId: STAFF })
             });
