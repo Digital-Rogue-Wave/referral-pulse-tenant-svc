@@ -1,5 +1,5 @@
 @api-keys
-Feature: API Key lifecycle (US1.4.1)
+Feature: API Key lifecycle (US1.4.1 extensions)
   As an authenticated tenant
   I want to create and rotate API keys
   So that I can manage credentials without losing access
@@ -8,9 +8,7 @@ Feature: API Key lifecycle (US1.4.1)
     Given the application is running
     And I have a valid JWT for tenant "default-tenant"
 
-@us-1.4.1
-@ac-us-1.4.1-1
-@evidence-partial
+@extension
   Scenario: Create then rotate an API key issues a fresh secret
     When I create an API key
     Then the response status should be 201

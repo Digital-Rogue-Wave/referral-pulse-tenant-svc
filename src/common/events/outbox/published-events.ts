@@ -267,13 +267,18 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
 
-    // ── API keys (Event Model v2.1 §4.12) ──
+    // ── API keys (v5.2 Event Model §5.11: key_id, key_type, key_prefix, actor — never the key or its hash) ──
     'api-key.created': (e: ApiKeyCreatedEvent) => [
         {
             eventType: 'api_key.created',
             externalId: `api_key.created:${e.payload.apiKeyId}`,
             object: { type: 'api_key', id: e.payload.apiKeyId },
-            properties: { key_id: e.payload.apiKeyId, key_type: e.payload.keyType, tenant_id: e.tenantId, created_by: e.payload.createdBy }
+            properties: {
+                key_id: e.payload.apiKeyId,
+                key_type: e.payload.keyType,
+                key_prefix: e.payload.keyPrefix,
+                actor: toAuditActor(e.payload.createdBy)
+            }
         }
     ],
     'api-key.deleted': (e: ApiKeyDeletedEvent) => [

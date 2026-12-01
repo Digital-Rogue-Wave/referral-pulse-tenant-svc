@@ -203,6 +203,14 @@ describe('Published events — the wire contract of every tenant-service event',
         });
     });
 
+    it('announces a new key with its id, type, last four characters and actor only (v5.2 Event Model §5.11, US1.4.1)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'api-key.created')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toEqual({ key_id: 'k1', key_type: 'secret', key_prefix: 'abcd', actor: 'user:u1' });
+    });
+
     it('tells consumers which tenant a revoked key belonged to, as api_key.created does (US1.4.2 F2)', () => {
         const event = EVENTS.find((e) => e.eventType === 'api-key.deleted')!;
 
