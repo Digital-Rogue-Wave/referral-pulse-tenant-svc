@@ -19,7 +19,7 @@ import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 
-interface Created {
+export interface Created {
     keyType: string;
     label: string;
     response: Response;
@@ -33,10 +33,13 @@ interface Owner {
 
 let owner: Owner | null = null;
 let created: Created[] = [];
+
+/** The keys this scenario created, oldest first (US1.4.2 reuses them). */
+export const createdKeys = (): readonly Created[] => created;
 /** How many times Keto was asked api_keys:manage while it no longer held it. */
 let deniedChecks = 0;
 
-After({ tags: '@create-api-keys' }, async function () {
+After({ tags: '@create-api-keys or @revoke-api-keys' }, async function () {
     if (owner) {
         await fixturesPrisma.userRole.deleteMany({ where: { userId: owner.userId } });
         await fixturesPrisma.user.deleteMany({ where: { tenantId: owner.tenantId } });
@@ -47,14 +50,14 @@ After({ tags: '@create-api-keys' }, async function () {
     deniedChecks = 0;
 });
 
-function theOwner(): Owner {
+export function theOwner(): Owner {
     assert.ok(owner, 'No Owner signed in in this scenario');
     return owner;
 }
 
 const subject = (): string => `user:${theOwner().userId}`;
-const rawKeyOf = (entry: Created): string => (entry.response.body as { raw_key: string }).raw_key;
-const idOf = (entry: Created): string => (entry.response.body as { id: string }).id;
+export const rawKeyOf = (entry: Created): string => (entry.response.body as { raw_key: string }).raw_key;
+export const idOf = (entry: Created): string => (entry.response.body as { id: string }).id;
 const managing = (check: { namespace: string; relation: string }): boolean => check.namespace === 'api_keys' && check.relation === 'manage';
 
 // ─── Given / When ────────────────────────────────────────────────────────────

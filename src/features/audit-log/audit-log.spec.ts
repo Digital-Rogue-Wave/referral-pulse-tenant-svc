@@ -19,7 +19,16 @@ const revoked = (userId?: string) =>
     new ApiKeyDeletedEvent(
         'k1',
         't1',
-        { apiKeyId: 'k1', tenantId: 't1', keyLabel: 'ci', keyPrefix: 'abcd', deletedBy: 'u1', deletedAt: new Date(), reason: 'leaked' },
+        {
+            apiKeyId: 'k1',
+            tenantId: 't1',
+            keyLabel: 'ci',
+            keyPrefix: 'abcd',
+            keyType: 'secret',
+            deletedBy: 'u1',
+            deletedAt: new Date(),
+            reason: 'leaked'
+        },
         userId
     );
 

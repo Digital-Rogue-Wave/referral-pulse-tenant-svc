@@ -90,7 +90,7 @@ export function toAuditEntry(event: BaseDomainEvent): AuditEntry | null {
             action: draft.eventType,
             targetType: draft.object.type,
             targetId: draft.object.id,
-            reason: reasonOf(draft.properties),
+            reason: reasonOf(draft.properties) ?? payloadReason(event as EventWithPayload),
             ...(changes ? splitChanges(changes) : splitReplaced(draft.properties))
         };
     }
@@ -99,6 +99,15 @@ export function toAuditEntry(event: BaseDomainEvent): AuditEntry | null {
         return null;
     }
     return { ...internal(event as EventWithPayload), reason: null, ...(changes ? splitChanges(changes) : { before: null, after: null }) };
+}
+
+/**
+ * A reason the published event leaves out (v5.2 `api_key.revoked` carries key_id, key_type, key_prefix, actor only)
+ * still belongs on the trail: the domain event keeps it.
+ */
+function payloadReason(event: EventWithPayload): string | null {
+    const reason = event.payload?.['reason'];
+    return typeof reason === 'string' ? reason : null;
 }
 
 /** Published properties name the reason per event (`reason`, `revocation_reason`, `lock_reason`, …). */

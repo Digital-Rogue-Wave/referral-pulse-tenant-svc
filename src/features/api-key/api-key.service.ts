@@ -211,6 +211,7 @@ export class ApiKeyService {
                         tenantId: existing.tenantId,
                         keyLabel: existing.label,
                         keyPrefix: existing.keyPrefix,
+                        keyType: existing.keyType,
                         deletedBy: userId,
                         deletedAt: revokedAt,
                         reason: reason ?? null

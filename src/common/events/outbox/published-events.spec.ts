@@ -70,7 +70,7 @@ const EVENTS: BaseDomainEvent[] = [
     new ApiKeyDeletedEvent(
         'k1',
         T,
-        { apiKeyId: 'k1', tenantId: T, keyLabel: 'CI', keyPrefix: 'abcd', deletedBy: 'u1', deletedAt: NOW, reason: 'leak' },
+        { apiKeyId: 'k1', tenantId: T, keyLabel: 'CI', keyPrefix: 'abcd', keyType: 'secret', deletedBy: 'u1', deletedAt: NOW, reason: 'leak' },
         'u1'
     ),
     new ApiKeyRotatedEvent('k1', T, { apiKeyId: 'k1', keyType: 'secret', oldKeyPrefix: 'abcd', newKeyPrefix: 'efgh', rotatedBy: 'u1' }, 'u1'),
@@ -211,12 +211,13 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.properties).toEqual({ key_id: 'k1', key_type: 'secret', key_prefix: 'abcd', actor: 'user:u1' });
     });
 
-    it('tells consumers which tenant a revoked key belonged to, as api_key.created does (US1.4.2 F2)', () => {
+    it('announces a revocation with the key id, type, last four characters and actor only (v5.2 Event Model §5.11, US1.4.2)', () => {
         const event = EVENTS.find((e) => e.eventType === 'api-key.deleted')!;
 
         const [draft] = toPublishedEvents(event.eventType, event);
 
-        expect(draft).toMatchObject({ eventType: 'api_key.revoked', properties: expect.objectContaining({ tenant_id: T }) });
+        expect(draft).toMatchObject({ eventType: 'api_key.revoked' });
+        expect(draft!.properties).toEqual({ key_id: 'k1', key_type: 'secret', key_prefix: 'abcd', actor: 'user:u1' });
     });
 
     it('gives every connection event its direction and status, and the rotation its 24-hour end (v5.2 Event Model §5.11)', () => {

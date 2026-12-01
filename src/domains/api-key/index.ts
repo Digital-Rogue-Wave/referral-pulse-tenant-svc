@@ -229,6 +229,7 @@ export class ApiKeyDeletedEvent extends BaseDomainEvent {
             tenantId: string;
             keyLabel: string;
             keyPrefix: string;
+            keyType: string;
             deletedBy: string;
             deletedAt: Date;
             reason: string | null;
