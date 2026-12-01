@@ -27,6 +27,13 @@ const API_KEY_EXCHANGE_TTL_SECONDS = 60;
 /** A break-glass token outlives its request by a minute at most, so reads stay on the gateway, where they are audited. */
 const BREAK_GLASS_TOKEN_TTL_SECONDS = 60;
 
+/** The only routes an API key may reach (R-SDK-02, API §2): event ingestion and the SDK endpoints, with or without `/api`. */
+const API_KEY_ROUTES = /^(\/api)?\/v1\/(events|sdk)(\/|\?|$)/;
+
+/** What a key on any other route is told: the endpoint wants a dashboard token instead (US1.4.3 AC2). */
+export const API_KEY_ROUTE_REFUSAL =
+    'API keys reach only /v1/events, /v1/events/batch and /v1/sdk/*; call this endpoint with an OAuth2 dashboard access token (Authorization: Bearer <JWT>)';
+
 export interface ResolvedCredential extends IssuedToken {
     claims: IInternalTokenClaims;
 }
@@ -102,7 +109,7 @@ export class CredentialResolverService {
     async resolve(credential: string, context: ExchangeContext = {}): Promise<ResolvedCredential> {
         // API keys are resolved through their own cache, which revocation and rotation clear immediately.
         if (this.isApiKey(credential)) {
-            return this.resolveApiKey(credential);
+            return this.resolveApiKey(credential, context.uri);
         }
         // Never cached: each request must see whether its break-glass window is still open, and each one is audited.
         if (this.isPlatformConsoleToken(credential)) {
@@ -231,10 +238,24 @@ export class CredentialResolverService {
         return credential.startsWith('rai_live_') || credential.startsWith('rai_pub_');
     }
 
-    private async resolveApiKey(rawKey: string): Promise<ResolvedCredential> {
+    /**
+     * `forwardedUri` is the route the gateway is guarding (Traefik's X-Forwarded-Uri); a service exchanging a key for
+     * itself (Event Ingestion) sends none. A key headed anywhere but ingestion is refused here, where the key is known,
+     * and logged by its last four characters only (US1.4.3); each service's guard refuses it too.
+     */
+    private async resolveApiKey(rawKey: string, forwardedUri?: string): Promise<ResolvedCredential> {
         const apiKey = await this.apiKeys.validateKey(rawKey);
         if (!apiKey) {
             throw this.unauthenticated('invalid_api_key', 'Invalid API key');
+        }
+        if (forwardedUri !== undefined && !API_KEY_ROUTES.test(forwardedUri)) {
+            this.logger.warn('API key refused outside ingestion', {
+                tenantId: apiKey.tenantId,
+                keyPrefix: rawKey.slice(-4),
+                keyType: apiKey.keyType,
+                path: forwardedUri.split('?')[0]
+            });
+            throw new BaseException('authorization_error', API_KEY_ROUTE_REFUSAL, HttpStatus.FORBIDDEN);
         }
         await this.assertTenantOpen(apiKey.tenantId);
 

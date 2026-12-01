@@ -39,7 +39,7 @@ export const createdKeys = (): readonly Created[] => created;
 /** How many times Keto was asked api_keys:manage while it no longer held it. */
 let deniedChecks = 0;
 
-After({ tags: '@create-api-keys or @revoke-api-keys' }, async function () {
+After({ tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused' }, async function () {
     if (owner) {
         await fixturesPrisma.userRole.deleteMany({ where: { userId: owner.userId } });
         await fixturesPrisma.user.deleteMany({ where: { tenantId: owner.tenantId } });

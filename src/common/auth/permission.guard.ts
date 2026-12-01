@@ -49,7 +49,9 @@ export class PermissionGuard implements CanActivate {
             throw this.denied('No authenticated principal');
         }
         if (user.source === 'api_key') {
-            throw this.denied('API keys are limited to event ingestion and SDK endpoints');
+            throw this.denied(
+                'API keys reach only /v1/events, /v1/events/batch and /v1/sdk/*; call this endpoint with an OAuth2 dashboard access token (Authorization: Bearer <JWT>)'
+            );
         }
 
         const capabilities = this.reflector.getAllAndOverride<ServiceCapability[]>(SERVICE_CAPABILITIES_KEY, targets) ?? [];

@@ -129,6 +129,7 @@ describe('CredentialResolverService', () => {
     let findTenant: jest.Mock;
     let breakGlass: MockProxy<BreakGlassService>;
     let sessions: MockProxy<SessionIndexService>;
+    let logger: MockProxy<AppLoggerService>;
 
     beforeEach(() => {
         prisma = mock<DatabaseService>();
@@ -154,7 +155,7 @@ describe('CredentialResolverService', () => {
             new InternalTokenService(configWith()),
             breakGlass,
             sessions,
-            mock<AppLoggerService>()
+            (logger = mock<AppLoggerService>())
         );
     });
 
@@ -180,6 +181,53 @@ describe('CredentialResolverService', () => {
             apiKeys.validateKey.mockResolvedValue(null);
             const error = await resolver.resolve('rai_live_nope').catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        describe('when the gateway forwards it for a route outside ingestion (US1.4.3)', () => {
+            const key = 'rai_live_' + 'k'.repeat(39) + 'Wx9z';
+
+            it.each(['/api/v1/campaigns', '/api/v1/payouts/p1/confirm', '/v1/analytics/kpis', '/api/v1/eventsx'])(
+                'then %s is refused with 403 authorization_error pointing at the dashboard token',
+                async (uri) => {
+                    apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                    const error = (await resolver.resolve(key, { method: 'GET', uri }).catch((e: BaseException) => e)) as BaseException;
+
+                    expect([error.getStatus(), error.getCode()]).toEqual([HttpStatus.FORBIDDEN, 'authorization_error']);
+                    expect(error.message).toMatch(/OAuth2 dashboard access token/);
+                }
+            );
+
+            it('then the refusal is logged with the last four characters of the key only', async () => {
+                apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                await resolver.resolve(key, { uri: '/api/v1/users?limit=5' }).catch(() => undefined);
+
+                expect(logger.warn).toHaveBeenCalledWith('API key refused outside ingestion', {
+                    tenantId: 't1',
+                    keyPrefix: 'Wx9z',
+                    keyType: ApiKeyType.SECRET,
+                    path: '/api/v1/users'
+                });
+                expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(key.slice(0, -4));
+            });
+
+            it.each(['/api/v1/events', '/api/v1/events/batch', '/v1/sdk/widget-config?campaign=c1', '/api/v1/sdk/resolve-link'])(
+                'then %s, an ingestion route, still gets its api_key token',
+                async (uri) => {
+                    apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                    await expect(resolver.resolve(key, { uri })).resolves.toMatchObject({ claims: { source: 'api_key' } });
+                }
+            );
+
+            it('then an unknown key is still unauthenticated (401), not refused for its route', async () => {
+                apiKeys.validateKey.mockResolvedValue(null);
+
+                const error = (await resolver.resolve(key, { uri: '/api/v1/campaigns' }).catch((e: BaseException) => e)) as BaseException;
+
+                expect(error.getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+            });
         });
 
         it('then a key of a closed tenant is unauthenticated', async () => {
