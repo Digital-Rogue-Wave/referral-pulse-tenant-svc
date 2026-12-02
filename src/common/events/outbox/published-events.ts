@@ -2,7 +2,13 @@ import type { BaseDomainEvent } from '@domains/common/events';
 import { toAuditActor } from '@common/events/actor';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
 import type { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
-import type { ConnectionCreatedEvent, ConnectionRevokedEvent, ConnectionRotatedEvent, ConnectionVerifiedEvent } from '@domains/connection';
+import type {
+    ConnectionCreatedEvent,
+    ConnectionRevokedEvent,
+    ConnectionRotatedEvent,
+    ConnectionSyncFailedEvent,
+    ConnectionVerifiedEvent
+} from '@domains/connection';
 import type {
     SubscriptionCancelledEvent,
     SubscriptionChangedEvent,
@@ -303,7 +309,7 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
 
-    // ── Connections (v5.2 Event Model §5.11: connection.created · verified · rotated · revoked) ──
+    // ── Connections (v5.2 Event Model §5.11: connection.created · verified · rotated · revoked · sync_failed) ──
     // Event Ingestion drops its cached signing secret on each, and reward-service keeps its payout-Connection replica
     // (gate 2) from them. Credentials never travel on the bus.
     'connection.created': (e: ConnectionCreatedEvent) => [
@@ -322,6 +328,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
     ],
     'connection.revoked': (e: ConnectionRevokedEvent) => [
         connectionDraft('connection.revoked', e.payload.connectionId, e, { revoked_by: e.payload.revokedBy })
+    ],
+    // v5.2 §5.11 `failure (for sync_failed: job_id, reason)`, flat as §2.5 requires; one event per failed job.
+    'connection.sync_failed': (e: ConnectionSyncFailedEvent) => [
+        connectionDraft('connection.sync_failed', `${e.payload.connectionId}:${e.payload.jobId}`, e, {
+            job_id: e.payload.jobId,
+            reason: e.payload.reason
+        })
     ],
 
     // ── Billing (this service's extension) ──
@@ -493,7 +506,7 @@ const MAPPERS: Record<string, Mapper<never>> = {
     ]
 };
 
-type ConnectionEvent = ConnectionCreatedEvent | ConnectionVerifiedEvent | ConnectionRotatedEvent | ConnectionRevokedEvent;
+type ConnectionEvent = ConnectionCreatedEvent | ConnectionVerifiedEvent | ConnectionRotatedEvent | ConnectionRevokedEvent | ConnectionSyncFailedEvent;
 
 /** Every connection event carries the same facts (v5.2 Event Model §5.11): id, provider, direction, status. */
 function connectionDraft(eventType: string, key: string, e: ConnectionEvent, extra: FlatProperties): PublishedEventDraft {

@@ -14,7 +14,13 @@ import {
 } from '@domains/billing';
 import { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
 import type { BaseDomainEvent } from '@domains/common/events';
-import { ConnectionCreatedEvent, ConnectionRevokedEvent, ConnectionRotatedEvent, ConnectionVerifiedEvent } from '@domains/connection';
+import {
+    ConnectionCreatedEvent,
+    ConnectionRevokedEvent,
+    ConnectionRotatedEvent,
+    ConnectionSyncFailedEvent,
+    ConnectionVerifiedEvent
+} from '@domains/connection';
 import {
     TenantCreatedEvent,
     TenantDeletedEvent,
@@ -112,6 +118,12 @@ const EVENTS: BaseDomainEvent[] = [
         'u1'
     ),
     new ConnectionRevokedEvent('c1', T, { connectionId: 'c1', provider: 'stripe', direction: 'inbound', status: 'revoked', revokedBy: 'u1' }, 'u1'),
+    new ConnectionSyncFailedEvent(
+        'c2',
+        T,
+        { connectionId: 'c2', provider: 'hubspot', direction: 'both', status: 'active', jobId: 'delivery-1', reason: 'HubSpot 503' },
+        'service:notification-svc'
+    ),
     new ConsentRecordedEvent('cs1', T, {
         subjectEmailHash: HASH,
         subjectExternalId: 'cust-9',
@@ -228,6 +240,23 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.properties).toMatchObject({ connection_id: 'c1', direction: 'inbound', status: 'active', old_secret_valid_until: ISO });
         expect(draft!.externalId).toBe(`connection.rotated:${rotated.eventId}`);
         expect(JSON.stringify(draft)).not.toMatch(/secret"/);
+    });
+
+    it('publishes connection.sync_failed with the connection facts and the failure, flat, once per job (US1.5.2 AC3)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'connection.sync_failed')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toEqual({
+            connection_id: 'c2',
+            tenant_id: T,
+            provider: 'hubspot',
+            direction: 'both',
+            status: 'active',
+            job_id: 'delivery-1',
+            reason: 'HubSpot 503'
+        });
+        expect(draft!.externalId).toBe('connection.sync_failed:c2:delivery-1');
     });
 
     it('publishes tenant.verified with the v5.2 fields, and the decider as the audit actor (Event Model §5.11)', () => {

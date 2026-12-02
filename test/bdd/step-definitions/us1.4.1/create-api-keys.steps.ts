@@ -39,7 +39,7 @@ export const createdKeys = (): readonly Created[] => created;
 /** How many times Keto was asked api_keys:manage while it no longer held it. */
 let deniedChecks = 0;
 
-After({ tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection' }, async function () {
+After({ tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events' }, async function () {
     if (owner) {
         const members = await fixturesPrisma.user.findMany({ where: { tenantId: owner.tenantId }, select: { id: true } });
         await fixturesPrisma.userRole.deleteMany({ where: { userId: { in: members.map(({ id }) => id) } } });

@@ -123,6 +123,7 @@ export type EventAction =
     | 'widget_secret_rotated'
     | 'verified'
     | 'credential_read'
+    | 'sync_failed'
     // Compliance
     | 'recorded'
     | 'requested'

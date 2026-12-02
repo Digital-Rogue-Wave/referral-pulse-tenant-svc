@@ -329,6 +329,76 @@ describe('Connections (v5.2 API §3.16)', () => {
         });
     });
 
+    describe('when a service reports a failed outbound job (US1.5.2 AC3)', () => {
+        const hubspot = () =>
+            row({
+                provider: 'hubspot',
+                direction: 'both',
+                status: 'active',
+                signingSecretEncrypted: cipher.encrypt('hubspot_secret_000001'),
+                credentialsEncrypted: cipher.encrypt('{"oauthCode":"oauth-code-hubspot-01"}')
+            });
+
+        it('then connection.sync_failed carries the job and the reason, and the status stays', async () => {
+            const { service, delegate, emitted } = harness();
+            delegate.findFirst.mockResolvedValue(hubspot());
+
+            await expect(
+                service.recordSyncFailure(CONNECTION_ID, 'notification-svc', { jobId: 'delivery-1', reason: 'HubSpot 503' })
+            ).resolves.toEqual({
+                connectionId: CONNECTION_ID,
+                status: 'active'
+            });
+            expect(emitted).toEqual([
+                {
+                    name: 'connection.sync_failed',
+                    event: expect.objectContaining({
+                        payload: {
+                            connectionId: CONNECTION_ID,
+                            provider: 'hubspot',
+                            direction: 'both',
+                            status: 'active',
+                            jobId: 'delivery-1',
+                            reason: 'HubSpot 503'
+                        },
+                        userId: 'service:notification-svc'
+                    })
+                }
+            ]);
+            expect(delegate.update).not.toHaveBeenCalled();
+            expect(delegate.updateMany).not.toHaveBeenCalled();
+        });
+
+        it('then any of the connection’s own credentials quoted in the reason is redacted before it travels', async () => {
+            const { service, delegate, emitted } = harness();
+            delegate.findFirst.mockResolvedValue(hubspot());
+
+            await service.recordSyncFailure(CONNECTION_ID, 'notification-svc', {
+                jobId: 'delivery-2',
+                reason: 'token oauth-code-hubspot-01 refused; secret hubspot_secret_000001 unknown'
+            });
+
+            expect(emitted[0]!.event.payload!['reason']).toBe('token [redacted] refused; secret [redacted] unknown');
+        });
+
+        it('then either half of a Chargebee basic-auth pair is redacted too', async () => {
+            const { service, delegate, emitted } = harness();
+            delegate.findFirst.mockResolvedValue(row({ provider: 'chargebee', signingSecretEncrypted: cipher.encrypt('cb-user-01:cb-password-01') }));
+
+            await service.recordSyncFailure(CONNECTION_ID, 'notification-svc', { jobId: 'j', reason: 'user cb-user-01 / cb-password-01' });
+
+            expect(emitted[0]!.event.payload!['reason']).toBe('user [redacted] / [redacted]');
+        });
+
+        it('then an unknown or revoked connection is unknown and nothing is emitted', async () => {
+            const { service, delegate, emitted } = harness();
+            delegate.findFirst.mockResolvedValue(null);
+
+            await expect(service.recordSyncFailure(CONNECTION_ID, 'notification-svc', { jobId: 'j', reason: 'r' })).resolves.toBeNull();
+            expect(emitted).toHaveLength(0);
+        });
+    });
+
     describe('when the Owner revokes one', () => {
         it('then it is marked revoked, announced, and Event Ingestion is told through the shared Redis', async () => {
             const { service, delegate, scopedFindFirst, emitted, redisSet } = harness();

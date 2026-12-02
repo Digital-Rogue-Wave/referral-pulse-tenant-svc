@@ -23,6 +23,8 @@ import {
     ConnectionRevokedEvent,
     ConnectionRotatedEvent,
     ConnectionStatus,
+    ConnectionSyncFailedEvent,
+    ConnectionSyncFailureDto,
     ConnectionTestResponse,
     ConnectionVerifiedEvent,
     CreateConnectionDto,
@@ -32,10 +34,10 @@ import {
     InternalConnectionVerifiedDto,
     OutboundCredentials,
     PREVIOUS_SIGNING_SECRET_GRACE_MS,
-    REVOKED_CONNECTION_MARKER_TTL_SECONDS,
-    RotateConnectionDto,
     receivesCallbacks,
+    REVOKED_CONNECTION_MARKER_TTL_SECONDS,
     revokedConnectionMarkerKey,
+    RotateConnectionDto,
     toConnectionResponse
 } from '@domains/connection';
 
@@ -44,6 +46,9 @@ import { ConnectionTester } from './connection-tester';
 import { ProviderSecretCipher } from './provider-secret.cipher';
 
 const LIVE = { not: ConnectionStatus.REVOKED } as const;
+
+/** Shorter fragments of a credential are left alone in a failure reason: they would redact ordinary words. */
+const MIN_REDACTED_LENGTH = 6;
 
 /**
  * Connections (v5.2 API §3.16): a tenant's credentialed link to a provider. The connection's id is the
@@ -258,6 +263,43 @@ export class ConnectionService {
                 return { ...facts(row), tenantId: row.tenantId, credentials: this.openOutbound(row), config: configOf(row) };
             })
         );
+    }
+
+    /**
+     * `POST /internal/connections/{id}/sync-failed` (US1.5.2 AC3): a service whose outbound job on the connection failed
+     * reports it, and `connection.sync_failed` tells the platform. The status stays as it is — one failed job does not
+     * revoke a connection. Any of the connection's own credentials quoted in the reason (a provider echoing the token it
+     * refused) is removed first: credentials never travel on the bus.
+     */
+    async recordSyncFailure(
+        connectionId: string,
+        clientId: string,
+        failure: ConnectionSyncFailureDto
+    ): Promise<InternalConnectionVerifiedDto | null> {
+        const row = await this.liveById(connectionId);
+        if (!row) {
+            return null;
+        }
+        const reason = this.withoutCredentials(row, failure.reason);
+        await this.inTenantOf(row, () =>
+            this.prisma.$transaction(async () => {
+                this.txEventEmitter.emitAfterCommit(
+                    ConnectionEvents.SYNC_FAILED,
+                    new ConnectionSyncFailedEvent(row.id, row.tenantId, { ...facts(row), jobId: failure.jobId, reason }, `service:${clientId}`)
+                );
+            })
+        );
+        return { connectionId, status: row.status };
+    }
+
+    private withoutCredentials(row: ConnectionProps, reason: string): string {
+        const signing = row.signingSecretEncrypted ? this.cipher.decrypt(row.signingSecretEncrypted) : null;
+        const { apiKey, oauthCode } = this.openOutbound(row);
+        // A Chargebee secret is `user:password`: either half may be quoted on its own.
+        const secrets = [signing, ...(signing?.split(':') ?? []), apiKey, oauthCode].filter(
+            (secret): secret is string => typeof secret === 'string' && secret.length >= MIN_REDACTED_LENGTH
+        );
+        return secrets.reduce((text, secret) => text.split(secret).join('[redacted]'), reason);
     }
 
     /** A service caller names a connection by id only: the privileged read finds it, and with it the tenant (§0.8). */

@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsEnum, IsObject, IsOptional, IsString, Length, MaxLength, ValidateNested } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString, Length, MaxLength, ValidateNested } from 'class-validator';
 
 import { BaseDomainEvent } from '@domains/common/events';
 
@@ -306,6 +306,21 @@ export class InternalConnectionCredentialDto {
 }
 
 /** `POST /internal/connections/{id}/verified`: what Event Ingestion learns back. */
+/** What a service reports when an outbound job on a connection failed (US1.5.2 AC3). */
+export class ConnectionSyncFailureDto {
+    @ApiProperty({ description: 'The failed job: a CRM delivery, a payout batch, …', maxLength: 64 })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(64)
+    jobId!: string;
+
+    @ApiProperty({ description: 'Why it failed; never a credential (the connection credentials quoted in it are removed)', maxLength: 1000 })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(1000)
+    reason!: string;
+}
+
 export class InternalConnectionVerifiedDto {
     @ApiProperty()
     connectionId!: string;
@@ -412,6 +427,24 @@ export class ConnectionRevokedEvent extends BaseDomainEvent {
     }
 }
 
+/**
+ * An outbound job on the connection failed (v5.2 Event Model §5.11 `connection.sync_failed`, US1.5.2 AC3): the job that
+ * failed and why — the reason as reported by the service that ran it, with any of the connection's credentials removed.
+ */
+export class ConnectionSyncFailedEvent extends BaseDomainEvent {
+    readonly eventType = 'connection.sync_failed' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly payload: ConnectionFacts & { jobId: string; reason: string },
+        /** `service:{client_id}` of the reporter. */
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
 /** In-process only: each `GET /internal/connections/{id}/credential` call is an audit row (v5.2 US1.5.4 AC2). */
 export class ConnectionCredentialReadEvent extends BaseDomainEvent {
     readonly eventType = 'connection.credential_read' as const;
@@ -431,6 +464,7 @@ export const ConnectionEvents = {
     VERIFIED: 'connection.verified',
     ROTATED: 'connection.rotated',
     REVOKED: 'connection.revoked',
+    SYNC_FAILED: 'connection.sync_failed',
     CREDENTIAL_READ: 'connection.credential_read'
 } as const;
 
