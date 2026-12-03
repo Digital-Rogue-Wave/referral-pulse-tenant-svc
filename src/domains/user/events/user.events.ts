@@ -47,6 +47,7 @@ export class UserLoggedInEvent extends BaseDomainEvent {
         public readonly aggregateId: string,
         public readonly tenantId: string,
         public readonly authMethod: string,
+        public readonly role: string,
         public readonly userId?: string
     ) {
         super();

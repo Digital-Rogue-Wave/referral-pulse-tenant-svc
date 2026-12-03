@@ -72,7 +72,12 @@ Given('a company has signed itself up', async function (this: BddWorldInterface)
     const response = await this.agent()
         .post('/api/v1/webhook/ory/signup')
         .set('x-ory-api-key', String(process.env['ORY_WEBHOOK_API_KEY']))
-        .send({ identity: { id: identityId, traits: { email: `${identityId}@acme.com`, tenantName: `bdd-ws ${randomUUID().slice(0, 8)}` } } });
+        .send({
+            identity: {
+                id: identityId,
+                traits: { email: `${identityId}@acme.com`, tenantName: `bdd-ws ${randomUUID().slice(0, 8)}`, company: { country: 'DE' } }
+            }
+        });
     assert.strictEqual(response.status, 201, `Sign-up failed: ${JSON.stringify(response.body)}`);
     const tenantId = (response.body as { tenant_id: string }).tenant_id;
     const owner = await fixturesPrisma.user.findFirstOrThrow({ where: { tenantId, kratosIdentityId: identityId }, select: { id: true } });
@@ -121,7 +126,7 @@ Then(/^the (read|rotation) is audit-logged with the Owner as actor$/, async func
     const action = kind === 'read' ? 'tenant.widget_secret_revealed' : 'tenant.widget_secret_rotated';
     const rows = await fixturesPrisma.auditLog.findMany({ where: { tenantId: theCompany().tenantId, action } });
     assert.strictEqual(rows.length, 1, `Expected one ${action} audit row, found ${rows.length}`);
-    assert.strictEqual(rows[0]!.actorUserId, theCompany().ownerUserId);
+    assert.strictEqual(rows[0]!.actor, `user:${theCompany().ownerUserId}`);
 });
 
 Then('the newest is new and the previous one is the secret before the rotation, valid until 7 days from now', function (this: BddWorldInterface) {

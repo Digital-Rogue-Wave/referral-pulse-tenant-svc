@@ -115,8 +115,8 @@ describe('InvitationService', () => {
             expect(delegate.create).not.toHaveBeenCalled();
         });
 
-        it('then nobody can invite an Owner', async () => {
-            usersService.roleOf.mockResolvedValue(RoleEnum.OWNER);
+        it('then only an Owner can invite an Owner (v5.2 co-Owners, US1.3.1)', async () => {
+            usersService.roleOf.mockResolvedValue(RoleEnum.OPERATOR);
             await expect(service.create(admin, { email: 'x@acme.com', role: RoleEnum.OWNER })).rejects.toBeInstanceOf(BaseException);
         });
 
@@ -194,13 +194,13 @@ describe('InvitationService', () => {
             expect(txEventEmitter.emitAfterCommit).toHaveBeenCalledWith('invitation.resent', expect.anything());
         });
 
-        it('then revoke sets the invitation status to REVOKED', async () => {
+        it('then revoke sets the invitation status to REVOKED and removes the invited user, in one transaction', async () => {
             delegate.findUnique.mockResolvedValue(pending);
-            delegate.update.mockResolvedValue({ ...pending, status: InvitationStatusEnum.REVOKED });
 
             await service.revoke('inv-1', 'actor-1');
 
-            expect(delegate.update).toHaveBeenCalledWith({ where: { id: 'inv-1' }, data: { status: InvitationStatusEnum.REVOKED } });
+            expect(tx.invitation.update).toHaveBeenCalledWith({ where: { id: 'inv-1' }, data: { status: InvitationStatusEnum.REVOKED } });
+            expect(usersService.removeInvited).toHaveBeenCalledWith(tx, pending.tenantId, pending.email);
         });
     });
 });

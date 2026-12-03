@@ -6,6 +6,8 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { hashEmail } from '@common/helper/hashing';
 
+import { SessionIndexService } from '@app/features/session/session-index.service';
+
 import { OperatorErasureService } from './operator-erasure.service';
 
 const NOW = new Date('2026-09-22T10:00:00Z');
@@ -26,6 +28,7 @@ describe('OperatorErasureService — identity step of a data-subject erasure', (
     let txEvents: MockProxy<TransactionEventEmitterService>;
     let tx: Record<string, Record<string, jest.Mock>>;
     let service: OperatorErasureService;
+    let sessions: MockProxy<SessionIndexService>;
 
     beforeEach(() => {
         tx = {
@@ -42,7 +45,8 @@ describe('OperatorErasureService — identity step of a data-subject erasure', (
         });
         kratos = mock<KratosService>();
         txEvents = mock<TransactionEventEmitterService>();
-        service = new OperatorErasureService(prisma as never, kratos, txEvents, mock<AppLoggerService>());
+        sessions = mock<SessionIndexService>();
+        service = new OperatorErasureService(prisma as never, kratos, txEvents, sessions, mock<AppLoggerService>());
     });
 
     it('anonymises the operator in place, deletes their identity and invitations, and returns a completed receipt', async () => {
@@ -57,6 +61,12 @@ describe('OperatorErasureService — identity step of a data-subject erasure', (
         expect(tx.invitation!.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ email: { equals: 'Ada@acme.io', mode: 'insensitive' } }] } });
         expect(receipt).toMatchObject({ dsrId: 'dsr_1', service: 'tenant-service', status: 'completed', erasedUserIds: [member().id] });
         expect(receipt.retained.length).toBeGreaterThan(0);
+    });
+
+    it('ends the erased member’s sessions, so their tokens are refused on the next request (US1.2.4)', async () => {
+        await service.erase({ dsrId: 'dsr_1', subjectEmailHash: HASH }, NOW);
+
+        expect(sessions.revokeUser).toHaveBeenCalledWith(member().id);
     });
 
     it('revokes an active membership and announces the erasure', async () => {

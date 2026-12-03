@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma-gen/generated/client';
 
+import { SERVICE_ACTOR, toAuditActor } from '@common/events/actor';
 import { isPublishedEvent, toPublishedEvents, type FlatProperties } from '@common/events/outbox/published-events';
 import type { BaseDomainEvent } from '@domains/common/events';
 
@@ -62,8 +63,11 @@ const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEn
  * (a Stripe webhook, dunning, a scheduled job). US1.9.1 F4 / US1.8.2 F9: those changes alter what a tenant
  * may do, so they belong on the trail too; `NOT_OPERATOR_ACTIONS` keeps the noise out.
  */
+// The actor form is shared with the published events (their `actor` property), so it lives in common/events.
+export { SERVICE_ACTOR, toAuditActor };
+
 export function auditActor(event: BaseDomainEvent): string {
-    return event.userId || 'system';
+    return toAuditActor(event.userId);
 }
 
 /**
@@ -86,7 +90,7 @@ export function toAuditEntry(event: BaseDomainEvent): AuditEntry | null {
             action: draft.eventType,
             targetType: draft.object.type,
             targetId: draft.object.id,
-            reason: reasonOf(draft.properties),
+            reason: reasonOf(draft.properties) ?? payloadReason(event as EventWithPayload),
             ...(changes ? splitChanges(changes) : splitReplaced(draft.properties))
         };
     }
@@ -95,6 +99,15 @@ export function toAuditEntry(event: BaseDomainEvent): AuditEntry | null {
         return null;
     }
     return { ...internal(event as EventWithPayload), reason: null, ...(changes ? splitChanges(changes) : { before: null, after: null }) };
+}
+
+/**
+ * A reason the published event leaves out (v5.2 `api_key.revoked` carries key_id, key_type, key_prefix, actor only)
+ * still belongs on the trail: the domain event keeps it.
+ */
+function payloadReason(event: EventWithPayload): string | null {
+    const reason = event.payload?.['reason'];
+    return typeof reason === 'string' ? reason : null;
 }
 
 /** Published properties name the reason per event (`reason`, `revocation_reason`, `lock_reason`, …). */
@@ -109,7 +122,8 @@ function reasonOf(properties: Record<string, unknown>): string | null {
  * under the same `<field>` name. Without a `previous_` property, `after` is the properties as published.
  */
 function splitReplaced(properties: FlatProperties): Pick<AuditEntry, 'before' | 'after'> {
-    const replaced = Object.keys(properties).filter((key) => key.startsWith(PREVIOUS));
+    // A `previous_<field>` that is null names nothing replaced (v5.2 user.* events carry `previous_role: null`).
+    const replaced = Object.keys(properties).filter((key) => key.startsWith(PREVIOUS) && properties[key] !== null && properties[key] !== undefined);
     if (replaced.length === 0) {
         return { before: null, after: properties };
     }

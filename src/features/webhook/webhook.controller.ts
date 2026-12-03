@@ -10,6 +10,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { UserLoggedInEvent } from '@domains/user';
 import type { Request } from 'express';
 import { ApiTags } from '@nestjs/swagger';
+import { isISO31661Alpha2 } from 'class-validator';
 
 import { RawWire } from '@common/http-contract/wire-case.interceptor';
 
@@ -54,9 +55,19 @@ export class WebhookController {
         }
 
         const name = [traits.firstname, traits.lastname].filter((part) => typeof part === 'string' && part).join(' ') || null;
-        const tenantName =
-            (traits.tenantName as string) || ((traits.company as Record<string, unknown> | undefined)?.name as string) || name || 'My Organization';
-        const tenant = await this.tenantService.create({ name: tenantName }, { identityId, email, name }, { onExisting: 'return' });
+        const company = traits.company as Record<string, unknown> | undefined;
+        const tenantName = (traits.tenantName as string) || (company?.name as string) || name || 'My Organization';
+        // v5.2 DB Model §3: a tenant has a billing country from the start; sign-up reads it from the company trait.
+        const billingCountry = typeof company?.country === 'string' ? company.country.trim().toUpperCase() : '';
+        if (!isISO31661Alpha2(billingCountry)) {
+            throw new BaseException(
+                'invalid_request',
+                'Sign-up needs the company country (ISO 3166-1 alpha-2)',
+                HttpStatus.BAD_REQUEST,
+                'company.country'
+            );
+        }
+        const tenant = await this.tenantService.create({ name: tenantName, billingCountry }, { identityId, email, name }, { onExisting: 'return' });
         return { status: 'ok', tenant_created: true, tenant_id: tenant.id };
     }
 
@@ -71,11 +82,14 @@ export class WebhookController {
         const authMethod = (body.authentication_method as string) ?? 'password';
 
         // Resolve the platform user to scope the event to its tenant; identities with no membership are ignored.
-        const user = await this.prisma.user.findFirst({ where: { kratosIdentityId, deletedAt: null }, select: { id: true, tenantId: true } });
+        const user = await this.prisma.user.findFirst({
+            where: { kratosIdentityId, deletedAt: null },
+            select: { id: true, tenantId: true, role: true }
+        });
         if (user) {
             await this.prisma.$transaction(async (tx) => {
                 await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-                this.txEventEmitter.emitAfterCommit('user.logged_in', new UserLoggedInEvent(user.id, user.tenantId, authMethod, user.id));
+                this.txEventEmitter.emitAfterCommit('user.logged_in', new UserLoggedInEvent(user.id, user.tenantId, authMethod, user.role, user.id));
             });
         }
 

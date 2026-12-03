@@ -5,7 +5,8 @@ model AuditLog {
   id          String   @id @default(ulid()) @db.VarChar(26)
   tenantId    String   @map("tenant_id") @db.VarChar(26)
   // Operator ULID, `service:{client_id}` for a platform service, or `system`.
-  actorUserId String   @map("actor_user_id") @db.VarChar(80)
+  /// v5.2 DB Model: user:{id} · service:{name} · super_admin:{id} (entries before 2026-11-26 keep their bare value).
+  actor       String   @db.VarChar(80)
   action      String   @db.VarChar(100)
   targetType  String?  @map("target_type") @db.VarChar(50)
   targetId    String?  @map("target_id") @db.VarChar(64)

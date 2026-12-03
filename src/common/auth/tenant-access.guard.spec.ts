@@ -123,7 +123,7 @@ describe('TenantAccessGuard — tenant access tiers', () => {
             expect(findUnique).not.toHaveBeenCalled();
 
             await cache.evict({ tenantId: 'tenant-1' } as never);
-            expect(redis.del).toHaveBeenCalledWith('tenant-access:tenant-1', false);
+            expect(redis.del).toHaveBeenCalledWith('tenant-1:access', false);
         });
 
         it('falls back to the database when Redis fails, never to an open door', async () => {

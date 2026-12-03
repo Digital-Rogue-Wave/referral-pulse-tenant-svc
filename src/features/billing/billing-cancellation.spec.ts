@@ -37,6 +37,7 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
         prisma = mock<DatabaseService>();
         Object.assign(prisma, {
             billing: { findUnique: jest.fn().mockResolvedValue(BILLING_ROW), update: jest.fn() },
+            tenant: { update: jest.fn() },
             $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma))
         });
         txEventEmitter = mock<TransactionEventEmitterService>();

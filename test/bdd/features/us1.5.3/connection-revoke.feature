@@ -10,18 +10,14 @@ Feature: The Owner revokes a connection, and its receiver refuses it at once (US
     And I am that billing company's Owner
     And that company has a "stripe" connection
 
-@us-1.5.3
-@ac-us-1.5.3-2
-@evidence-partial
+@extension
   Scenario: Revoking keeps the row, disables it and announces it (F1, F3; v5.2 status revoked)
     When I revoke that connection
     Then the response status should be 204
     And that connection is kept and marked revoked
     And "connection.revoked" is in the outbox for that connection
 
-@us-1.5.3
-@ac-us-1.5.3-2
-@evidence-partial
+@extension
   Scenario: Event Ingestion is told at once through the shared Redis (F2)
     When I revoke that connection
     Then the response status should be 204

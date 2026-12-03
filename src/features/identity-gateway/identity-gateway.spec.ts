@@ -18,6 +18,8 @@ import { ApiKeyType } from '@domains/api-key';
 import { TenantStatus } from '@domains/tenant/tenant.types';
 
 import { BreakGlassService } from '@app/features/break-glass/break-glass.service';
+import { SessionIndexService } from '@app/features/session/session-index.service';
+import { AppLoggerService } from '@common/logging/app-logger.service';
 
 import { CredentialResolverService } from './credential-resolver.service';
 import { IdentityGatewayController } from './identity-gateway.controller';
@@ -126,6 +128,8 @@ describe('CredentialResolverService', () => {
     let findUser: jest.Mock;
     let findTenant: jest.Mock;
     let breakGlass: MockProxy<BreakGlassService>;
+    let sessions: MockProxy<SessionIndexService>;
+    let logger: MockProxy<AppLoggerService>;
 
     beforeEach(() => {
         prisma = mock<DatabaseService>();
@@ -139,6 +143,9 @@ describe('CredentialResolverService', () => {
         redis.get.mockResolvedValue(undefined);
         breakGlass = mock<BreakGlassService>();
         breakGlass.activeGrant.mockResolvedValue(null);
+        sessions = mock<SessionIndexService>();
+        sessions.open.mockResolvedValue('live');
+        sessions.isMirrored.mockResolvedValue(true);
         resolver = new CredentialResolverService(
             configWith(),
             prisma,
@@ -146,7 +153,9 @@ describe('CredentialResolverService', () => {
             apiKeys,
             authorization,
             new InternalTokenService(configWith()),
-            breakGlass
+            breakGlass,
+            sessions,
+            (logger = mock<AppLoggerService>())
         );
     });
 
@@ -172,6 +181,53 @@ describe('CredentialResolverService', () => {
             apiKeys.validateKey.mockResolvedValue(null);
             const error = await resolver.resolve('rai_live_nope').catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        describe('when the gateway forwards it for a route outside ingestion (US1.4.3)', () => {
+            const key = 'rai_live_' + 'k'.repeat(39) + 'Wx9z';
+
+            it.each(['/api/v1/campaigns', '/api/v1/payouts/p1/confirm', '/v1/analytics/kpis', '/api/v1/eventsx'])(
+                'then %s is refused with 403 authorization_error pointing at the dashboard token',
+                async (uri) => {
+                    apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                    const error = (await resolver.resolve(key, { method: 'GET', uri }).catch((e: BaseException) => e)) as BaseException;
+
+                    expect([error.getStatus(), error.getCode()]).toEqual([HttpStatus.FORBIDDEN, 'authorization_error']);
+                    expect(error.message).toMatch(/OAuth2 dashboard access token/);
+                }
+            );
+
+            it('then the refusal is logged with the last four characters of the key only', async () => {
+                apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                await resolver.resolve(key, { uri: '/api/v1/users?limit=5' }).catch(() => undefined);
+
+                expect(logger.warn).toHaveBeenCalledWith('API key refused outside ingestion', {
+                    tenantId: 't1',
+                    keyPrefix: 'Wx9z',
+                    keyType: ApiKeyType.SECRET,
+                    path: '/api/v1/users'
+                });
+                expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(key.slice(0, -4));
+            });
+
+            it.each(['/api/v1/events', '/api/v1/events/batch', '/v1/sdk/widget-config?campaign=c1', '/api/v1/sdk/resolve-link'])(
+                'then %s, an ingestion route, still gets its api_key token',
+                async (uri) => {
+                    apiKeys.validateKey.mockResolvedValue({ id: 'key-1', tenantId: 't1', keyType: ApiKeyType.SECRET } as never);
+
+                    await expect(resolver.resolve(key, { uri })).resolves.toMatchObject({ claims: { source: 'api_key' } });
+                }
+            );
+
+            it('then an unknown key is still unauthenticated (401), not refused for its route', async () => {
+                apiKeys.validateKey.mockResolvedValue(null);
+
+                const error = (await resolver.resolve(key, { uri: '/api/v1/campaigns' }).catch((e: BaseException) => e)) as BaseException;
+
+                expect(error.getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+            });
         });
 
         it('then a key of a closed tenant is unauthenticated', async () => {
@@ -330,8 +386,66 @@ describe('CredentialResolverService', () => {
             const tokenLifetime = Math.round((resolved.expiresAt.getTime() - Date.now()) / 1000);
             expect(cacheKey).toMatch(/^authn:exchange:[0-9a-f]{64}$/);
             expect(options?.ttl).toBeLessThanOrEqual(tokenLifetime - 29);
-            expect(redis.addToSet).toHaveBeenCalledWith('authn:exchange:user:u1', cacheKey, options?.ttl);
-            expect(redis.addToSet).toHaveBeenCalledWith('authn:exchange:tenant:t1', cacheKey, options?.ttl);
+            expect(redis.addToSet).toHaveBeenCalledWith('t1:authn:exchange:user:u1', cacheKey, options?.ttl);
+            expect(redis.addToSet).toHaveBeenCalledWith('t1:authn:exchanges', cacheKey, options?.ttl);
+        });
+
+        it('then it opens the token’s session in the index, keyed by the token hash (US1.2.4)', async () => {
+            stubHydra({ sub: 'kratos-1' });
+            findUser.mockResolvedValue({ id: 'u1', tenantId: 't1', email: 'ada@acme.io', role: 'operator' });
+            authorization.resolvePermissions.mockResolvedValue([]);
+
+            await resolver.resolve('hydra.jwt.token');
+
+            expect(sessions.open).toHaveBeenCalledWith(
+                expect.objectContaining({ tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/), userId: 'u1', tenantId: 't1', role: 'operator' })
+            );
+        });
+
+        it('then a token whose session was revoked is refused (US1.2.4 AC2)', async () => {
+            stubHydra({ sub: 'kratos-1' });
+            findUser.mockResolvedValue({ id: 'u1', tenantId: 't1', email: 'ada@acme.io', role: 'operator' });
+            sessions.open.mockResolvedValue('revoked');
+
+            const error = await resolver.resolve('hydra.jwt.token').catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        it('then a removed member presenting the token of their revoked session is refused, not given a tenant-less token', async () => {
+            stubHydra({ sub: 'kratos-1' });
+            findUser.mockResolvedValue(null);
+            sessions.wasRevoked.mockResolvedValue(true);
+
+            const error = await resolver.resolve('hydra.jwt.token').catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        it('then a cached exchange whose session is no longer mirrored is resolved again (US1.2.4 AC2)', async () => {
+            stubHydra({ sub: 'kratos-1' });
+            findUser.mockResolvedValue({ id: 'u1', tenantId: 't1', email: 'ada@acme.io', role: 'operator' });
+            authorization.resolvePermissions.mockResolvedValue([]);
+            const first = await resolver.resolve('hydra.jwt.token');
+            redis.get.mockResolvedValue(first as never);
+            sessions.isMirrored.mockResolvedValue(false);
+            sessions.open.mockResolvedValue('revoked');
+
+            const error = await resolver.resolve('hydra.jwt.token').catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        it('then with Redis down the member is still resolved, from Postgres and Keto (US1.2.4 AC3)', async () => {
+            stubHydra({ sub: 'kratos-1' });
+            findUser.mockResolvedValue({ id: 'u1', tenantId: 't1', email: 'ada@acme.io', role: 'operator' });
+            authorization.resolvePermissions.mockResolvedValue(['campaigns:read']);
+            redis.get.mockRejectedValue(new Error('ECONNREFUSED'));
+            redis.set.mockRejectedValue(new Error('ECONNREFUSED'));
+
+            const payload = verify((await resolver.resolve('hydra.jwt.token')).token);
+
+            expect(payload).toMatchObject({ user_id: 'u1', tenant_id: 't1', perms: ['campaigns:read'] });
         });
 
         it('then an invitee (no membership) is cached but indexed under nobody', async () => {
@@ -351,7 +465,7 @@ describe('CredentialResolverService', () => {
 
             await expect(resolver.forgetTenant('t1')).resolves.toBe(1);
 
-            expect(redis.takeSet).toHaveBeenCalledWith('authn:exchange:tenant:t1');
+            expect(redis.takeSet).toHaveBeenCalledWith('t1:authn:exchanges');
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:ccc', false);
         });
     });
@@ -360,9 +474,9 @@ describe('CredentialResolverService', () => {
         it('then every cached exchange of theirs is dropped, so the next request resolves them again', async () => {
             redis.takeSet.mockResolvedValue(['authn:exchange:aaa', 'authn:exchange:bbb']);
 
-            await expect(resolver.forgetUser('u1')).resolves.toBe(2);
+            await expect(resolver.forgetUser('t1', 'u1')).resolves.toBe(2);
 
-            expect(redis.takeSet).toHaveBeenCalledWith('authn:exchange:user:u1');
+            expect(redis.takeSet).toHaveBeenCalledWith('t1:authn:exchange:user:u1');
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:aaa', false);
             expect(redis.del).toHaveBeenCalledWith('authn:exchange:bbb', false);
         });

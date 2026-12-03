@@ -3,7 +3,7 @@ import { LimitExceededException } from '@app/features/billing/exceptions/limit-e
 import { HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { mock, MockProxy } from 'jest-mock-extended';
-import { createHmac } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 import { Prisma } from '@prisma-gen/generated/client';
 
 import { DatabaseService } from '@app/database/database.service';
@@ -18,7 +18,10 @@ import { ApiKeyType } from '@domains/api-key';
 import { ApiKeyService } from './api-key.service';
 
 const PEPPER = 'p'.repeat(40);
+/** Keys issued before v5.2. */
 const hmac = (raw: string): string => createHmac('sha256', PEPPER).update(raw).digest('hex');
+/** v5.2 DB Model §3: the SHA-256 of the full key. */
+const sha256 = (raw: string): string => createHash('sha256').update(raw).digest('hex');
 
 describe('ApiKeyService', () => {
     let planLimits: MockProxy<PlanLimitService>;
@@ -34,7 +37,7 @@ describe('ApiKeyService', () => {
         id: 'key-1',
         tenantId,
         label: 'CI key',
-        keyHash: hmac('rai_live_old-secret-aaaa'),
+        keyHash: sha256('rai_live_old-secret-aaaa'),
         keyPrefix: 'aaaa',
         keyType: ApiKeyType.SECRET,
         createdBy: 'user-1',
@@ -84,12 +87,12 @@ describe('ApiKeyService', () => {
             expect(delegate.create).not.toHaveBeenCalled();
         });
 
-        it('then it stores only an HMAC of the key and its last four characters, and returns the raw key once', async () => {
+        it('then it stores only the SHA-256 of the key and its last four characters, and returns the raw key once', async () => {
             const created = await service.create('user-1', { label: 'CI', keyType: ApiKeyType.PUBLISHABLE });
 
             expect(created.rawKey).toMatch(/^rai_pub_[A-Za-z0-9_-]{43}$/);
             const { data } = delegate.create.mock.calls[0][0] as { data: { keyHash: string; keyPrefix: string } };
-            expect(data.keyHash).toBe(hmac(created.rawKey));
+            expect(data.keyHash).toBe(sha256(created.rawKey));
             expect(data.keyPrefix).toBe(created.rawKey.slice(-4));
             expect(created).not.toHaveProperty('keyHash');
             expect(events.emitAfterCommit).toHaveBeenCalledWith('api-key.created', expect.anything());
@@ -122,8 +125,8 @@ describe('ApiKeyService', () => {
             expect(await service.validateKey(raw)).toEqual({ id: 'key-1', tenantId, keyType: 'secret' });
 
             expect(prisma.apiKey.findUnique).toHaveBeenCalledTimes(1);
-            expect(prisma.apiKey.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { keyHash: hmac(raw) } }));
-            expect([...cache.keys()]).toEqual([`apikey:aaaa:${hmac(raw).slice(0, 8)}`]);
+            expect(prisma.apiKey.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { keyHash: sha256(raw) } }));
+            expect([...cache.keys()]).toEqual([`apikey:${sha256(raw)}`]);
         });
 
         it.each([
@@ -151,11 +154,38 @@ describe('ApiKeyService', () => {
 
             expect(prisma.apiKey.update).toHaveBeenCalledTimes(1);
         });
+
+        describe('given a key issued before v5.2, stored as the peppered HMAC', () => {
+            const legacyRow = { id: 'key-old', tenantId, keyType: 'secret', expiresAt: null, revokedAt: null, deletedAt: null };
+            const byHash =
+                (rows: Record<string, object | null>) =>
+                async ({ where }: { where: { keyHash: string } }) =>
+                    rows[where.keyHash] ?? null;
+
+            it('then it still validates, and its row is moved to the SHA-256 hash before it is cached', async () => {
+                (prisma.apiKey.findUnique as jest.Mock).mockImplementation(byHash({ [hmac(raw)]: legacyRow }));
+
+                expect(await service.validateKey(raw)).toEqual({ id: 'key-old', tenantId, keyType: 'secret' });
+
+                expect(prisma.apiKey.update).toHaveBeenCalledWith({ where: { id: 'key-old' }, data: { keyHash: sha256(raw) } });
+                expect([...cache.keys()]).toEqual([`apikey:${sha256(raw)}`]);
+            });
+
+            it('then a revoked one is rejected and left as it is', async () => {
+                const revoked = { ...legacyRow, revokedAt: new Date(), deletedAt: new Date() };
+                (prisma.apiKey.findUnique as jest.Mock).mockImplementation(byHash({ [hmac(raw)]: revoked }));
+
+                expect(await service.validateKey(raw)).toBeNull();
+
+                expect(prisma.apiKey.update).not.toHaveBeenCalled();
+                expect(cache.size).toBe(0);
+            });
+        });
     });
 
     describe('when a key is revoked', () => {
         it('then it stops validating immediately — the cache entry is dropped — and the reason is carried on the event', async () => {
-            cache.set(`apikey:aaaa:${existing.keyHash.slice(0, 8)}`, { id: 'key-1', tenantId, keyType: 'secret', expiresAt: null });
+            cache.set(`apikey:${existing.keyHash}`, { id: 'key-1', tenantId, keyType: 'secret', expiresAt: null });
 
             await service.delete('key-1', 'user-1', 'leaked in a public repo');
 
@@ -174,14 +204,14 @@ describe('ApiKeyService', () => {
 
     describe('when a key is rotated', () => {
         it('then the old secret stops working, a new one is returned once and api_key.rotated is emitted', async () => {
-            cache.set(`apikey:aaaa:${existing.keyHash.slice(0, 8)}`, { id: 'key-1' });
+            cache.set(`apikey:${existing.keyHash}`, { id: 'key-1' });
 
             const rotated = await service.rotate('key-1', 'user-1');
 
             expect(rotated.rawKey).toMatch(/^rai_live_/);
             expect(delegate.update).toHaveBeenCalledWith({
                 where: { id: 'key-1' },
-                data: { keyHash: hmac(rotated.rawKey), keyPrefix: rotated.rawKey.slice(-4), lastUsedAt: null }
+                data: { keyHash: sha256(rotated.rawKey), keyPrefix: rotated.rawKey.slice(-4), lastUsedAt: null }
             });
             expect(cache.size).toBe(0);
             expect(events.emitAfterCommit).toHaveBeenCalledWith(

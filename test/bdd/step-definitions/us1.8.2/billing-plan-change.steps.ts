@@ -98,5 +98,5 @@ Then('the error code is {string}', function (this: BddWorldInterface, code: stri
 Then('the end of the subscription is audit-logged with the system as actor', async function () {
     const rows = await fixturesPrisma.auditLog.findMany({ where: { tenantId: theCompany().tenantId, action: 'subscription.cancelled' } });
     assert.strictEqual(rows.length, 1, `Expected one subscription.cancelled audit row, got ${rows.length}`);
-    assert.strictEqual(rows[0]!.actorUserId, 'system');
+    assert.strictEqual(rows[0]!.actor, 'service:tenant-svc');
 });

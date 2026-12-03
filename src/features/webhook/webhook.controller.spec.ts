@@ -69,7 +69,10 @@ describe('Ory web hooks', () => {
 
     describe('given a Kratos after-registration hook', () => {
         const signup = {
-            identity: { id: 'kratos-9', traits: { email: 'Owner@Acme.io', firstname: 'Ada', lastname: 'Lovelace', tenantName: 'Acme' } }
+            identity: {
+                id: 'kratos-9',
+                traits: { email: 'Owner@Acme.io', firstname: 'Ada', lastname: 'Lovelace', tenantName: 'Acme', company: { country: 'de' } }
+            }
         };
 
         it('then onboards a tenant owned by that identity, idempotently for replayed hooks', async () => {
@@ -79,7 +82,7 @@ describe('Ory web hooks', () => {
             const result = await controller.handleOrySignup(signup);
 
             expect(tenantService.create).toHaveBeenCalledWith(
-                { name: 'Acme' },
+                { name: 'Acme', billingCountry: 'DE' },
                 { identityId: 'kratos-9', email: 'Owner@Acme.io', name: 'Ada Lovelace' },
                 { onExisting: 'return' }
             );

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ulid } from 'ulid';
+import { SERVICE_ACTOR } from '@app/features/audit-log/audited-actions';
 
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
@@ -40,7 +41,7 @@ export class AccountVerificationActivities implements Activities {
             data: {
                 id: ulid(),
                 tenantId,
-                actorUserId: 'system',
+                actor: SERVICE_ACTOR,
                 action: SLA_BREACHED,
                 targetType: 'tenant_verification',
                 targetId: verificationId,

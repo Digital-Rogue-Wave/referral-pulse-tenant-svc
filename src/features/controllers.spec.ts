@@ -124,7 +124,7 @@ describe('Controllers delegate to their services', () => {
             [() => admin.unsuspend('t2'), service.unsuspend],
             [() => admin.lock('t2', { reason: 'r', lockUntil: '2026-10-01T00:00:00Z' }, USER), service.lockAsAdmin],
             [() => admin.unlock('t2', USER), service.unlockAsAdmin],
-            [() => admin.create({ name: 'Acme', ownerEmail: 'owner@acme.com' }, USER), adminTenants.create]
+            [() => admin.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
         ]);
     });
 

@@ -1,4 +1,5 @@
 import { PlanLimitService } from '@app/features/billing/plan-limit.service';
+import { SessionIndexService } from '@app/features/session/session-index.service';
 import { LimitExceededException } from '@app/features/billing/exceptions/limit-exceeded.exception';
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpStatus } from '@nestjs/common';
@@ -46,9 +47,10 @@ describe('UsersService — tenant membership', () => {
     let kratos: MockProxy<KratosService>;
     let events: MockProxy<TransactionEventEmitterService>;
     let planLimits: MockProxy<PlanLimitService>;
+    let sessions: MockProxy<SessionIndexService>;
     let rows: Map<string, Row>;
     let tx: {
-        user: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
+        user: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
         role: { findUnique: jest.Mock };
         userRole: { deleteMany: jest.Mock; create: jest.Mock };
     };
@@ -66,6 +68,8 @@ describe('UsersService — tenant membership', () => {
                     async ({ where }: { where: { kratosIdentityId: string } }) =>
                         [...rows.values()].find((r) => r.kratosIdentityId === where.kratosIdentityId) ?? null
                 ),
+                // No invited row unless a test puts one there.
+                findFirst: jest.fn().mockResolvedValue(null),
                 create: jest.fn(async ({ data }: { data: Omit<Row, 'id' | 'deletedAt'> }) => ({ id: 'new-user', deletedAt: null, ...data })),
                 update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => ({ ...rows.get(where.id)!, ...data })),
                 delete: jest.fn()
@@ -92,7 +96,8 @@ describe('UsersService — tenant membership', () => {
                 { provide: TransactionEventEmitterService, useValue: events },
                 { provide: KratosService, useValue: kratos },
                 { provide: AppLoggerService, useValue: mock<AppLoggerService>() },
-                { provide: PlanLimitService, useValue: (planLimits = mock<PlanLimitService>()) }
+                { provide: PlanLimitService, useValue: (planLimits = mock<PlanLimitService>()) },
+                { provide: SessionIndexService, useValue: (sessions = mock<SessionIndexService>()) }
             ]
         }).compile();
 
@@ -123,6 +128,48 @@ describe('UsersService — tenant membership', () => {
         });
     });
 
+    describe('given an invitation (v5.2 DB Model users.status)', () => {
+        it('then the invitee is written as an invited user with no Ory identity and no role projection', async () => {
+            tx.user.findFirst.mockResolvedValueOnce(null);
+
+            await service.addInvited(tx as never, { tenantId: TENANT, email: 'Bob@Acme.io', role: RoleEnum.OWNER });
+
+            expect(tx.user.create).toHaveBeenCalledWith({
+                data: { tenantId: TENANT, email: 'Bob@Acme.io', emailHash: hashEmail('bob@acme.io'), role: RoleEnum.OWNER, status: 'invited' }
+            });
+            expect(tx.userRole.create).not.toHaveBeenCalled();
+            expect(events.emitAfterCommit).not.toHaveBeenCalled();
+        });
+
+        it('then an address that is already an active member is refused', async () => {
+            tx.user.findFirst.mockResolvedValueOnce({ id: 'u-active', status: 'active', deletedAt: null });
+
+            await expect(service.addInvited(tx as never, { tenantId: TENANT, email: 'bob@acme.io', role: RoleEnum.OPERATOR })).rejects.toMatchObject({
+                status: 409
+            });
+        });
+
+        it('then accepting activates the invited row instead of creating a second user', async () => {
+            seed({ id: 'u-invited', tenantId: TENANT, kratosIdentityId: null, role: RoleEnum.OWNER, deletedAt: null } as never);
+            tx.user.findFirst.mockResolvedValueOnce({ id: 'u-invited' });
+
+            await service.joinByInvitation(
+                tx as never,
+                TENANT,
+                { identityId: 'kratos-bob', email: 'bob@acme.io', name: 'Bob' },
+                RoleEnum.OWNER,
+                null
+            );
+
+            expect(tx.user.create).not.toHaveBeenCalled();
+            expect(tx.user.update).toHaveBeenCalledWith({
+                where: { id: 'u-invited' },
+                data: expect.objectContaining({ kratosIdentityId: 'kratos-bob', status: 'active', role: RoleEnum.OWNER })
+            });
+            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.registered', expect.objectContaining({ tenantId: TENANT }));
+        });
+    });
+
     describe('given an identity that already belongs to a tenant', () => {
         it('then joining another tenant is refused — one identity, one tenant', async () => {
             seed(member('existing', RoleEnum.VIEWER, { kratosIdentityId: 'kratos-x' }));
@@ -147,9 +194,12 @@ describe('UsersService — tenant membership', () => {
     describe('when adding a member', () => {
         beforeEach(() => kratos.getIdentity.mockResolvedValue({ id: 'kratos-new', schema_id: 'default', traits: { email: 'new@acme.io' } }));
 
-        it('then nobody can grant the Owner role directly', async () => {
+        it('then an Owner can add another Owner: a tenant may have several (v5.2 R-ACT-01, US1.3.1)', async () => {
             seed(member('owner', RoleEnum.OWNER));
-            await expectStatus(service.addUser(actorAs('owner'), { kratosIdentityId: 'kratos-new', role: RoleEnum.OWNER }), HttpStatus.FORBIDDEN);
+
+            await service.addUser(actorAs('owner'), { kratosIdentityId: 'kratos-new', role: RoleEnum.OWNER });
+
+            expect(tx.user.create).toHaveBeenCalledWith({ data: expect.objectContaining({ role: RoleEnum.OWNER }) });
         });
 
         it('then a Viewer cannot grant a role above their own', async () => {
@@ -183,9 +233,30 @@ describe('UsersService — tenant membership', () => {
             await expectStatus(service.updateRole(actorAs('o1'), 'o2', { role: RoleEnum.VIEWER }), HttpStatus.FORBIDDEN);
         });
 
-        it('then nobody can change their own role', async () => {
+        it('then the last Owner cannot step down (409, US1.3.1 AC3)', async () => {
             seed(member('owner', RoleEnum.OWNER));
-            await expectStatus(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), HttpStatus.FORBIDDEN);
+            await expectStatus(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), HttpStatus.CONFLICT);
+        });
+
+        it('then an Owner can step down while another Owner remains', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('co', RoleEnum.OWNER));
+
+            await service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR });
+
+            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'owner' }, data: { role: RoleEnum.OPERATOR } });
+        });
+
+        it('then an Owner can make a member an Owner', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
+
+            await service.updateRole(actorAs('owner'), 'op', { role: RoleEnum.OWNER });
+
+            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { role: RoleEnum.OWNER } });
+        });
+
+        it('then nobody but an Owner changes their own role', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
+            await expectStatus(service.updateRole(actorAs('op'), 'op', { role: RoleEnum.VIEWER }), HttpStatus.FORBIDDEN);
         });
 
         it('then the Owner can move an Operator to Support, replacing the projection and emitting user.role_changed', async () => {
@@ -202,6 +273,33 @@ describe('UsersService — tenant membership', () => {
         });
     });
 
+    describe('when the caller reads /users/me (v5.2 API §3.17)', () => {
+        it('then a member gets id, email, role, perms and their tenant', async () => {
+            seed(member('op', RoleEnum.OPERATOR));
+            (prisma as unknown as { tenant: unknown }).tenant = {
+                findUnique: jest.fn().mockResolvedValue({ id: TENANT, name: 'Acme', slug: 'acme' })
+            };
+
+            const me = await service.getMe({ ...actorAs('op'), perms: ['users:read'] });
+
+            expect(me).toEqual({
+                id: 'op',
+                email: 'op@acme.io',
+                name: null,
+                role: RoleEnum.OPERATOR,
+                perms: ['users:read'],
+                tenant: { id: TENANT, name: 'Acme', slug: 'acme' }
+            });
+        });
+
+        it('then a token with no tenant (an invitee) gets its email and nothing of any tenant', async () => {
+            const me = await service.getMe({ userId: '', tenantId: '', email: 'invitee@acme.test', source: 'dashboard' });
+
+            expect(me).toEqual({ id: null, email: 'invitee@acme.test', name: null, role: null, perms: [], tenant: null });
+            expect(prisma.user.findFirst).not.toHaveBeenCalled();
+        });
+    });
+
     describe('when removing a member', () => {
         it('then the member is disabled, their role projection cleared, sessions revoked and user.removed emitted', async () => {
             seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
@@ -211,6 +309,7 @@ describe('UsersService — tenant membership', () => {
             expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { status: 'disabled', deletedAt: expect.any(Date) } });
             expect(tx.userRole.deleteMany).toHaveBeenCalledWith({ where: { userId: 'op' } });
             expect(kratos.revokeSessions).toHaveBeenCalledWith('kratos-op');
+            expect(sessions.revokeUser).toHaveBeenCalledWith('op');
             expect(events.emitAfterCommit).toHaveBeenCalledWith('user.removed', expect.objectContaining({ aggregateId: 'op', tenantId: TENANT }));
         });
 

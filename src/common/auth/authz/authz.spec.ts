@@ -210,6 +210,8 @@ describe('AuthorizationService', () => {
 
         expect(keto.check).toHaveBeenCalledTimes(1);
         expect(keto.check).toHaveBeenCalledWith('campaigns', 't1', 'write', 'user:u1');
+        // Under the tenant (DB Model v5.2 §3 tenant:{tenant_id}:keto:decision:…, US1.3.7 AC3).
+        expect(redis.set.mock.calls[0]![0]).toBe('t1:keto:decision:user:u1:write:campaigns');
         const ttl = (redis.set.mock.calls[0]![2] as { ttl: number }).ttl;
         expect(ttl).toBeGreaterThanOrEqual(30);
         expect(ttl).toBeLessThanOrEqual(60);
@@ -217,9 +219,31 @@ describe('AuthorizationService', () => {
 
     it('caches denials too', async () => {
         keto.check.mockResolvedValue(false);
-        await service.userHas('u1', 't1', 'tenant:billing');
-        expect(await service.userHas('u1', 't1', 'tenant:billing')).toBe(false);
+        await service.userHas('u1', 't1', 'campaigns:write');
+        expect(await service.userHas('u1', 't1', 'campaigns:write')).toBe(false);
         expect(keto.check).toHaveBeenCalledTimes(1);
+    });
+
+    it('never consults or fills the decision cache for a live-checked permission (US1.3.2 AC2)', async () => {
+        cache.set('keto:decision:user:u1:approve:rewards:t1', 'allow');
+        keto.check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+        expect(await service.userHas('u1', 't1', 'rewards:approve')).toBe(true);
+        // The tuple is removed: the very next check is refused, whatever the cache holds.
+        expect(await service.userHas('u1', 't1', 'rewards:approve')).toBe(false);
+
+        expect(keto.check).toHaveBeenCalledTimes(2);
+        expect(redis.get).not.toHaveBeenCalled();
+        expect(redis.set).not.toHaveBeenCalled();
+    });
+
+    it('asks Keto live for a service’s narrow permission on a tenant', async () => {
+        keto.check.mockResolvedValue(true);
+        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
+        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
+        expect(keto.check).toHaveBeenCalledTimes(2);
+        expect(keto.check).toHaveBeenCalledWith('payouts', 't1', 'confirm', 'service:payout-worker');
+        expect(redis.get).not.toHaveBeenCalled();
     });
 
     it('resolves the perms snapshot as exactly the catalog permissions Keto grants', async () => {
@@ -235,6 +259,11 @@ describe('AuthorizationService', () => {
         // E1 D17: the subject is the staff identity, never a tenant user.
         expect(keto.check).toHaveBeenCalledWith('platform', 'referralai', 'admin', 'staff:kratos-9');
         expect(keto.check).toHaveBeenCalledWith('services', 'tenant_status.read', 'call', 'service:workflow-svc');
+        // Platform and service-capability decisions are not tenant data: their cache keys stay global.
+        expect(redis.set.mock.calls.map(([key]) => key)).toEqual([
+            'keto:decision:staff:kratos-9:admin:platform:referralai',
+            'keto:decision:service:workflow-svc:call:services:tenant_status.read'
+        ]);
     });
 });
 

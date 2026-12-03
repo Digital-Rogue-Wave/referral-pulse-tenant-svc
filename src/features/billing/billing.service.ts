@@ -289,6 +289,8 @@ export class BillingService {
                     deletedAt: now
                 }
             });
+            // v5.2 DB Model §3: the tenant row's plan follows the billing row.
+            await tx.tenant.update({ where: { id: tenantId }, data: { plan: 'free' } });
             if (billing.stripeSubscriptionId) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CANCELLED,

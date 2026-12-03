@@ -9,7 +9,8 @@ import { z } from 'zod';
  * - `ttlSeconds`: internal JWT lifetime; API §2 caps it at 15 min because it bounds how stale `perms` can be.
  * - `gatewaySecret`: shared secret the gateway sends as `X-Gateway-Secret` on /internal/validate-token,
  *   so only the gateway can turn a credential into an internal token.
- * - `apiKeyHashPepper`: HMAC key for API-key hashes. A database leak alone cannot be used to test guesses.
+ * - `apiKeyHashPepper`: HMAC key of the API-key hashes issued before v5.2, kept only to find and upgrade those keys
+ *   (new keys are plain SHA-256, v5.2 DB Model §3). Can go once no live key has a legacy hash.
  */
 const schema = z.object({
     privateKeyPem: z

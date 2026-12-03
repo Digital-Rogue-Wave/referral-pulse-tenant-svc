@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, NotFoundException, Param, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import type { IAuthenticatedUser } from '@app/types';
@@ -7,6 +7,7 @@ import { ServiceCapability } from '@common/auth/authz/keto-tuples';
 import { AllowServices } from '@common/auth/require-permission.decorator';
 import {
     ConnectionProvider,
+    ConnectionSyncFailureDto,
     InternalConnectionCredentialDto,
     InternalConnectionDto,
     InternalConnectionVerifiedDto,
@@ -19,6 +20,7 @@ import { ConnectionService } from './connection.service';
  * The service-token-only connection routes, each under its own capability so no caller gets more than it needs:
  * - Event Ingestion reads the inbound signing secret to verify callbacks (`provider_connection.read`) and reports the
  *   first verified one (`connection_status.write`);
+ * - a service whose outbound job on a connection failed reports it (`connection_status.write`, US1.5.2 AC3);
  * - reward- and notification-service read an outbound credential for one call (`connection_credential.read`, audited).
  *
  * `:connectionId/credential` is declared before `:provider/:connectionId`, which would otherwise take it.
@@ -48,6 +50,19 @@ export class InternalConnectionController {
     @Post(':connectionId/verified')
     async verified(@Param('connectionId') connectionId: string, @CurrentUser() caller: IAuthenticatedUser): Promise<InternalConnectionVerifiedDto> {
         return found(await this.connections.markVerifiedByCallback(connectionId, clientOf(caller)), connectionId);
+    }
+
+    @ApiOperation({ summary: 'Report a failed outbound job on a connection; emits connection.sync_failed' })
+    @ApiOkResponse({ type: InternalConnectionVerifiedDto })
+    @AllowServices(ServiceCapability.CONNECTION_STATUS_WRITE)
+    @HttpCode(HttpStatus.OK)
+    @Post(':connectionId/sync-failed')
+    async syncFailed(
+        @Param('connectionId') connectionId: string,
+        @Body() failure: ConnectionSyncFailureDto,
+        @CurrentUser() caller: IAuthenticatedUser
+    ): Promise<InternalConnectionVerifiedDto> {
+        return found(await this.connections.recordSyncFailure(connectionId, clientOf(caller), failure), connectionId);
     }
 
     @ApiOperation({ summary: 'Resolve a connection and its inbound signing secret for callback verification' })

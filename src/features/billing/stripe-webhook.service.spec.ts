@@ -35,7 +35,7 @@ describe('StripeWebhookService', () => {
     let events: MockProxy<TransactionEventEmitterService>;
     let tx: {
         billing: { findFirst: jest.Mock; upsert: jest.Mock; updateMany: jest.Mock };
-        tenant: { findUnique: jest.Mock; updateMany: jest.Mock };
+        tenant: { findUnique: jest.Mock; updateMany: jest.Mock; update: jest.Mock };
         stripeEvent: { update: jest.Mock };
         $queryRaw: jest.Mock;
     };
@@ -56,7 +56,8 @@ describe('StripeWebhookService', () => {
             },
             tenant: {
                 findUnique: jest.fn().mockResolvedValue({ paymentStatus: PaymentStatusEnum.ACTIVE }),
-                updateMany: jest.fn().mockResolvedValue({ count: 1 })
+                updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+                update: jest.fn().mockResolvedValue(undefined)
             },
             stripeEvent: { update: jest.fn() },
             $queryRaw: jest.fn().mockResolvedValue([{ status: 'received' }])

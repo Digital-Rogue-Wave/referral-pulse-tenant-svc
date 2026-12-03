@@ -47,7 +47,22 @@ const jwksFor = (publicKeyPem: string, kid: string, alg: string): { keys: object
     keys: [{ ...(crypto.createPublicKey(publicKeyPem).export({ format: 'jwk' }) as Record<string, unknown>), alg, use: 'sig', kid }]
 });
 
-export const buildInternalJwks = (): { keys: object[] } => jwksFor(internalKey.publicKey, INTERNAL_KID, 'ES256');
+/** The `kid` tenant-service itself puts on the tokens it mints: the key's RFC 7638 thumbprint (InternalTokenService). */
+function thumbprintKid(publicKeyPem: string): string {
+    const { crv, kty, x, y } = crypto.createPublicKey(publicKeyPem).export({ format: 'jwk' }) as Record<string, string>;
+    return crypto.createHash('sha256').update(JSON.stringify({ crv, kty, x, y })).digest('base64url');
+}
+
+/**
+ * The same key under both `kid`s: the tests' own tokens use INTERNAL_KID, the tokens the app mints in an exchange use
+ * the thumbprint, and every service must verify both.
+ */
+export const buildInternalJwks = (): { keys: object[] } => ({
+    keys: [
+        ...jwksFor(internalKey.publicKey, INTERNAL_KID, 'ES256').keys,
+        ...jwksFor(internalKey.publicKey, thumbprintKid(internalKey.publicKey), 'ES256').keys
+    ]
+});
 export const buildHydraJwks = (): { keys: object[] } => jwksFor(hydraKey.publicKey, HYDRA_KID, 'RS256');
 
 // ─── Token factories ──────────────────────────────────────────────────────────
@@ -117,6 +132,44 @@ export function makeExpiredToken(tenantId: string): string {
         internalKey.privateKey,
         { algorithm: 'ES256', keyid: INTERNAL_KID, issuer: INTERNAL_ISSUER, audience: INTERNAL_AUDIENCE }
     );
+}
+
+/**
+ * The access token Ory Hydra gives the dashboard after a Kratos sign-in (authorization-code flow): `sub` is the
+ * Kratos identity, the audience the dashboard client's. This is what the gateway hands to the token exchange.
+ */
+export function makeHydraUserToken(kratosIdentityId: string, expiresInSeconds = 900): string {
+    return jwt.sign({}, hydraKey.privateKey, {
+        algorithm: 'RS256',
+        keyid: HYDRA_KID,
+        issuer: HYDRA_ISSUER,
+        audience: HYDRA_AUDIENCE,
+        subject: kratosIdentityId,
+        expiresIn: expiresInSeconds
+    });
+}
+
+/**
+ * The access token Ory Hydra gives the platform console after a staff sign-in (E1 D17): its own client and audience,
+ * `sub` the staff Kratos identity. The exchange turns it into a platform token, or a break-glass token inside a window.
+ */
+export function makePlatformConsoleHydraToken(staffIdentityId: string, expiresInSeconds = 900): string {
+    return jwt.sign({ client_id: 'platform-console' }, hydraKey.privateKey, {
+        algorithm: 'RS256',
+        keyid: HYDRA_KID,
+        issuer: HYDRA_ISSUER,
+        audience: 'platform-console',
+        subject: staffIdentityId,
+        expiresIn: expiresInSeconds
+    });
+}
+
+/** The same token with one payload claim changed after signing: the signature no longer matches. */
+export function tamperPayload(token: string, claim: string, value: unknown): string {
+    const [header, payload, signature] = token.split('.');
+    const claims = JSON.parse(Buffer.from(payload!, 'base64url').toString('utf8')) as Record<string, unknown>;
+    claims[claim] = value;
+    return [header, Buffer.from(JSON.stringify(claims)).toString('base64url'), signature].join('.');
 }
 
 /** A Hydra client-credentials token — a service calling tenant-service on the mesh (tenant-less by design). */

@@ -303,8 +303,9 @@ and `docs/referralai_system_architecture_v1.md`. This service is the platform's 
 service AND — per the project decision — also owns **client billing** (see deviation below).
 
 **Owns (identity/tenant):** tenants, users, roles, user_roles, api_keys. Ory Kratos (identity), Ory Hydra
-(OAuth2), Ory Keto (permissions) are the credential/permission authorities; `oauth2_clients` and
-`sessions` are delegated to Ory (no local tables — intentional, recorded in `NOTE.md`).
+(OAuth2), Ory Keto (permissions) are the credential/permission authorities. `sessions` is the v5.2 dashboard session
+index (Kratos stays authoritative), written by the token exchange and mirrored to Redis (US1.2.4, 2026-11-27);
+`oauth2_clients` is still delegated to Ory (no local table — intentional, recorded in `NOTE.md` T-4).
 
 **Owns (billing):** plans, billings, billing_events, tenant_usages, plus the Stripe subscription checkout
 (trial → paid), Stripe webhooks, usage metering, and payment-status escalation.

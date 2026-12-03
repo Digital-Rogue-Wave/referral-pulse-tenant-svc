@@ -22,7 +22,7 @@ export class AuditLogService {
             ...(query.action ? { action: query.action } : {}),
             ...(query.targetType ? { targetType: query.targetType } : {}),
             ...(query.targetId ? { targetId: query.targetId } : {}),
-            ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
+            ...(query.actor ? { actor: query.actor } : {}),
             ...(Object.keys(occurredAt).length > 0 ? { occurredAt } : {})
         });
         return cursorPage(this.prisma.auditLog, where, query, (row) => toAuditLogResponse(row as AuditLogProps));

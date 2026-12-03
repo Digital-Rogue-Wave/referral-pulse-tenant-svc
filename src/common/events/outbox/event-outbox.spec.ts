@@ -33,12 +33,13 @@ describe('Published events registry', () => {
                 tenantId: 't1',
                 keyLabel: 'ci',
                 keyPrefix: 'abcd',
+                keyType: 'secret',
                 deletedBy: 'u1',
                 deletedAt: new Date(),
                 reason: 'leaked'
             })
         );
-        expect(revoked).toMatchObject({ eventType: 'api_key.revoked', properties: { key_id: 'k1', revoked_by: 'u1', revocation_reason: 'leaked' } });
+        expect(revoked).toMatchObject({ eventType: 'api_key.revoked', properties: { key_id: 'k1', key_prefix: 'abcd', actor: 'user:u1' } });
     });
 
     it('uses snake_case actions on the wire and never nests objects in properties (Event Model §2.5)', () => {

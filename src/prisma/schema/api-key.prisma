@@ -2,7 +2,8 @@ model ApiKey {
   id         String    @id @default(ulid()) @db.VarChar(26)
   tenantId   String    @map("tenant_id") @db.VarChar(26)
   label      String    @db.VarChar(255)
-  // HMAC-SHA256(API_KEY_HASH_PEPPER, raw key), hex — deterministic, so validation is one indexed lookup.
+  // SHA-256(raw key), hex (v5.2 DB Model §3) — deterministic, so validation is one indexed lookup. Keys issued before
+  // v5.2 hold HMAC-SHA256(API_KEY_HASH_PEPPER, raw key) until first used (ApiKeyService.upgradeLegacy).
   keyHash    String    @unique @map("key_hash") @db.VarChar(64)
   // Last 4 characters of the raw key: the only part ever shown in dashboards or logs (API §8.3).
   keyPrefix  String    @map("key_prefix") @db.Char(4)

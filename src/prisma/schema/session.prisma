@@ -1,0 +1,23 @@
+/// v5.2 DB Model §3 `sessions`: the active dashboard session index (Ory Kratos stays authoritative; this is the fast
+/// local lookup and revocation list), mirrored to Redis `tenant:{tenant_id}:session:{token_hash}`. One row per
+/// exchanged Hydra access token, written only by the token exchange (CredentialResolverService); removal, disable and
+/// tenant closure set `revoked_at`. Read when Redis cannot answer. Expired rows are purged hourly (SessionSweeperWorker).
+model Session {
+  id        String    @id @default(ulid()) @db.VarChar(26)
+  userId    String    @map("user_id") @db.VarChar(26)
+  tenantId  String    @map("tenant_id") @db.VarChar(26)
+  // SHA-256 of the Hydra access token, hex. Unique (the spec's idx_sessions_token): one token, one session.
+  tokenHash String    @unique(map: "idx_sessions_token") @map("token_hash") @db.Char(64)
+  ipHash    String?   @map("ip_hash") @db.Char(64)
+  userAgent String?   @map("user_agent")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt], map: "idx_sessions_expiry")
+  @@index([userId], map: "idx_sessions_user")
+  @@index([tenantId], map: "idx_sessions_tenant")
+  @@map("sessions")
+}

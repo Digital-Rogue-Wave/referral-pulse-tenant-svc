@@ -3,7 +3,6 @@ import { mock, MockProxy } from 'jest-mock-extended';
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
-import { RedisKeyBuilder } from '@common/redis/redis-key.builder';
 import { RedisService } from '@common/redis/redis.service';
 
 import { TrialLifecycleService } from './trial-lifecycle.service';
@@ -37,10 +36,8 @@ describe('TrialLifecycleService', () => {
         };
         redis = mock<RedisService>();
         redis.setNx.mockResolvedValue(true);
-        const keys = mock<RedisKeyBuilder>();
-        keys.buildDedupKey.mockImplementation((k: string) => k);
         events = mock<TransactionEventEmitterService>();
-        service = new TrialLifecycleService(prisma as never, mock<AppLoggerService>(), redis, keys, events);
+        service = new TrialLifecycleService(prisma as never, mock<AppLoggerService>(), redis, events);
     });
 
     it('reminds 3 days and 1 day before the trial ends, once each', async () => {
@@ -54,6 +51,8 @@ describe('TrialLifecycleService', () => {
         await service.runDailyLifecycle(NOW);
 
         expect(emitted()).toEqual(['trial.reminder', 'trial.reminder']);
+        // The once-only marker lives under the tenant (US1.3.7 AC3).
+        expect(redis.setNx.mock.calls.map(([key]) => key.split(':').slice(0, 2).join(':'))).toEqual(['t3:dedup', 't1:dedup']);
         redis.setNx.mockResolvedValue(false);
         events.emitAfterCommit.mockClear();
         await service.runDailyLifecycle(NOW);

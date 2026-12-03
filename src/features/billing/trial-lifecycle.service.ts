@@ -7,7 +7,6 @@ import { BillingPlanEnum, LIVE_SUBSCRIPTION_STATUSES, SubscriptionStatusEnum } f
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisService } from '@common/redis/redis.service';
-import { RedisKeyBuilder } from '@common/redis/redis-key.builder';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 
 import { BillingEvents, TrialReminderEvent, TrialExpiredEvent, SubscriptionChangedEvent } from '@domains/billing';
@@ -21,7 +20,6 @@ export class TrialLifecycleService {
         private readonly prisma: PrivilegedDatabaseService,
         private readonly logger: AppLoggerService,
         private readonly redis: RedisService,
-        private readonly keyBuilder: RedisKeyBuilder,
         private readonly txEventEmitter: TransactionEventEmitterService
     ) {
         this.logger.setContext(TrialLifecycleService.name);
@@ -57,10 +55,7 @@ export class TrialLifecycleService {
     }
 
     private async handleTrialReminder(tenantId: string, trialEndsAt: Date, daysRemaining: number, now: Date): Promise<void> {
-        const dedupKey = this.keyBuilder.buildDedupKey(
-            `trial-reminder-${tenantId}-${String(daysRemaining)}-${trialEndsAt.toISOString().slice(0, 10)}`,
-            false
-        );
+        const dedupKey = `${tenantId}:dedup:trial-reminder-${String(daysRemaining)}-${trialEndsAt.toISOString().slice(0, 10)}`;
         const shouldEmit = await this.redis.setNx(dedupKey, '1', TrialLifecycleService.DEDUP_TTL_SECONDS);
 
         if (!shouldEmit) {
@@ -97,7 +92,8 @@ export class TrialLifecycleService {
 
         const resetBilling = billing.plan !== BillingPlanEnum.FREE || billing.status !== SubscriptionStatusEnum.NONE;
         const oldTrialEndsAt = tenant.trialEndsAt;
-        const dedupKey = this.keyBuilder.buildDedupKey(`trial-expired-${tenantId}-${(oldTrialEndsAt ?? now).toISOString().slice(0, 10)}`, false);
+        // Under the tenant, like every key of tenant data (US1.3.7 AC3): tenant:{tenant_id}:dedup:trial-expired-{day}.
+        const dedupKey = `${tenantId}:dedup:trial-expired-${(oldTrialEndsAt ?? now).toISOString().slice(0, 10)}`;
         const announce = await this.redis.setNx(dedupKey, '1', TrialLifecycleService.DEDUP_TTL_SECONDS);
 
         // The billing reset, the trial end and their events commit together.

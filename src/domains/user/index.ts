@@ -15,7 +15,8 @@ export interface UserProps {
     emailHash: string;
     name?: string | null;
     role: string;
-    kratosIdentityId: string;
+    /** Null while the user is `invited` (v5.2 DB Model users.status). */
+    kratosIdentityId: string | null;
     lastLoginAt?: Date | null;
     status: string;
     disabledAt?: Date | null;
@@ -65,13 +66,16 @@ export class UserResponse {
     @ApiProperty({ enum: RoleEnum })
     role!: string;
 
-    @ApiProperty()
-    kratosIdentityId!: string;
+    @ApiPropertyOptional({ nullable: true, description: 'Null until an invited user accepts' })
+    kratosIdentityId!: string | null;
 
     @ApiPropertyOptional()
     lastLoginAt?: Date | null;
 
-    @ApiProperty({ enum: ['active', 'disabled'], description: 'A disabled member keeps the membership but cannot sign in to the tenant' })
+    @ApiProperty({
+        enum: ['invited', 'active', 'disabled'],
+        description: 'Invited: has not accepted yet. Disabled: keeps the membership but cannot sign in to the tenant'
+    })
     status!: string;
 
     @ApiPropertyOptional({ description: 'When the member was disabled; null while active' })

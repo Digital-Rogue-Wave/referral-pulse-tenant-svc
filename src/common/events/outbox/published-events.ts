@@ -1,7 +1,14 @@
 import type { BaseDomainEvent } from '@domains/common/events';
+import { toAuditActor } from '@common/events/actor';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
 import type { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
-import type { ConnectionCreatedEvent, ConnectionRevokedEvent, ConnectionRotatedEvent, ConnectionVerifiedEvent } from '@domains/connection';
+import type {
+    ConnectionCreatedEvent,
+    ConnectionRevokedEvent,
+    ConnectionRotatedEvent,
+    ConnectionSyncFailedEvent,
+    ConnectionVerifiedEvent
+} from '@domains/connection';
 import type {
     SubscriptionCancelledEvent,
     SubscriptionChangedEvent,
@@ -78,7 +85,9 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 trial_started_at: iso(e.trialStartedAt),
                 trial_ends_at: iso(e.trialEndsAt),
                 data_region: e.residency?.dataRegion ?? null,
-                retention_months: e.residency?.retentionMonths ?? null
+                retention_months: e.residency?.retentionMonths ?? null,
+                plan: e.account?.plan ?? null,
+                billing_country: e.account?.billingCountry ?? null
             }
         }
     ],
@@ -189,13 +198,19 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
 
-    // ── Operators (Event Model v2.1 §4.12) ──
+    // ── Operators (v5.2 Event Model §5.11: user_id, tenant_id, role, previous_role, actor — never credentials) ──
     'user.registered': (e: UserRegisteredEvent) => [
         {
             eventType: 'user.registered',
             externalId: `user.registered:${e.aggregateId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.role_changed': (e: UserRoleChangedEvent) => [
@@ -203,7 +218,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.role_changed',
             externalId: `user.role_changed:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, previous_role: e.oldRole.toLowerCase(), new_role: e.newRole.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.newRole.toLowerCase(),
+                previous_role: e.oldRole.toLowerCase(),
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.removed': (e: UserRemovedEvent) => [
@@ -211,7 +232,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.removed',
             externalId: `user.removed:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId)
+            }
         }
     ],
     'user.anonymised': (e: UserAnonymisedEvent) => [
@@ -235,17 +262,29 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'user.logged_in',
             externalId: `user.logged_in:${e.eventId}`,
             object: { type: 'user', id: e.aggregateId },
-            properties: { user_id: e.aggregateId, auth_method: e.authMethod }
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId),
+                auth_method: e.authMethod
+            }
         }
     ],
 
-    // ── API keys (Event Model v2.1 §4.12) ──
+    // ── API keys (v5.2 Event Model §5.11: key_id, key_type, key_prefix, actor — never the key or its hash) ──
     'api-key.created': (e: ApiKeyCreatedEvent) => [
         {
             eventType: 'api_key.created',
             externalId: `api_key.created:${e.payload.apiKeyId}`,
             object: { type: 'api_key', id: e.payload.apiKeyId },
-            properties: { key_id: e.payload.apiKeyId, key_type: e.payload.keyType, tenant_id: e.tenantId, created_by: e.payload.createdBy }
+            properties: {
+                key_id: e.payload.apiKeyId,
+                key_type: e.payload.keyType,
+                key_prefix: e.payload.keyPrefix,
+                actor: toAuditActor(e.payload.createdBy)
+            }
         }
     ],
     'api-key.deleted': (e: ApiKeyDeletedEvent) => [
@@ -253,7 +292,12 @@ const MAPPERS: Record<string, Mapper<never>> = {
             eventType: 'api_key.revoked',
             externalId: `api_key.revoked:${e.payload.apiKeyId}`,
             object: { type: 'api_key', id: e.payload.apiKeyId },
-            properties: { key_id: e.payload.apiKeyId, tenant_id: e.tenantId, revoked_by: e.payload.deletedBy, revocation_reason: e.payload.reason }
+            properties: {
+                key_id: e.payload.apiKeyId,
+                key_type: e.payload.keyType,
+                key_prefix: e.payload.keyPrefix,
+                actor: toAuditActor(e.payload.deletedBy)
+            }
         }
     ],
     'api-key.rotated': (e: ApiKeyRotatedEvent) => [
@@ -265,7 +309,7 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
 
-    // ── Connections (v5.2 Event Model §5.11: connection.created · verified · rotated · revoked) ──
+    // ── Connections (v5.2 Event Model §5.11: connection.created · verified · rotated · revoked · sync_failed) ──
     // Event Ingestion drops its cached signing secret on each, and reward-service keeps its payout-Connection replica
     // (gate 2) from them. Credentials never travel on the bus.
     'connection.created': (e: ConnectionCreatedEvent) => [
@@ -284,6 +328,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
     ],
     'connection.revoked': (e: ConnectionRevokedEvent) => [
         connectionDraft('connection.revoked', e.payload.connectionId, e, { revoked_by: e.payload.revokedBy })
+    ],
+    // v5.2 §5.11 `failure (for sync_failed: job_id, reason)`, flat as §2.5 requires; one event per failed job.
+    'connection.sync_failed': (e: ConnectionSyncFailedEvent) => [
+        connectionDraft('connection.sync_failed', `${e.payload.connectionId}:${e.payload.jobId}`, e, {
+            job_id: e.payload.jobId,
+            reason: e.payload.reason
+        })
     ],
 
     // ── Billing (this service's extension) ──
@@ -455,7 +506,7 @@ const MAPPERS: Record<string, Mapper<never>> = {
     ]
 };
 
-type ConnectionEvent = ConnectionCreatedEvent | ConnectionVerifiedEvent | ConnectionRotatedEvent | ConnectionRevokedEvent;
+type ConnectionEvent = ConnectionCreatedEvent | ConnectionVerifiedEvent | ConnectionRotatedEvent | ConnectionRevokedEvent | ConnectionSyncFailedEvent;
 
 /** Every connection event carries the same facts (v5.2 Event Model §5.11): id, provider, direction, status. */
 function connectionDraft(eventType: string, key: string, e: ConnectionEvent, extra: FlatProperties): PublishedEventDraft {

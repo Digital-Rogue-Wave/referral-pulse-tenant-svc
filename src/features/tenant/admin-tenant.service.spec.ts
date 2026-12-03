@@ -48,7 +48,7 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
     });
 
     it('creates the tenant with no Owner and an OWNER invitation in one transaction, both attributed to the admin', async () => {
-        const result = await service.create({ name: 'Acme', ownerEmail: 'owner@acme.com' }, 'admin-1');
+        const result = await service.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1');
 
         const [insertTx, inserted] = tenants.insertTenant.mock.calls[0]!;
         expect(insertTx).toBe(tx);
@@ -68,7 +68,9 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
     it('writes nothing when the slug is taken', async () => {
         tenants.freeSlug.mockRejectedValue(new BaseException('duplicate_resource', 'Slug "acme" is already in use', HttpStatus.CONFLICT, 'slug'));
 
-        await expect(service.create({ name: 'Acme', slug: 'acme', ownerEmail: 'owner@acme.com' }, 'admin-1')).rejects.toMatchObject({
+        await expect(
+            service.create({ name: 'Acme', slug: 'acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1')
+        ).rejects.toMatchObject({
             status: HttpStatus.CONFLICT
         });
         expect(tenants.insertTenant).not.toHaveBeenCalled();

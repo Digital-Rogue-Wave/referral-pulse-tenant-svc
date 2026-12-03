@@ -14,7 +14,13 @@ import {
 } from '@domains/billing';
 import { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
 import type { BaseDomainEvent } from '@domains/common/events';
-import { ConnectionCreatedEvent, ConnectionRevokedEvent, ConnectionRotatedEvent, ConnectionVerifiedEvent } from '@domains/connection';
+import {
+    ConnectionCreatedEvent,
+    ConnectionRevokedEvent,
+    ConnectionRotatedEvent,
+    ConnectionSyncFailedEvent,
+    ConnectionVerifiedEvent
+} from '@domains/connection';
 import {
     TenantCreatedEvent,
     TenantDeletedEvent,
@@ -59,7 +65,7 @@ const EVENTS: BaseDomainEvent[] = [
     new UserRoleChangedEvent('u2', T, 'viewer', 'admin', 'u1'),
     new UserRemovedEvent('u2', T, 'operator', 'u1'),
     new UserInvitedEvent('inv1', T, 'operator', 'u1'),
-    new UserLoggedInEvent('u1', T, 'password', 'u1'),
+    new UserLoggedInEvent('u1', T, 'password', 'owner', 'u1'),
     new UserAnonymisedEvent('u2', T, 'dsr1'),
     new ApiKeyCreatedEvent(
         'k1',
@@ -70,7 +76,7 @@ const EVENTS: BaseDomainEvent[] = [
     new ApiKeyDeletedEvent(
         'k1',
         T,
-        { apiKeyId: 'k1', tenantId: T, keyLabel: 'CI', keyPrefix: 'abcd', deletedBy: 'u1', deletedAt: NOW, reason: 'leak' },
+        { apiKeyId: 'k1', tenantId: T, keyLabel: 'CI', keyPrefix: 'abcd', keyType: 'secret', deletedBy: 'u1', deletedAt: NOW, reason: 'leak' },
         'u1'
     ),
     new ApiKeyRotatedEvent('k1', T, { apiKeyId: 'k1', keyType: 'secret', oldKeyPrefix: 'abcd', newKeyPrefix: 'efgh', rotatedBy: 'u1' }, 'u1'),
@@ -112,6 +118,12 @@ const EVENTS: BaseDomainEvent[] = [
         'u1'
     ),
     new ConnectionRevokedEvent('c1', T, { connectionId: 'c1', provider: 'stripe', direction: 'inbound', status: 'revoked', revokedBy: 'u1' }, 'u1'),
+    new ConnectionSyncFailedEvent(
+        'c2',
+        T,
+        { connectionId: 'c2', provider: 'hubspot', direction: 'both', status: 'active', jobId: 'delivery-1', reason: 'HubSpot 503' },
+        'service:notification-svc'
+    ),
     new ConsentRecordedEvent('cs1', T, {
         subjectEmailHash: HASH,
         subjectExternalId: 'cust-9',
@@ -187,12 +199,37 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.properties).not.toHaveProperty('verification_required_above');
     });
 
-    it('tells consumers which tenant a revoked key belonged to, as api_key.created does (US1.4.2 F2)', () => {
+    it('gives every user.* event user_id, tenant_id, role, previous_role and actor (v5.2 Event Model §5.11, US1.2.4)', () => {
+        const props = (type: string) => toPublishedEvents(type, EVENTS.find((e) => e.eventType === type)!)[0]!.properties;
+
+        expect(props('user.registered')).toEqual({ user_id: 'u1', tenant_id: T, role: 'owner', previous_role: null, actor: 'service:tenant-svc' });
+        expect(props('user.role_changed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'admin', previous_role: 'viewer', actor: 'user:u1' });
+        expect(props('user.removed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'operator', previous_role: null, actor: 'user:u1' });
+        expect(props('user.logged_in')).toEqual({
+            user_id: 'u1',
+            tenant_id: T,
+            role: 'owner',
+            previous_role: null,
+            actor: 'user:u1',
+            auth_method: 'password'
+        });
+    });
+
+    it('announces a new key with its id, type, last four characters and actor only (v5.2 Event Model §5.11, US1.4.1)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'api-key.created')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toEqual({ key_id: 'k1', key_type: 'secret', key_prefix: 'abcd', actor: 'user:u1' });
+    });
+
+    it('announces a revocation with the key id, type, last four characters and actor only (v5.2 Event Model §5.11, US1.4.2)', () => {
         const event = EVENTS.find((e) => e.eventType === 'api-key.deleted')!;
 
         const [draft] = toPublishedEvents(event.eventType, event);
 
-        expect(draft).toMatchObject({ eventType: 'api_key.revoked', properties: expect.objectContaining({ tenant_id: T }) });
+        expect(draft).toMatchObject({ eventType: 'api_key.revoked' });
+        expect(draft!.properties).toEqual({ key_id: 'k1', key_type: 'secret', key_prefix: 'abcd', actor: 'user:u1' });
     });
 
     it('gives every connection event its direction and status, and the rotation its 24-hour end (v5.2 Event Model §5.11)', () => {
@@ -203,6 +240,23 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.properties).toMatchObject({ connection_id: 'c1', direction: 'inbound', status: 'active', old_secret_valid_until: ISO });
         expect(draft!.externalId).toBe(`connection.rotated:${rotated.eventId}`);
         expect(JSON.stringify(draft)).not.toMatch(/secret"/);
+    });
+
+    it('publishes connection.sync_failed with the connection facts and the failure, flat, once per job (US1.5.2 AC3)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'connection.sync_failed')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toEqual({
+            connection_id: 'c2',
+            tenant_id: T,
+            provider: 'hubspot',
+            direction: 'both',
+            status: 'active',
+            job_id: 'delivery-1',
+            reason: 'HubSpot 503'
+        });
+        expect(draft!.externalId).toBe('connection.sync_failed:c2:delivery-1');
     });
 
     it('publishes tenant.verified with the v5.2 fields, and the decider as the audit actor (Event Model §5.11)', () => {

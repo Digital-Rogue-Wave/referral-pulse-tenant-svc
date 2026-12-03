@@ -103,7 +103,7 @@ Then("the credential is that connection's api key", function (this: BddWorldInte
 Then('the audit log records {string} by {string}', async function (action: string, actor: string) {
     const rows = await fixturesPrisma.auditLog.findMany({ where: { action, targetId: connectionId } });
     assert.deepStrictEqual(
-        rows.map((row) => row.actorUserId),
+        rows.map((row) => row.actor),
         [actor]
     );
 });
