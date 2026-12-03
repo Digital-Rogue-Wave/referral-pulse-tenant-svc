@@ -13,15 +13,15 @@ describe('ParseFormdataPipe (US1.7.1 F1)', () => {
         pipe.transform(JSON.stringify(data), { type: 'body', metatype: UpdateTenantDto, data: 'data' });
 
     it('given valid snake_case fields, then it returns the validated camelCase DTO', async () => {
-        const dto = await asTenantUpdate({ name: 'Acme GmbH', billing_country: 'DE' });
+        const dto = await asTenantUpdate({ name: 'Acme GmbH', custom_domain: 'refer.acme.io' });
 
         expect(dto).toBeInstanceOf(UpdateTenantDto);
-        expect(dto).toMatchObject({ name: 'Acme GmbH', billingCountry: 'DE' });
+        expect(dto).toMatchObject({ name: 'Acme GmbH', customDomain: 'refer.acme.io' });
     });
 
     it.each([
-        ['a country that does not exist (US1.7.1 F2)', { billing_country: 'ZZ' }],
-        // The Owner settings moved to PATCH /v1/tenant/settings (E1 decision D8).
+        // The Owner settings live on PATCH /v1/tenant/settings (v5.2 API §3.17), the billing country included.
+        ['the billing country (US1.7.3)', { billing_country: 'DE' }],
         ['an Owner setting, such as retention_months', { retention_months: 12 }],
         ['an Owner setting, such as retention_months', { retention_months: 12 }],
         ['a field the route does not take, such as data_region (US1.7.4 F2)', { data_region: 'us-east-1' }]

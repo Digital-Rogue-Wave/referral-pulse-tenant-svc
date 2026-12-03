@@ -33,6 +33,10 @@ model Tenant {
   widgetSigningSecrets     Json      @default("[]") @map("widget_signing_secrets")
   dataRegion               String    @default("eu-central-1") @map("data_region") @db.VarChar(32)
   retentionMonths          Int       @default(24) @map("retention_months") @db.SmallInt
+  /// v5.2 DB Model §3: the tenant's legal address `{line1, line2?, postal_code, city, region?, country}` and VAT id,
+  /// set by the Owner through PATCH /v1/tenant/settings (API §3.17). Never published on the bus.
+  legalAddress             Json?     @map("legal_address")
+  vatId                    String?   @map("vat_id") @db.Text
   metadata                 Json?
 
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz

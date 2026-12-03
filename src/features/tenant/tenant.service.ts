@@ -1,8 +1,8 @@
-import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+﻿import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { ConfigService } from '@nestjs/config';
 import type { AllConfigType } from '@config/config.type';
-import type { Prisma, Tenant } from '@prisma-gen/generated/client';
+import { Prisma, type Tenant } from '@prisma-gen/generated/client';
 import type { BaseDomainEvent } from '@domains/common/events';
 
 import type { IAuthenticatedUser } from '@app/types';
@@ -41,13 +41,13 @@ import {
     VerificationStatus,
     UpdateTenantSettingsDto,
     TenantSettingsResponse,
-    TenantRecordResponse,
-    type TenantProps
+    TenantRecordResponse
 } from '@domains/tenant';
 
 import {
     TenantCreatedEvent,
     TenantUpdatedEvent,
+    TenantSettingsUpdatedEvent,
     TenantDeletedEvent,
     TenantSuspendedEvent,
     TenantUnsuspendedEvent,
@@ -119,7 +119,7 @@ export class TenantService {
         return tenantResponseMapper.toResponse(tenant) as TenantProfileResponse;
     }
 
-    /** `GET /v1/tenant` (v5.2 API §3.17): the tenant record; `plan` is the row's own, kept in step by the billing webhook. */
+    /** `GET /v1/tenant` (v5.2 API Â§3.17): the tenant record; `plan` is the row's own, kept in step by the billing webhook. */
     async getRecord(): Promise<TenantRecordResponse> {
         const tenantId = this.tenantContext.getTenantId()!;
         const tenant = await this.prisma.tenant.findFirst({
@@ -277,10 +277,10 @@ export class TenantService {
                 trialStartedAt,
                 trialEndsAt,
                 // The secret the tenant's backend signs widget identity tokens with and Event
-                // Ingestion verifies them with (API Contract §4.1). Set here rather than as a
+                // Ingestion verifies them with (API Contract Â§4.1). Set here rather than as a
                 // column default so rotation has one home in application code, and set at
                 // creation because ingestion fails closed: a tenant without one has a widget
-                // that silently never renders (NOTE.md §V5.22). Sealed at rest (US1.5.4 F5); one `kid` (v5.2 US1.5.5).
+                // that silently never renders (NOTE.md Â§V5.22). Sealed at rest (US1.5.4 F5); one `kid` (v5.2 US1.5.5).
                 widgetSigningSecrets: this.widgetSecretVault.toColumn([this.widgetSecretVault.mint(new Date()).stored])
             }
         });
@@ -318,7 +318,7 @@ export class TenantService {
         return this.create(data, owner, { file, onExisting: 'conflict' });
     }
 
-    /** The tenant row does not exist yet, but its id is known — upload under that tenant so the file is scoped to it. */
+    /** The tenant row does not exist yet, but its id is known â€” upload under that tenant so the file is scoped to it. */
     private async uploadLogo(tenantId: string, file: Express.Multer.File | Express.MulterS3.File): Promise<string | undefined> {
         try {
             const uploaded = await this.tenantContext.runWithContext({ tenantId, userId: 'system' }, () => this.filesService.uploadFile(file));
@@ -356,14 +356,6 @@ export class TenantService {
             changes.customDomain = { from: tenant.customDomain, to: dto.customDomain };
         }
 
-        if (dto.billingCountry !== undefined) {
-            const country = dto.billingCountry.toUpperCase();
-            if (country !== tenant.billingCountry) {
-                updateData.billingCountry = country;
-                changes.billingCountry = { from: tenant.billingCountry, to: country };
-            }
-        }
-
         if (file) {
             try {
                 const uploaded = await this.filesService.uploadFile(file);
@@ -391,7 +383,7 @@ export class TenantService {
     }
 
     // =========================================================
-    // Owner settings — PATCH /v1/tenant/settings (E1 decision D8)
+    // Owner settings â€” PATCH /v1/tenant/settings (E1 decision D8)
     // =========================================================
 
     async getSettings(): Promise<TenantSettingsResponse> {
@@ -399,26 +391,30 @@ export class TenantService {
     }
 
     /**
-     * The Owner settings in one audited change: the raw-data retention window. `tenant.updated` carries the new value,
-     * so the services that apply it keep a copy. The payout verification threshold is a Program setting (v5.2 API §3.1).
+     * The Owner settings in one audited change (v5.2 API Â§3.17): billing country, legal address, VAT id and raw-data
+     * retention. `tenant.settings_updated` names the changed fields with a snapshot of the billing country and the
+     * retention window (Event Model Â§5.11). A retention outside 6â€“36 months is semantically invalid: 422.
      */
     async updateSettings(dto: UpdateTenantSettingsDto, user: IAuthenticatedUser): Promise<TenantSettingsResponse> {
+        assertRetentionInRange(dto.retentionMonths);
         const tenantId = this.tenantContext.getTenantId()!;
         const tenant = await this.findOneOrFail(tenantId);
-        const changes: Record<string, { from: unknown; to: unknown }> = {};
-        const set = (field: 'retentionMonths', to: unknown): void => {
-            if (to !== undefined && to !== (tenant[field] ?? null)) {
-                changes[field] = { from: tenant[field] ?? null, to };
-            }
-        };
-        set('retentionMonths', dto.retentionMonths);
+        const changes = settingsChanges(tenant, dto);
         if (Object.keys(changes).length === 0) {
             return toTenantSettings(tenant);
         }
-        const updateData = Object.fromEntries(Object.entries(changes).map(([field, change]) => [field, change.to]));
+        const updateData = Object.fromEntries(
+            Object.entries(changes).map(([field, change]) => [field, change.to === null && field === 'legalAddress' ? Prisma.DbNull : change.to])
+        );
         const updated = await this.applyChange(tenantId, updateData, (row) => [
-            TenantEvents.UPDATED,
-            new TenantUpdatedEvent(row.id, row.id, changes, user.userId)
+            TenantEvents.SETTINGS_UPDATED,
+            new TenantSettingsUpdatedEvent(
+                row.id,
+                row.id,
+                changes,
+                { billingCountry: row.billingCountry, retentionMonths: row.retentionMonths },
+                user.userId
+            )
         ]);
         this.logger.log(`Tenant settings updated: ${tenantId}`, { tenantId, changes: Object.keys(changes) });
         return toTenantSettings(updated);
@@ -701,8 +697,43 @@ export class TenantService {
     }
 }
 
-function toTenantSettings(tenant: TenantProps): TenantSettingsResponse {
+function toTenantSettings(tenant: Tenant): TenantSettingsResponse {
     return Object.assign(new TenantSettingsResponse(), {
+        billingCountry: tenant.billingCountry,
+        legalAddress: (tenant.legalAddress as TenantSettingsResponse['legalAddress']) ?? null,
+        vatId: tenant.vatId,
         retentionMonths: tenant.retentionMonths
     });
+}
+
+const RETENTION_MONTHS = { min: 6, max: 36 } as const;
+
+function assertRetentionInRange(retentionMonths: number | undefined): void {
+    if (retentionMonths !== undefined && (retentionMonths < RETENTION_MONTHS.min || retentionMonths > RETENTION_MONTHS.max)) {
+        throw new BaseException(
+            'retention_out_of_range',
+            `retention_months must be between ${RETENTION_MONTHS.min} and ${RETENTION_MONTHS.max}`,
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'retention_months'
+        );
+    }
+}
+
+/** What the PATCH changes, field by field: absent means unchanged; the legal address compares by value. */
+function settingsChanges(tenant: Tenant, dto: UpdateTenantSettingsDto): Record<string, { from: unknown; to: unknown }> {
+    const wanted = {
+        billingCountry: dto.billingCountry?.toUpperCase(),
+        legalAddress:
+            dto.legalAddress === undefined ? undefined : dto.legalAddress && { ...dto.legalAddress, country: dto.legalAddress.country.toUpperCase() },
+        vatId: dto.vatId,
+        retentionMonths: dto.retentionMonths
+    };
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    for (const [field, to] of Object.entries(wanted)) {
+        const from = tenant[field as keyof typeof wanted] ?? null;
+        if (to !== undefined && JSON.stringify(to) !== JSON.stringify(from)) {
+            changes[field] = { from, to };
+        }
+    }
+    return changes;
 }

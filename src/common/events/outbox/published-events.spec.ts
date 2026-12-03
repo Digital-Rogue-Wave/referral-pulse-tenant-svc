@@ -32,6 +32,7 @@ import {
     TenantSuspendedEvent,
     TenantUnlockedEvent,
     TenantUnsuspendedEvent,
+    TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
     TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
@@ -50,6 +51,13 @@ const HASH = 'a'.repeat(64);
 const EVENTS: BaseDomainEvent[] = [
     new TenantCreatedEvent(T, T, 'Acme', 'acme', 'k1', NOW, NOW, 'u1', { dataRegion: 'eu-central-1', retentionMonths: 24 }),
     new TenantUpdatedEvent(T, T, { retentionMonths: { from: 24, to: 12 } }, 'u1'),
+    new TenantSettingsUpdatedEvent(
+        T,
+        T,
+        { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
+        { billingCountry: 'DE', retentionMonths: 12 },
+        'u1'
+    ),
     new TenantSuspendedEvent(T, T, 'fraud', NOW),
     new TenantUnsuspendedEvent(T, T, NOW),
     new TenantLockedEvent(T, T, 'owner request', NOW, NOW, 'u1'),
@@ -164,7 +172,9 @@ describe('Published events — the wire contract of every tenant-service event',
             expect([undefined, T]).toContain(draft.properties.tenant_id);
             for (const [key, value] of Object.entries(draft.properties)) {
                 expect(key).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
-                expect(value === null || ['string', 'number', 'boolean'].includes(typeof value)).toBe(true);
+                // v5.2 Event Model §2.5: JSON primitives or flat arrays of primitives, no nested objects.
+                const primitive = (item: unknown) => item === null || ['string', 'number', 'boolean'].includes(typeof item);
+                expect(Array.isArray(value) ? value.every(primitive) : primitive(value)).toBe(true);
             }
         }
     });
@@ -268,6 +278,26 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(event.userId).toBe('staff:ops-1');
         expect(isPublishedEvent('tenant.verification_status_changed')).toBe(false);
         expect(isPublishedEvent('tenant.verification_requested')).toBe(false);
+    });
+
+    it('publishes tenant.settings_updated with the changed fields and the snapshot, never the VAT id or address (v5.2 Event Model §5.11)', () => {
+        const [draft] = toPublishedEvents(
+            'tenant.settings_updated',
+            new TenantSettingsUpdatedEvent(
+                T,
+                T,
+                { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
+                { billingCountry: 'DE', retentionMonths: 12 },
+                'u1'
+            )
+        );
+        expect(draft!.properties).toEqual({
+            tenant_id: T,
+            changed_fields: ['retention_months', 'vat_id'],
+            billing_country: 'DE',
+            retention_months: 12,
+            actor: 'user:u1'
+        });
     });
 
     it('covers every mapper in the registry', () => {

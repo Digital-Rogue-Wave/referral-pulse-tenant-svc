@@ -1,9 +1,12 @@
 @owner-settings
-Feature: The Owner settings route (US1.7.3 F6; E1 decision D8; v5.2 Appendix A #79, API §3.1)
+Feature: The Owner reads the tenant record and changes the tenant settings (US1.7.3)
   As an Owner
-  I want to read and change the raw-data retention window
-  So that the privacy setting lives in one audited place
-  (v5.2: no invitation setting exists, and the payout verification threshold is a Program setting)
+  I can read the tenant record (GET /v1/tenant) and update billing_country, legal address, VAT id and raw-event
+  retention (6–36 months, default 24) through PATCH /v1/tenant/settings
+
+  A fresh signed-up company per scenario; its Owner goes through the real HTTP stack and Postgres, and what is
+  announced is read from the real outbox. Keto is the nock stand-in, so a tuple can be removed while the Owner's
+  token still carries the permission.
 
   Background:
     Given the application is running
@@ -12,41 +15,86 @@ Feature: The Owner settings route (US1.7.3 F6; E1 decision D8; v5.2 Appendix A #
 
 @us-1.7.3
 @ac-us-1.7.3-1
-@evidence-partial
-  Scenario: A new company reads the default retention, and no retired setting
-    When I read the Owner settings
-    Then the response status should be 200
-    And the settings read retention 24 and carry no invitation channel nor verification threshold
-
-@us-1.7.3
-@ac-us-1.7.3-1
-@evidence-partial
-  Scenario: The Owner reads the tenant record (v5.2 API §3.17, US1.7.3)
+  Scenario: Reading the record needs tenant:read; changing the settings needs tenant:settings checked live
     When I send a GET request to "/api/v1/tenant" with that token
     Then the response status should be 200
     And the tenant record reads plan "free", verification "unverified", retention 24 and region "eu-central-1"
-
-@extension
-  Scenario: The Owner's choice is stored, announced and audited
+    Given Keto holds the Owner role's tuples for me
     When I change the Owner settings to:
       """
       { "retention_months": 12 }
       """
     Then the response status should be 200
-    And the settings read retention 12 and carry no invitation channel nor verification threshold
-    And "tenant.updated" in the outbox carries retention 12 and no retired setting
-    And that company has 1 "tenant.updated" audit row
+    And Keto was asked "tenant:settings" for my session
+    Given Keto no longer holds my "tenant:settings" tuple, while my token still carries it
+    When I change the Owner settings to:
+      """
+      { "retention_months": 18 }
+      """
+    Then the response status should be 403
+    When I send a GET request to "/api/v1/tenant" with that token
+    Then the response status should be 200
+    And the tenant settings read retention 12
+    Given my token carries every permission but "tenant:settings"
+    When I change the Owner settings to:
+      """
+      { "retention_months": 18 }
+      """
+    Then the response status should be 403
+    Given my token carries only "tenant:read"
+    When I send a GET request to "/api/v1/tenant" with that token
+    Then the response status should be 200
+    Given my token carries every permission but "tenant:read"
+    When I send a GET request to "/api/v1/tenant" with that token
+    Then the response status should be 403
 
 @us-1.7.3
 @ac-us-1.7.3-2
-@evidence-conflicting
-  Scenario Outline: Current validation refuses values outside the retention rules with 400: <case>
+  Scenario: A retention outside 6–36 months is refused with 422; the change is published as the snapshot retention jobs read
     When I change the Owner settings to:
       """
-      <body>
+      { "retention_months": 5 }
+      """
+    Then the response status should be 422
+    And the error code is "retention_out_of_range"
+    When I change the Owner settings to:
+      """
+      { "retention_months": 37 }
+      """
+    Then the response status should be 422
+    And the tenant settings read retention 24
+    And no "tenant.settings_updated" is in the outbox
+    When I change the Owner settings to:
+      """
+      { "retention_months": 6 }
+      """
+    Then the response status should be 200
+    When I change the Owner settings to:
+      """
+      { "retention_months": 36 }
+      """
+    Then the response status should be 200
+    And the latest "tenant.settings_updated" names "retention_months" and snapshots the company's billing country and retention 36
+
+@us-1.7.3
+@ac-us-1.7.3-3
+  Scenario: The billing country, legal address and VAT id change in one audited change; only the country is published
+    When I change the Owner settings to:
+      """
+      { "billing_country": "FR", "legal_address": { "line1": "1 rue de Rivoli", "postal_code": "75001", "city": "Paris", "country": "FR" }, "vat_id": "FR40303265045" }
+      """
+    Then the response status should be 200
+    And the settings read billing country "FR", the Paris address and VAT id "FR40303265045"
+    When I send a GET request to "/api/v1/tenant" with that token
+    Then the tenant record's billing country is "FR"
+    And the latest "tenant.settings_updated" names "billing_country,legal_address,vat_id", snapshots billing country "FR", and carries no address nor VAT id
+    And that company has 1 "tenant.settings_updated" audit row
+    And that audit row is by the Owner, from billing country "DE" to "FR", with the address and VAT id it set
+    When I change the Owner settings to:
+      """
+      { "billing_country": "XX" }
       """
     Then the response status should be 400
-    Examples:
-      | case                                      | body                                          |
-      | a retention value below the minimum       | { "retention_months": 5 }                     |
-      | a retention value above the maximum       | { "retention_months": 37 }                    |
+    When I send the profile update with "billing_country" set to "IT"
+    Then the response status should be 400
+    And that company has 1 "tenant.settings_updated" audit row

@@ -1,5 +1,6 @@
 import type { BaseDomainEvent } from '@domains/common/events';
 import { toAuditActor } from '@common/events/actor';
+import { toSnakeCase } from '@common/http-contract/wire-case';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
 import type { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
 import type {
@@ -31,6 +32,7 @@ import type {
     TenantOwnershipTransferredEvent,
     TenantSuspendedEvent,
     TenantUnlockedEvent,
+    TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
     TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
@@ -47,8 +49,8 @@ import type {
 /** Event Model §2.3 `object.object_type`, extended with tenant-service's aggregates (additive enum values). */
 export type PublishedObjectType = 'tenant' | 'user' | 'api_key' | 'subscription' | 'invitation' | 'connection' | 'consent' | 'dsr_request';
 
-/** Flat properties (Event Model §2.5): primitive values only, snake_case keys. */
-export type FlatProperties = Record<string, string | number | boolean | null>;
+/** Flat properties (Event Model §2.5): primitives or flat arrays of primitives, snake_case keys. */
+export type FlatProperties = Record<string, string | number | boolean | null | string[]>;
 
 /** What a domain event becomes on the bus; the envelope builder adds everything else. */
 export interface PublishedEventDraft {
@@ -101,6 +103,20 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 changed_fields: Object.keys(e.changes).sort().join(','),
                 // Services applying the tenant's retention window need the new value, not only the field name.
                 ...(e.changes.retentionMonths ? { retention_months: Number(e.changes.retentionMonths.to) } : {})
+            }
+        }
+    ],
+    'tenant.settings_updated': (e: TenantSettingsUpdatedEvent) => [
+        {
+            eventType: 'tenant.settings_updated',
+            externalId: `tenant.settings_updated:${e.eventId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                changed_fields: Object.keys(e.changes).map(toSnakeCase).sort(),
+                billing_country: e.snapshot.billingCountry,
+                retention_months: e.snapshot.retentionMonths,
+                actor: toAuditActor(e.userId)
             }
         }
     ],
