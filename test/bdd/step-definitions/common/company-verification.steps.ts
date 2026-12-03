@@ -17,6 +17,9 @@ import { theCompany } from './billing-plan.steps';
 
 let verificationId = '';
 
+/** The case the last session opened (US1.6.1 drives its workflow). */
+export const theVerificationId = (): string => verificationId;
+
 Before({ tags: '@company-verification' }, function () {
     verificationId = '';
     fakeAccountVerificationGateway.reset();

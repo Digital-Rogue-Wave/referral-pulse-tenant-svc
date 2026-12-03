@@ -129,6 +129,7 @@
         "@swc/cli": "^0.6.0",
         "@swc/core": "^1.15.11",
         "@swc/jest": "^0.2.39",
+        "@temporalio/testing": "1.26.0",
         "@types/compression": "^1.8.1",
         "@types/express": "^5.0.6",
         "@types/hpp": "^0.2.7",

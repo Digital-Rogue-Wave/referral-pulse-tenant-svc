@@ -9,9 +9,7 @@ Feature: Company verification workflow (US1.6.1)
     And a company has signed itself up for billing
     And I am that billing company's Owner
 
-@us-1.6.1
-@ac-us-1.6.1-2
-@evidence-partial
+@extension
   Scenario: The provider's callback opens the case for review and starts the workflow
     Given I opened a company verification session
     When the KYB provider calls back for that session
