@@ -119,6 +119,17 @@ describe('Company verification (v5.2 API §3.17, US1.6.4, US1.6.1)', () => {
         await expect(service.open(TENANT, 'user-1')).rejects.toMatchObject({ status: HttpStatus.CONFLICT } as Partial<BaseException>);
     });
 
+    it.each([
+        ['unverified', 'start_verification'],
+        ['pending_review', 'wait_for_review'],
+        ['rejected', 'resubmit'],
+        ['verified', 'none']
+    ])('tells the Owner of a %s company the next step: %s (API §3.17)', async (status, nextStep) => {
+        build(status);
+
+        await expect(service.status(TENANT)).resolves.toEqual({ status, verification: null, nextStep });
+    });
+
     it('lets a rejected company resubmit; its status stays rejected until the provider calls back', async () => {
         build('rejected');
 
