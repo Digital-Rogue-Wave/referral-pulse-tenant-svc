@@ -9,9 +9,7 @@ Feature: Connection credential rotation (US1.5.3)
     And a company has signed itself up for billing
     And I am that billing company's Owner
 
-@us-1.5.3
-@ac-us-1.5.3-1
-@evidence-partial
+@extension
   Scenario: After a rotation both signing secrets verify for 24 hours
     Given that company has a "stripe" connection
     When I rotate that connection's signing secret

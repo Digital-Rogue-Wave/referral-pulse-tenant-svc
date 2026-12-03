@@ -20,7 +20,7 @@ const WISE_SANDBOX = 'https://api.sandbox.transferwise.tech';
 /** A service holding no capability in the stand-in Keto. */
 const UNGRANTED_SERVICE = 'us152-ungranted-svc';
 
-const CREDENTIALS: Record<string, Record<string, string>> = {
+export const CREDENTIALS: Record<string, Record<string, string>> = {
     stripe: { signing_secret: 'whsec_us152_stripe_0123456789' },
     wise: { api_key: 'wise-us152-api-key-0001' },
     hubspot: { signing_secret: 'hubspot_us152_secret_01234', oauth_code: 'oauth-us152-hubspot-0001' }
@@ -30,7 +30,7 @@ let connection: { id: string; provider: string } | null = null;
 let report: Response | null = null;
 let outboxBefore = 0;
 
-const theConnection = () => {
+export const theConnection = (): { id: string; provider: string } => {
     assert.ok(connection, 'No connection in this scenario');
     return connection;
 };
