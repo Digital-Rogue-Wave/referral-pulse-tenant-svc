@@ -9,10 +9,7 @@ Feature: Super Admin company verification decisions (US1.6.2)
     And a company has signed itself up for billing
     And I am that billing company's Owner
 
-@us-1.6.2
-@ac-us-1.6.2-1
-@ac-us-1.6.2-2
-@evidence-partial
+@extension
   Scenario: A Super Admin verifies with a reason; the decision is audited and signalled
     Given the company's verification is under review
     When a Super Admin verifies that case with the reason "Registry extract matches"
@@ -22,9 +19,7 @@ Feature: Super Admin company verification decisions (US1.6.2)
     And the audit log records "tenant.verified" by "super_admin:kratos-bdd-staff" with the reason "Registry extract matches"
     And the account_verification workflow was signalled "verified"
 
-@us-1.6.2
-@ac-us-1.6.2-1
-@evidence-partial
+@extension
   Scenario: A decision without a reason is refused
     Given the company's verification is under review
     When a Super Admin verifies that case with no reason

@@ -89,6 +89,10 @@ When('a Super Admin verifies that case with no reason', async function (this: Bd
     await decide(this, 'approve');
 });
 
+When('a Super Admin rejects that case with no reason', async function (this: BddWorldInterface) {
+    await decide(this, 'reject');
+});
+
 When('a Super Admin rejects that case with the reason {string}', async function (this: BddWorldInterface, reason: string) {
     await decide(this, 'reject', reason);
 });
