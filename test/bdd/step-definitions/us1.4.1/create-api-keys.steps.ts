@@ -41,7 +41,7 @@ let deniedChecks = 0;
 
 After(
     {
-        tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections or @protected-credentials'
+        tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections or @protected-credentials or @widget-signing-secrets'
     },
     async function () {
         if (owner) {

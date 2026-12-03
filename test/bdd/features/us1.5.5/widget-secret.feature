@@ -18,9 +18,7 @@ Feature: The Owner reads and rotates the widget signing secrets (US1.5.5)
     And the database does not hold it in plain text
     And the read is audit-logged with the Owner as actor
 
-@us-1.5.5
-@ac-us-1.5.5-1
-@evidence-partial
+@extension
   Scenario: A member without api_keys:manage is refused
     Given I am a member of that company without api_keys:manage
     When I send a GET request to "/api/v1/tenant/widget-secret" with that token
@@ -34,10 +32,7 @@ Feature: The Owner reads and rotates the widget signing secrets (US1.5.5)
     And the response should not contain a "widget_signing_secrets" field
     And the response should not contain a "secrets" field
 
-@us-1.5.5
-@ac-us-1.5.5-2
-@ac-us-1.5.5-3
-@evidence-partial
+@extension
   Scenario: Rotation adds a new kid and keeps the previous one for 7 days
     Given I am that company's Owner
     And I have read the current secret
