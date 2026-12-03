@@ -29,9 +29,10 @@ let rotatedSecret = '';
 let answers: Response[] = [];
 
 const redis = () => getTestApp().get(RedisService).getClient();
-const markerKey = (): string => `connection-revoked:${theConnection().id}`;
+export const theRotatedSecret = (): string => rotatedSecret;
+export const markerKey = (): string => `connection-revoked:${theConnection().id}`;
 
-After({ tags: '@manage-connections' }, async function () {
+After({ tags: '@manage-connections or @protected-credentials' }, async function () {
     if (answers.length || rotatedSecret) {
         await redis().del(markerKey());
     }
@@ -39,7 +40,7 @@ After({ tags: '@manage-connections' }, async function () {
     answers = [];
 });
 
-function receiverLookup(world: BddWorldInterface): Promise<Response> {
+export function receiverLookup(world: BddWorldInterface): Promise<Response> {
     const { id, provider } = theConnection();
     return world
         .agent()

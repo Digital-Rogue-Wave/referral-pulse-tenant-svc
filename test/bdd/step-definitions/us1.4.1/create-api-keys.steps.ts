@@ -40,7 +40,9 @@ export const createdKeys = (): readonly Created[] => created;
 let deniedChecks = 0;
 
 After(
-    { tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections' },
+    {
+        tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections or @protected-credentials'
+    },
     async function () {
         if (owner) {
             const members = await fixturesPrisma.user.findMany({ where: { tenantId: owner.tenantId }, select: { id: true } });
