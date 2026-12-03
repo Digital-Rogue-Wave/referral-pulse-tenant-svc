@@ -2,6 +2,8 @@ import { registerAs } from '@nestjs/config';
 
 import { z } from 'zod';
 
+import { EU_DATA_REGIONS } from './eu-data-regions';
+
 const queueConfigSchema = z.object({
     name: z.string().min(1),
     url: z.string().url()
@@ -13,7 +15,8 @@ const topicConfigSchema = z.object({
 });
 
 const schema = z.object({
-    region: z.string().min(1).default('eu-central-1'),
+    // R-CTX-01: primary stores and processing stay in the EU; any other region fails the start-up.
+    region: z.enum(EU_DATA_REGIONS).default('eu-central-1'),
     accessKeyId: z.string().optional(),
     secretAccessKey: z.string().optional(),
     endpoint: z.string().url().optional(),

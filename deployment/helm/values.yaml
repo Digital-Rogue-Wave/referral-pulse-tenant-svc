@@ -178,6 +178,8 @@ migrations:
 # -------- ConfigMap (non-sensitive env) --------
 envVars:
   NODE_ENV: "production"
+  # v5.2 API §8.3: EU-only (eu-central-1 primary, eu-west-1 failover); the service refuses any other region.
+  AWS_REGION: "eu-central-1"
   APP_PORT: "8080"
   FRONTEND_DOMAIN: "https://app.example.com"
   BACKEND_DOMAIN: "https://api.example.com"

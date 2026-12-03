@@ -31,6 +31,7 @@ model Tenant {
   /// After a rotation the previous entry verifies for 7 days (API §3.17). The `[]` default only serves rows
   /// created outside `TenantService` (seed, fixtures): no secret means no widget (503 to every reader).
   widgetSigningSecrets     Json      @default("[]") @map("widget_signing_secrets")
+  /// v5.2 API §8.3: EU-only — CHECK in (eu-central-1, eu-west-1) (migration 20261203110000). Read-only: no route writes it.
   dataRegion               String    @default("eu-central-1") @map("data_region") @db.VarChar(32)
   retentionMonths          Int       @default(24) @map("retention_months") @db.SmallInt
   /// v5.2 DB Model §3: the tenant's legal address `{line1, line2?, postal_code, city, region?, country}` and VAT id,
