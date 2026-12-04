@@ -4,6 +4,9 @@ Feature: The Owner consults the audit trail (US1.9.2)
   I want to read who changed what, and when, newest first, with filters
   So that I can answer "who did this?" without asking support
 
+  The trail is read in the dashboard only (Failure Model v5.2 §5.3): no API key or service token reaches it, and the
+  public API Contract lists no audit route. It is kept for the tenant's lifetime plus 12 months (DB Model §0.5, §12.3).
+
   Background:
     Given the application is running
     And a company has signed itself up for billing
@@ -11,26 +14,57 @@ Feature: The Owner consults the audit trail (US1.9.2)
     And that company changed its currency from "EUR" to "USD"
 
 @us-1.9.2
+@ac-us-1.9.2-1
+  Scenario: The Owner filters the trail by actor, action, target and period
+    Given that company's trail also holds "program.updated" by "service:campaign-service" on program "prog-bdd-1", 40 days ago
+    When I read the audit log filtered by actor "the Owner"
+    Then the response status should be 200
+    And the entries are exactly the Owner's, every one of them
+    When I read the audit log filtered by action "tenant_setting.updated"
+    Then there is exactly 1 audit entry
+    And the first audit entry is "tenant_setting.updated" by the Owner, from "EUR" to "USD"
+    When I read the audit log filtered by target "program" "prog-bdd-1"
+    Then there is exactly 1 audit entry
+    And every audit entry is a "program.updated"
+    When I read the audit log for the period from 60 to 30 days ago
+    Then there is exactly 1 audit entry
+    And every audit entry is a "program.updated"
+    When I read the audit log for the period from 1 day ago to now
+    Then the page holds every entry of that company in that period, and none from before it
+
+@us-1.9.2
 @ac-us-1.9.2-2
-@evidence-conflicting
-  Scenario: The current public API exposes the trail, newest first, without the IP hash (F1, F2)
+  Scenario: Only a dashboard session reads the trail; no API key or service token does
+    When I send a GET request to "/api/v1/audit-log" with that token
+    Then the response status should be 200
+    And no audit entry carries an IP hash
+    When that company's secret API key calls "/api/v1/audit-log"
+    Then the response status should be 403
+    When a service holding a client-credentials token calls "/api/v1/audit-log"
+    Then the response status should be 403
+    And the refusal says the endpoint is available in the dashboard only
+
+@us-1.9.2
+@ac-us-1.9.2-3
+@audit-retention
+  Scenario: The nightly retention job keeps the trail for the tenant's lifetime plus 12 months
+    Given an active tenant whose audit entry is 2 years old
+    And a tenant closed 11 months ago, with an audit entry
+    And a tenant closed 13 months ago, with an audit entry
+    When the nightly retention job runs
+    Then the active tenant's audit entry is kept
+    And the tenant closed 11 months ago keeps its audit entry
+    And the tenant closed 13 months ago has no audit entry left
+
+@extension
+  Scenario: The trail is newest first
     When I send a GET request to "/api/v1/audit-log" with that token
     Then the response status should be 200
     And the first audit entry is "tenant_setting.updated" by the Owner, from "EUR" to "USD"
     And the audit entries are newest first
-    And no audit entry carries an IP hash
-
-@us-1.9.2
-@ac-us-1.9.2-1
-@evidence-partial
-  Scenario: Filters narrow the trail (F3)
-    When I send a GET request to "/api/v1/audit-log?action=tenant_setting.created" with that token
-    Then the response status should be 200
-    And every audit entry is a "tenant_setting.created"
-    And there is exactly 1 audit entry
 
 @extension
-  Scenario: The trail is paged with cursors (F3)
+  Scenario: The trail is paged with cursors
     When I send a GET request to "/api/v1/audit-log?limit=1" with that token
     Then the response status should be 200
     And there is exactly 1 audit entry, and more after it

@@ -7,6 +7,7 @@ export const PERMISSIONS_KEY = 'authz:permissions';
 export const SERVICE_CAPABILITIES_KEY = 'authz:service_capabilities';
 export const PLATFORM_ADMIN_KEY = 'authz:platform_admin';
 export const ALLOW_LOCKED_TENANT_KEY = 'authz:allow_locked_tenant';
+export const DASHBOARD_ONLY_KEY = 'authz:dashboard_only';
 
 /**
  * Require tenant-scoped permissions (API §2) on a route, all of them. Coarse permissions are read from
@@ -27,3 +28,10 @@ export const PlatformAdmin = (): CustomDecorator<string> => SetMetadata(PLATFORM
 
 /** The one tenant route a locked tenant may still call — unlocking itself. */
 export const AllowLockedTenant = (): CustomDecorator<string> => SetMetadata(ALLOW_LOCKED_TENANT_KEY, true);
+
+/**
+ * A route people read in a console, never from a program: only a dashboard session (or a Super Admin's break-glass
+ * window in the platform console) passes; API keys and service tokens are refused whatever Keto grants them.
+ * Failure Model v5.2 §5.3: "Audit logs via API — dashboard-only, to prevent programmatic access that could cover tracks".
+ */
+export const DashboardOnly = (): CustomDecorator<string> => SetMetadata(DASHBOARD_ONLY_KEY, true);

@@ -40,7 +40,10 @@ export class AuditLogQueryDto extends ListQueryDto {
     @Length(1, 64)
     targetId?: string;
 
-    @ApiPropertyOptional({ description: 'Operator id, `service:{client_id}` or `system`' })
+    @ApiPropertyOptional({
+        description: 'Who acted (DB Model v5.2 §3): `user:{id}`, `service:{name}` or `super_admin:{id}`',
+        example: 'user:01JWNER0000000000000000OW'
+    })
     @IsOptional()
     @IsString()
     @Length(1, 80)

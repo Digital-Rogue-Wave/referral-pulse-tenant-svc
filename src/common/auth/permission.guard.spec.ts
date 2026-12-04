@@ -11,7 +11,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { AuthorizationService } from './authz/authorization.service';
 import { ServiceCapability } from './authz/keto-tuples';
 import { PermissionGuard } from './permission.guard';
-import { PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
 
 type RouteMetadata = Partial<Record<string, unknown>>;
 
@@ -192,6 +192,30 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
             authorization.serviceHas.mockResolvedValue(true);
             await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] });
             expect(request.liveChecked).toBe(true);
+        });
+    });
+
+    /** Failure Model v5.2 §5.3: audit logs are dashboard-only, so no program can read (or cover) its own tracks (US1.9.2 AC2). */
+    describe('on a dashboard-only route', () => {
+        const route = { [DASHBOARD_ONLY_KEY]: true, [PERMISSIONS_KEY]: ['tenant:read'] };
+
+        it('then a dashboard session holding the permission passes', async () => {
+            expect(await run(human(['tenant:read']), route)).toBe(true);
+        });
+
+        it("then a Super Admin's break-glass window passes with its read-only snapshot", async () => {
+            expect(await run({ userId: '', tenantId: 'tenant-1', source: 'break_glass', perms: ['tenant:read'] }, route)).toBe(true);
+        });
+
+        it('then a service token is refused even when Keto grants it the permission', async () => {
+            authorization.serviceHasPermission.mockResolvedValue(true);
+            expectDenied(await run({ ...service, tenantId: 'tenant-1' }, route));
+            expect(authorization.serviceHasPermission).not.toHaveBeenCalled();
+        });
+
+        it('then an API key and a platform-console token are refused', async () => {
+            expectDenied(await run(apiKey, route));
+            expectDenied(await run({ userId: '', tenantId: 'tenant-1', source: 'platform', identityId: 'staff-1', perms: ['tenant:read'] }, route));
         });
     });
 });
