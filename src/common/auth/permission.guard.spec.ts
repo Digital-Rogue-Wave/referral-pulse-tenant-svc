@@ -26,13 +26,16 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
         authorization = mock<AuthorizationService>();
     });
 
+    let request: { user?: IAuthenticatedUser; liveChecked?: boolean };
+
     const run = async (user: IAuthenticatedUser | undefined, metadata: RouteMetadata): Promise<boolean | BaseException> => {
         const reflector = { getAllAndOverride: (key: string) => metadata[key] } as unknown as Reflector;
         const guard = new PermissionGuard(reflector, authorization, mock<AppLoggerService>());
+        request = { user };
         const context = {
             getHandler: () => undefined,
             getClass: () => undefined,
-            switchToHttp: () => ({ getRequest: () => ({ user }) })
+            switchToHttp: () => ({ getRequest: () => request })
         } as unknown as ExecutionContext;
         return guard.canActivate(context).catch((error: BaseException) => error);
     };
@@ -172,6 +175,23 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('then an authenticated route with no permission metadata is allowed (e.g. /users/me)', async () => {
             expect(await run(human(), {})).toBe(true);
+        });
+    });
+
+    describe('marks the request that passed a live Keto check, so its audit rows are announced (US1.9.1 AC3)', () => {
+        it('a live-checked permission marks it; a snapshot permission does not', async () => {
+            authorization.userHas.mockResolvedValue(true);
+            await run(human(['api_keys:manage']), { [PERMISSIONS_KEY]: ['api_keys:manage'] });
+            expect(request.liveChecked).toBe(true);
+
+            await run(human(['tenant:read']), { [PERMISSIONS_KEY]: ['tenant:read'] });
+            expect(request.liveChecked).toBe(false);
+        });
+
+        it('a service authorized by Keto marks it', async () => {
+            authorization.serviceHas.mockResolvedValue(true);
+            await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] });
+            expect(request.liveChecked).toBe(true);
         });
     });
 });

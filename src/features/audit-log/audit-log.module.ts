@@ -11,6 +11,7 @@ import { AuditLogWriter } from './audit-log.writer';
  */
 @Module({
     controllers: [AuditLogController],
-    providers: [AuditLogWriter, AuditLogService, AuditSinkConsumer]
+    providers: [AuditLogWriter, AuditLogService, AuditSinkConsumer],
+    exports: [AuditLogWriter]
 })
 export class AuditLogModule {}

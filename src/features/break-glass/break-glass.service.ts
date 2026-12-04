@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { SERVICE_ACTOR } from '@app/features/audit-log/audited-actions';
+import { AuditLogWriter } from '@app/features/audit-log/audit-log.writer';
 
 import { BullJobsService } from '@common/bulljobs';
 import { ALL_PERMISSIONS, Permission, splitPermission } from '@common/auth/authz/permission-catalog';
@@ -47,7 +48,8 @@ export class BreakGlassService {
         private readonly prisma: PrivilegedDatabaseService,
         private readonly redis: RedisService,
         private readonly bullJobs: BullJobsService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly auditLog: AuditLogWriter
     ) {
         this.logger.setContext(BreakGlassService.name);
     }
@@ -156,8 +158,8 @@ export class BreakGlassService {
         if (grant?.grantId === job.grantId) {
             await this.redis.del(grantKey(job.staffIdentityId, job.tenantId), false);
         }
-        await this.prisma.auditLog.create({
-            data: {
+        await this.auditLog.record(this.prisma, [
+            {
                 id: ulid(),
                 tenantId: job.tenantId,
                 actor: SERVICE_ACTOR,
@@ -167,7 +169,7 @@ export class BreakGlassService {
                 after: { grant_id: job.grantId },
                 occurredAt: new Date()
             }
-        });
+        ]);
     }
 
     private async assertNoOpenWindow(staffIdentityId: string, tenantId: string): Promise<void> {
@@ -185,8 +187,9 @@ export class BreakGlassService {
     }
 
     private async record(tenantId: string, actor: string, action: string, reason: string, at: Date, after: Record<string, unknown>): Promise<void> {
-        await this.prisma.auditLog.create({
-            data: { id: ulid(), tenantId, actor, action, targetType: 'tenant', targetId: tenantId, reason, after: after as never, occurredAt: at }
-        });
+        // Every break-glass grant is announced as `audit.logged` (Event Model v5.2 §5.12).
+        await this.auditLog.record(this.prisma, [
+            { id: ulid(), tenantId, actor, action, targetType: 'tenant', targetId: tenantId, reason, after: after as never, occurredAt: at }
+        ]);
     }
 }

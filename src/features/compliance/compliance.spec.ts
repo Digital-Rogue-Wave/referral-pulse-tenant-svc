@@ -368,18 +368,15 @@ describe('DsrFanOutService — the erasure fan-out', () => {
         expect(erasure.erase.mock.calls.map(([target]) => target.serviceName)).toContain('reward-service');
     });
 
-    it('publishes erasure.completed with every receipt, then audit.logged', async () => {
+    it('publishes erasure.completed with every receipt; its audit row announces audit.logged (AuditLogWriter)', async () => {
         await service.run('dsr1', TENANT);
 
         expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: DsrStatus.COMPLETED }) }));
-        const [completedEvent, auditEvent] = txEvents.emitAfterCommit.mock.calls.map(([, payload]) => payload);
-        expect(completedEvent).toMatchObject({
+        const emitted = txEvents.emitAfterCommit.mock.calls.map(([, payload]) => payload);
+        expect(emitted).toHaveLength(1);
+        expect(emitted[0]).toMatchObject({
             eventType: ComplianceEvents.ERASURE_COMPLETED,
             payload: { receipts: ERASURE_TARGETS.map((t) => ({ service: t.serviceName, status: 'completed', retained_under_obligation: false })) }
-        });
-        expect(auditEvent).toMatchObject({
-            eventType: ComplianceEvents.AUDIT_LOGGED,
-            payload: { action: ComplianceEvents.ERASURE_COMPLETED, receiptCount: ERASURE_TARGETS.length }
         });
     });
 

@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { toAuditActor } from '@app/features/audit-log/audited-actions';
+import { AuditLogWriter } from '@app/features/audit-log/audit-log.writer';
 
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
@@ -40,7 +41,8 @@ export class AdminVerificationService {
         private readonly prisma: PrivilegedDatabaseService,
         private readonly verificationStatus: TenantVerificationStatus,
         private readonly workflows: AccountVerificationGateway,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly auditLog: AuditLogWriter
     ) {
         this.logger.setContext(AdminVerificationService.name);
     }
@@ -57,8 +59,8 @@ export class AdminVerificationService {
 
     async detail(id: string, staffActor: string): Promise<AdminVerificationDetailResponse> {
         const row = await this.find(id);
-        await this.prisma.auditLog.create({
-            data: {
+        await this.auditLog.record(this.prisma, [
+            {
                 id: ulid(),
                 tenantId: row.tenantId,
                 actor: toAuditActor(staffActor),
@@ -67,7 +69,7 @@ export class AdminVerificationService {
                 targetId: row.id,
                 occurredAt: new Date()
             }
-        });
+        ]);
         return { ...toResponse(row), evidence: (row.evidence as Record<string, unknown> | null) ?? null };
     }
 

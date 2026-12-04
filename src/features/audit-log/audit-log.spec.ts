@@ -13,6 +13,10 @@ import { TenantSettingUpdatedEvent } from '@domains/tenant-setting';
 import { UserLoggedInEvent, UserRoleChangedEvent } from '@domains/user';
 
 import { auditActor, toAuditActor, toAuditEntry } from './audited-actions';
+import { EventOutboxWriter } from '@common/events/outbox/event-outbox.writer';
+import { AuditLoggedEvent } from '@domains/audit-log';
+
+import { REDACTED, redactSecrets } from './audit-logged';
 import { AuditLogWriter } from './audit-log.writer';
 
 const revoked = (userId?: string) =>
@@ -94,6 +98,7 @@ describe('AuditLogWriter', () => {
     let writer: AuditLogWriter;
     let createMany: jest.Mock;
     let metrics: MockProxy<MetricsService>;
+    let outbox: MockProxy<EventOutboxWriter>;
     const failures = { add: jest.fn() };
 
     beforeEach(() => {
@@ -107,7 +112,8 @@ describe('AuditLogWriter', () => {
         metrics = mock<MetricsService>();
         metrics.createCounter.mockReturnValue(failures as never);
         failures.add.mockClear();
-        writer = new AuditLogWriter(prisma, txEvents, context, mock<AppLoggerService>(), metrics);
+        outbox = mock<EventOutboxWriter>();
+        writer = new AuditLogWriter(prisma, txEvents, context, mock<AppLoggerService>(), metrics, outbox);
     });
 
     it('writes the row with the transaction client before commit, with a hashed IP and the request id', async () => {
@@ -117,6 +123,8 @@ describe('AuditLogWriter', () => {
         const event = revoked('u1');
 
         await hook({ auditLog: { createMany: txCreateMany } } as unknown as Prisma.TransactionClient, [{ event: 'api-key.deleted', payload: event }]);
+        // No live Keto check stood before it, so nothing is announced.
+        expect(outbox.write).not.toHaveBeenCalled();
 
         const [row] = (txCreateMany.mock.calls[0]![0] as { data: Prisma.AuditLogCreateManyInput[] }).data;
         expect(row).toMatchObject({
@@ -151,5 +159,66 @@ describe('AuditLogWriter', () => {
 
         expect(metrics.createCounter).toHaveBeenCalledWith('audit_log_write_failures_total');
         expect(failures.add).toHaveBeenCalledWith(1, { event: 'api-key.deleted' });
+    });
+
+    it('announces audit.logged (§5.12) in the same transaction when the request passed a live Keto check (AC3)', async () => {
+        context.getMetadata.mockImplementation(((key: string) => (key === 'liveChecked' ? true : undefined)) as never);
+        writer.onModuleInit();
+        const hook = txEvents.registerBeforeCommitHook.mock.calls[0]![0] as BeforeCommitHook;
+        const tx = { auditLog: { createMany: jest.fn().mockResolvedValue({ count: 1 }) } } as unknown as Prisma.TransactionClient;
+        const event = revoked('u1');
+
+        await hook(tx, [{ event: 'api-key.deleted', payload: event }]);
+
+        const [client, announced] = outbox.write.mock.calls[0]!;
+        expect(client).toBe(tx);
+        expect(announced).toHaveLength(1);
+        expect(announced[0]!.event).toBe('audit.logged');
+        expect((announced[0]!.payload as AuditLoggedEvent).payload).toMatchObject({
+            audit_id: event.eventId,
+            actor: 'user:u1',
+            action: 'api_key.revoked',
+            request_id: 'req_01',
+            ip_hash: sha256Hex('203.0.113.9')
+        });
+    });
+
+    it('announces a break-glass grant even without a live check, and never a plain row', async () => {
+        const row = (action: string): Prisma.AuditLogCreateManyInput => ({
+            id: action,
+            tenantId: 't1',
+            actor: 'super_admin:s1',
+            action,
+            occurredAt: new Date()
+        });
+
+        await writer.record(prisma, [row('break_glass.granted'), row('break_glass.expired')]);
+
+        const announced = outbox.write.mock.calls[0]![1];
+        expect(announced.map(({ payload }) => (payload as AuditLoggedEvent).payload.action)).toEqual(['break_glass.granted']);
+    });
+
+    it('stores before and after redacted of credentials, at any depth (AC2)', async () => {
+        await writer.record(prisma, [
+            {
+                id: 'a1',
+                tenantId: 't1',
+                actor: 'user:u1',
+                action: 'connection.rotated',
+                before: { signing_secret: 'whsec_old', nested: { api_key: 'sk_live_x', password: 'p' } },
+                after: { signing_secret: 'whsec_new', secret_rotated_at: '2026-12-04T00:00:00.000Z', key_prefix: 'abcd', provider: 'stripe' },
+                occurredAt: new Date()
+            }
+        ]);
+
+        const [stored] = (createMany.mock.calls[0]![0] as { data: Prisma.AuditLogCreateManyInput[] }).data;
+        expect(stored!.before).toEqual({ signing_secret: REDACTED, nested: { api_key: REDACTED, password: REDACTED } });
+        expect(stored!.after).toEqual({
+            signing_secret: REDACTED,
+            secret_rotated_at: '2026-12-04T00:00:00.000Z',
+            key_prefix: 'abcd',
+            provider: 'stripe'
+        });
+        expect(redactSecrets(null)).toBeNull();
     });
 });

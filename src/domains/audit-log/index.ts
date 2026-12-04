@@ -3,6 +3,8 @@ import { IsDateString, IsOptional, IsString, Length } from 'class-validator';
 
 import { ListQueryDto } from '@common/http-contract/cursor-page';
 
+export * from './audit-logged.event';
+
 export interface AuditLogProps {
     id: string;
     tenantId: string;

@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 
 import type { Request } from 'express';
 
-import type { IAuthenticatedUser } from '@app/types';
+import type { IAuthenticatedUser, IExtendedRequest } from '@app/types';
 import { IS_PUBLIC_KEY } from '@app/types';
 
 import { BaseException } from '@common/exceptions/base.exceptions';
@@ -44,7 +44,8 @@ export class PermissionGuard implements CanActivate {
             return true;
         }
 
-        const user = context.switchToHttp().getRequest<Request>().user as IAuthenticatedUser | undefined;
+        const request = context.switchToHttp().getRequest<Request & IExtendedRequest>();
+        const user = request.user as IAuthenticatedUser | undefined;
         if (!user) {
             throw this.denied('No authenticated principal');
         }
@@ -57,11 +58,14 @@ export class PermissionGuard implements CanActivate {
         const capabilities = this.reflector.getAllAndOverride<ServiceCapability[]>(SERVICE_CAPABILITIES_KEY, targets) ?? [];
         const permissions = this.reflector.getAllAndOverride<Permission[]>(PERMISSIONS_KEY, targets) ?? [];
         if (user.isServiceToken) {
-            return this.authorizeService(user, capabilities, permissions);
+            // Every service authorization is a live Keto check.
+            request.liveChecked = await this.authorizeService(user, capabilities, permissions);
+            return true;
         }
 
         if (this.reflector.getAllAndOverride<boolean>(PLATFORM_ADMIN_KEY, targets)) {
             await this.authorizePlatformAdmin(user);
+            request.liveChecked = true;
             return true;
         }
 
@@ -73,6 +77,7 @@ export class PermissionGuard implements CanActivate {
         for (const permission of permissions) {
             await this.authorizePermission(user, permission);
         }
+        request.liveChecked = permissions.some((permission) => LIVE_CHECK_PERMISSIONS.has(permission));
         return true;
     }
 

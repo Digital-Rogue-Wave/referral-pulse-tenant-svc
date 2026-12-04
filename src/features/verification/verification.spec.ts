@@ -227,7 +227,9 @@ describe('Super Admin review (US1.6.2)', () => {
 
     beforeEach(() => {
         w = world('pending_review');
-        service = new AdminVerificationService(w.prisma as never, w.statusWriter, w.workflows, mock<AppLoggerService>());
+        // The writer stores each row; its redaction and announcement are AuditLogWriter's own tests.
+        const auditLog = { record: async (_client: unknown, rows: unknown[]) => rows.forEach((data) => w.auditLog.create({ data })) };
+        service = new AdminVerificationService(w.prisma as never, w.statusWriter, w.workflows, mock<AppLoggerService>(), auditLog as never);
     });
 
     it('lists the cases under review by default', async () => {

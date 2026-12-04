@@ -68,7 +68,8 @@ export class AlsAuthInterceptor implements NestInterceptor {
             startTime: this.dateService.now(),
             traceId,
             spanId,
-            metadata: {}
+            // A live Keto check passed (PermissionGuard): its audit rows are announced as `audit.logged`.
+            metadata: request.liveChecked ? { liveChecked: true } : {}
         };
 
         // Add user metadata if authenticated

@@ -62,6 +62,6 @@ import { TransactionEventEmitterService } from './transaction-event-emitter.serv
         EmailNotificationListener, // Email service (critical SQS + marketing HTTP)
         KetoSyncListener // Membership → Ory Keto, through the outbox
     ],
-    exports: [EventEmitterModule, TransactionEventEmitterService]
+    exports: [EventEmitterModule, TransactionEventEmitterService, EventOutboxWriter]
 })
 export class EventsModule {}

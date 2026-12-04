@@ -33,7 +33,9 @@ describe('Break-glass access', () => {
         findTenant = jest.fn().mockResolvedValue({ id: TENANT });
         audit = jest.fn().mockResolvedValue(undefined);
         const prisma = { tenant: { findFirst: findTenant }, auditLog: { create: audit } } as unknown as DatabaseService;
-        service = new BreakGlassService(prisma as never, redis, bullJobs, mock<AppLoggerService>());
+        // The writer stores each row; its redaction and announcement are AuditLogWriter's own tests.
+        const auditLog = { record: async (_client: unknown, rows: unknown[]) => rows.forEach((data) => audit({ data })) };
+        service = new BreakGlassService(prisma as never, redis, bullJobs, mock<AppLoggerService>(), auditLog as never);
     });
 
     const REASON = 'incident INC-42: payouts stuck';

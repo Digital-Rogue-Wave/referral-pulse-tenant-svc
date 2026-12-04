@@ -9,6 +9,8 @@ import { JsonService } from '@common/helper/json.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 
+import { redactSecrets } from './audit-logged';
+
 /** Event Model v5.2 §5.12 `audit.logged`, as the other services send it to the sink. */
 export interface AuditLoggedRecord {
     audit_id: string;
@@ -103,8 +105,9 @@ export class AuditSinkConsumer {
                         reason: record.reason ?? null,
                         requestId: record.request_id ?? null,
                         ipHash: record.ip_hash ?? null,
-                        before: (record.before ?? undefined) as never,
-                        after: (record.after ?? undefined) as never,
+                        // The sender redacts (§5.12); the sink does it again, so no credential is kept whatever was sent.
+                        before: (redactSecrets(record.before) ?? undefined) as never,
+                        after: (redactSecrets(record.after) ?? undefined) as never,
                         occurredAt: new Date(record.logged_at)
                     }
                 ],
