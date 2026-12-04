@@ -8,9 +8,7 @@ Feature: Current subscription plan (US1.8.1)
     Given the application is running
     And I have a valid JWT for tenant "default-tenant"
 
-@us-1.8.1
-@ac-us-1.8.1-1
-@evidence-partial
+@extension
   Scenario: Get current subscription returns plan data
     When I send a GET request to "/api/v1/billing/plan" with that token
     Then the response status should be 200

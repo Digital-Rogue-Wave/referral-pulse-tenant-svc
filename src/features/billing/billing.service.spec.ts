@@ -102,7 +102,24 @@ describe('BillingService — the tenant’s subscription', () => {
             const view = await service.getCurrentSubscription();
 
             expect(prisma.billing.create).toHaveBeenCalledWith({ data: { tenantId: 't1', plan: 'Free', status: 'none' } });
-            expect(view.plan).toBe('Free');
+            expect(view.plan).toBe('free');
+        });
+
+        it('names the plan as `tenants.plan` does, lowercase (v5.2 DB Model §3)', async () => {
+            tenants.findOneById.mockResolvedValue({ id: 't1', plan: 'growth', paymentStatus: 'active', trialEndsAt: null } as never);
+
+            await expect(service.getCurrentSubscription()).resolves.toMatchObject({ plan: 'growth' });
+        });
+
+        it('gives the calendar month (UTC) the counters cover as the period', async () => {
+            jest.useFakeTimers({ now: new Date('2026-12-04T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+            try {
+                const view = await service.getCurrentSubscription();
+
+                expect(view.period).toEqual({ start: '2026-12-01T00:00:00.000Z', end: '2027-01-01T00:00:00.000Z' });
+            } finally {
+                jest.useRealTimers();
+            }
         });
 
         it('reports the payment status even for a tenant that never had a trial, with Stripe’s period', async () => {
@@ -143,6 +160,8 @@ describe('BillingService — the tenant’s subscription', () => {
                 { metric: 'email_sends', currentUsage: 45, limit: 100, percentageUsed: 45 },
                 // used but not limited by the plan
                 { metric: 'events', currentUsage: 7, limit: null, percentageUsed: null },
+                // reported by workflow-service, shown even before the first participant
+                { metric: 'participants', currentUsage: 0, limit: null, percentageUsed: null },
                 { metric: 'seats', currentUsage: 2, limit: 2, percentageUsed: 100 },
                 // limited but not used yet
                 { metric: 'webhooks', currentUsage: 0, limit: null, percentageUsed: null }

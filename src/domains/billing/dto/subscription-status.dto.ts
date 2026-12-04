@@ -2,9 +2,27 @@ import { UsageMetricSummaryDto } from './usage-summary.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BillingPlanEnum, PaymentStatusEnum, SubscriptionStatusEnum } from '@common/enums/billing.enum';
 
+/** The month (UTC) the usage counters cover. */
+export class PlanPeriodDto {
+    @ApiProperty({ example: '2026-12-01T00:00:00.000Z' })
+    start!: string;
+
+    @ApiProperty({ example: '2027-01-01T00:00:00.000Z' })
+    end!: string;
+}
+
 export class SubscriptionStatusDto {
-    @ApiProperty({ enum: BillingPlanEnum })
-    plan!: BillingPlanEnum;
+    @ApiProperty({
+        enum: ['free', 'starter', 'growth', 'scale', 'enterprise'],
+        description: '`tenants.plan` (v5.2 DB Model §3), as `GET /v1/tenant` gives it'
+    })
+    plan!: string;
+
+    @ApiProperty({
+        type: () => PlanPeriodDto,
+        description: 'The calendar month (UTC) the usage counters cover; the Stripe billing period end is `stripeCurrentPeriodEnd`'
+    })
+    period!: PlanPeriodDto;
 
     @ApiProperty({ enum: SubscriptionStatusEnum })
     subscriptionStatus!: SubscriptionStatusEnum;

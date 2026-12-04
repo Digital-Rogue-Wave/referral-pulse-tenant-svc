@@ -27,6 +27,7 @@ import {
 
 import { CursorPage, DEFAULT_PAGE_LIMIT, ListQueryDto } from '@common/http-contract/cursor-page';
 
+import { REPORTED_METRICS } from './usage-counter.service';
 import { StripeService } from './stripe.service';
 import { subscriptionPeriod } from './stripe-objects';
 import { PlanLimitService } from './plan-limit.service';
@@ -111,6 +112,8 @@ export class BillingService {
         const tenantId = billing.tenantId;
 
         let paymentStatus: PaymentStatusEnum = PaymentStatusEnum.ACTIVE;
+        // v5.2 DB Model §3 `tenants.plan` (lowercase), kept in step with `billings.plan` by every plan change.
+        let plan = billing.plan.toLowerCase();
 
         let trialActive: boolean | undefined;
         let trialEndsAt: Date | null = null;
@@ -118,6 +121,7 @@ export class BillingService {
 
         try {
             const tenant = await this.tenantService.findOneById(tenantId);
+            plan = tenant?.plan ?? plan;
             // The payment status applies whether or not the tenant ever had a trial.
             if (tenant?.paymentStatus) {
                 paymentStatus = tenant.paymentStatus as PaymentStatusEnum;
@@ -137,6 +141,9 @@ export class BillingService {
 
         // v5.2 API: the plan answer carries the usage counters (live limits and current use, as other services see them).
         const usage = await this.usageCounters(tenantId);
+        // The counters are monthly (`usage_counters.period` YYYY-MM), so the period is the month they cover, not
+        // Stripe's billing period (which `stripeCurrentPeriodEnd` gives).
+        const period = calendarMonthOf(new Date());
 
         let planUsagePercentage: number | null = null;
         try {
@@ -156,7 +163,8 @@ export class BillingService {
                 const subscription = await this.stripeService.getSubscription(billing.stripeSubscriptionId);
                 stripeSubscriptionStatus = subscription.status;
 
-                const endDate = subscriptionPeriod(subscription).end;
+                const current = subscriptionPeriod(subscription);
+                const endDate = current.end;
 
                 if (endDate) {
                     stripeCurrentPeriodEnd = this.dateService.toISO(endDate);
@@ -173,7 +181,8 @@ export class BillingService {
         }
 
         return {
-            plan: billing.plan as BillingPlanEnum,
+            plan,
+            period,
             subscriptionStatus: billing.status as SubscriptionStatusEnum,
             paymentStatus,
             stripeCustomerId: billing.stripeCustomerId ?? null,
@@ -201,7 +210,7 @@ export class BillingService {
         const entitlements = await this.planLimitService.entitlementsOf(tenantId);
         const limits: Record<string, number | null> = entitlements?.limits ?? {};
         const used: Record<string, number> = entitlements?.usage ?? {};
-        return [...new Set([...Object.keys(limits), ...Object.keys(used)])].sort().map((metric) => {
+        return [...new Set([...REPORTED_METRICS, ...Object.keys(limits), ...Object.keys(used)])].sort().map((metric) => {
             const currentUsage = used[metric] ?? 0;
             const limit = limits[metric] ?? null;
             const percentageUsed = limit !== null && limit > 0 ? Math.min((currentUsage / limit) * 100, 100) : null;
@@ -307,4 +316,11 @@ export class BillingService {
             }
         });
     }
+}
+
+/** The calendar month (UTC) containing `at`: what the monthly usage counters cover when there is no subscription. */
+function calendarMonthOf(at: Date): { start: string; end: string } {
+    const start = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
+    const end = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
+    return { start: start.toISOString(), end: end.toISOString() };
 }

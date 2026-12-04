@@ -191,7 +191,7 @@ describe('Internal endpoints', () => {
     it('tenant status and entitlements are 404 for an unknown tenant', async () => {
         const prisma = { tenant: { findUnique: jest.fn() }, billing: { findUnique: jest.fn().mockResolvedValue(null) } };
         const planLimits = mock<PlanLimitService>();
-        const controller = new InternalTenantStatusController(prisma as never, planLimits);
+        const controller = new InternalTenantStatusController(prisma as never, planLimits, mock<TenantContextService>());
 
         prisma.tenant.findUnique.mockResolvedValue({ status: 'active', paymentStatus: 'past_due', trialStartedAt: null, trialEndsAt: null });
         await expect(controller.getTenantStatus('t1')).resolves.toMatchObject({
@@ -205,6 +205,18 @@ describe('Internal endpoints', () => {
         await expect(controller.getTenantStatus('nope')).rejects.toBeInstanceOf(NotFoundException);
         planLimits.entitlementsOf.mockResolvedValue(null);
         await expect(controller.getEntitlements('nope')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('reads the entitlements inside the tenant they are for, so row-level security shows its plan and counters', async () => {
+        const planLimits = mock<PlanLimitService>();
+        const context = mock<TenantContextService>();
+        planLimits.entitlementsOf.mockImplementation(async () => {
+            expect(context.set).toHaveBeenCalledWith('tenantId', 't1');
+            return { tenantId: 't1', plan: 'Growth' } as never;
+        });
+        const controller = new InternalTenantStatusController({} as never, planLimits, context);
+
+        await expect(controller.getEntitlements('t1')).resolves.toMatchObject({ plan: 'Growth' });
     });
 
     describe('operator contacts', () => {
