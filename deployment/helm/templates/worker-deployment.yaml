@@ -1,4 +1,6 @@
 {{- if .Values.worker.enabled }}
+# The worker pod: the same image and the same configuration as the web pod, run with APP_MODE=worker. Tenant's outbox
+# relay, the Keto outbox, every BullMQ job and the account_verification Temporal worker run only in this mode.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,147 +9,77 @@ metadata:
     {{- include "service.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
-  # BullMQ handles distributed locking - safe to scale workers
-  replicas: {{ .Values.worker.replicaCount | default 2 }}
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 1
-      maxSurge: 1
+  # BullMQ and the outbox relays lock their own work, so more than one replica is safe.
+  replicas: {{ .Values.worker.replicaCount }}
+  revisionHistoryLimit: 5
   selector:
     matchLabels:
-      {{- include "service.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: worker
+      {{- include "service.workerSelectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        # Roll the workers when the shared configuration changes: they read it only at start-up.
+        checksum/config: {{ include (print $.Template.BasePath "/config-map.yaml") . | sha256sum }}
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       labels:
-        {{- include "service.selectorLabels" . | nindent 8 }}
-        app.kubernetes.io/component: worker
+        {{- include "service.workerSelectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
     spec:
-      {{- with .Values.imagePullSecrets }}
+      serviceAccountName: {{ default (include "service.fullname" .) .Values.serviceAccount.name }}
+      {{- if .Values.imagePullSecrets }}
       imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
+        {{- toYaml .Values.imagePullSecrets | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "service.serviceAccountName" . }}
       securityContext:
-        {{- toYaml .Values.worker.podSecurityContext | nindent 8 }}
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
-      - name: {{ .Chart.Name }}-worker
-        securityContext:
-          {{- toYaml .Values.worker.securityContext | nindent 12 }}
-        image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
-        imagePullPolicy: {{ .Values.image.pullPolicy }}
-        env:
-        # Worker mode configuration
-        - name: APP_MODE
-          value: "worker"
-        - name: NODE_ENV
-          value: {{ .Values.env | quote }}
-        - name: LOG_LEVEL
-          value: {{ .Values.worker.logLevel | default "info" | quote }}
-
-        # Database configuration
-        - name: DATABASE_HOST
-          valueFrom:
-            configMapKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: database.host
-        - name: DATABASE_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: database.port
-        - name: DATABASE_NAME
-          valueFrom:
-            configMapKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: database.name
-        - name: DATABASE_USERNAME
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: database.username
-        - name: DATABASE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: database.password
-
-        # Redis configuration
-        - name: REDIS_HOST
-          valueFrom:
-            configMapKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: redis.host
-        - name: REDIS_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: redis.port
-
-        # AWS configuration
-        - name: AWS_REGION
-          value: {{ .Values.aws.region | quote }}
-        {{- if .Values.aws.accessKeyId }}
-        - name: AWS_ACCESS_KEY_ID
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: aws.accessKeyId
-        {{- end }}
-        {{- if .Values.aws.secretAccessKey }}
-        - name: AWS_SECRET_ACCESS_KEY
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "service.fullname" . }}
-              key: aws.secretAccessKey
-        {{- end }}
-
-        # Additional environment variables from values
-        {{- range $key, $value := .Values.worker.extraEnv }}
-        - name: {{ $key }}
-          value: {{ $value | quote }}
-        {{- end }}
-
-        resources:
-          {{- toYaml .Values.worker.resources | nindent 12 }}
-
-        # Health checks for worker
-        livenessProbe:
-          exec:
-            command:
-            - /bin/sh
-            - -c
-            - "ps aux | grep node | grep -v grep"
-          initialDelaySeconds: 30
-          periodSeconds: 30
-          timeoutSeconds: 5
-          failureThreshold: 3
-
-        readinessProbe:
-          exec:
-            command:
-            - /bin/sh
-            - -c
-            - "ps aux | grep node | grep -v grep"
-          initialDelaySeconds: 10
-          periodSeconds: 10
-          timeoutSeconds: 5
-          failureThreshold: 3
-
-      {{- with .Values.worker.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+        - name: worker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.worker.healthPort }}
+              protocol: TCP
+          # The web pod's ConfigMap and Secret, so AWS_REGION, the database, Redis and every other setting come from
+          # envVars / secretVars exactly as they do for the web pod.
+          envFrom:
+            - configMapRef:
+                name: {{ include "service.fullname" . }}-config
+            - secretRef:
+                name: {{ include "service.fullname" . }}-secret
+          env:
+            - name: APP_MODE
+              value: "worker"
+            # src/health/worker-health.server.ts: the worker serves no API, only /health/live and /health/ready here.
+            - name: WORKER_HEALTH_PORT
+              value: {{ .Values.worker.healthPort | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.worker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          livenessProbe:
+            {{- toYaml .Values.worker.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.worker.readinessProbe | nindent 12 }}
       {{- with .Values.worker.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.worker.tolerations }}
       tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
 {{- end }}

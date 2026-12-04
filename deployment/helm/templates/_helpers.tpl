@@ -27,3 +27,13 @@ app.kubernetes.io/managed-by: Helm
 app.kubernetes.io/name: {{ include "service.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
+
+{{/*
+Worker pods carry their own name, so the web Deployment, its Service, HPA and PDB (all selecting on
+service.selectorLabels) never take a worker pod for a web pod.
+*/}}
+{{- define "service.workerSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "service.name" . }}-worker
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: worker
+{{- end -}}

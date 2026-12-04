@@ -162,10 +162,59 @@ pdb:
   enabled: true
   minAvailable: 1
 
+# Prometheus Operator scrape of the web pods' /metrics (templates/servicemonitor.yaml). The block was missing, which
+# stopped the whole chart rendering.
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  scrapeTimeout: 10s
+  labels: {}
+  metricRelabelings: []
+  relabelings: []
+
 nodeSelector: {}
 tolerations: []
 affinity: {}
 topologySpreadConstraints: []
+
+# -------- Worker deployment (APP_MODE=worker) --------
+# The outbox relay, the Keto outbox, every BullMQ job and the account_verification Temporal worker run only here.
+# It uses the web pod's image, security contexts, service account, envVars, secretVars and extraEnv.
+worker:
+  enabled: true
+  # BullMQ and the outbox relays lock their own work, so more than one replica is safe.
+  replicaCount: 2
+  # The worker's probe server (WORKER_HEALTH_PORT, src/health/worker-health.server.ts): it serves no API.
+  healthPort: 3001
+  livenessProbe:
+    httpGet:
+      path: /health/live
+      port: health
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /health/ready
+      port: health
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  resources:
+    limits:
+      cpu: 300m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # Extra env for the worker only, in the same list form as extraEnv, applied after it.
+  extraEnv: []
+
 migrations:
   enabled: true
   backoffLimit: 1
