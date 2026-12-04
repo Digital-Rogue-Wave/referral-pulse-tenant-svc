@@ -9,6 +9,7 @@ import assert from 'assert';
 import { ulid } from 'ulid';
 
 import { ALL_PERMISSIONS } from '../../../../src/common/auth/authz/permission-catalog';
+import { fixturesPrisma } from '../../support/db.fixtures';
 import { denyKetoFor } from '../../support/nock.setup';
 import { makeActiveUserToken } from '../../support/jwt.helper';
 import { stripeInvoices } from '../../support/stripe.fake';
@@ -67,12 +68,30 @@ Then('the invoice page is empty', function (this: BddWorldInterface) {
     assert.deepStrictEqual(this.response?.body, { data: [], has_more: false, next_cursor: null, prev_cursor: null });
 });
 
-Then('the first invoice is due {int} and paid {int} in {string}', function (this: BddWorldInterface, due: number, paid: number, currency: string) {
-    const invoice = page(this).data[0]!;
+Then(
+    'the first invoice is dated, {string}, due {int} and paid {int} in {string}',
+    function (this: BddWorldInterface, status: string, due: number, paid: number, currency: string) {
+        const invoice = page(this).data[0]!;
+        const stripe = stripeInvoices.list[0]!;
+        assert.strictEqual(invoice.created_at, new Date(Number(stripe['created']) * 1000).toISOString());
+        assert.strictEqual(invoice.status, status);
+        assertAmounts(invoice, due, paid, currency);
+    }
+);
+
+function assertAmounts(invoice: InvoiceWire, due: number, paid: number, currency: string): void {
     assert.strictEqual(invoice.amount_due, due);
     assert.strictEqual(invoice.amount_paid, paid);
     assert.strictEqual(invoice.currency, currency);
     assert.ok(Number.isInteger(invoice.amount_due), 'amount_due must be an integer in minor units');
+}
+
+Then('tenant-service keeps no invoice of its own: no invoice table, only the Stripe customer reference', async function () {
+    const tables = await fixturesPrisma.$queryRaw<{ table_name: string }[]>`
+        SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name ~* 'invoice'`;
+    assert.deepStrictEqual(tables, []);
+    const billing = await fixturesPrisma.billing.findUniqueOrThrow({ where: { tenantId: theCompany().tenantId } });
+    assert.match(String(billing.stripeCustomerId), /^cus_/);
 });
 
 Then('the first invoice links its PDF and its hosted page', function (this: BddWorldInterface) {
