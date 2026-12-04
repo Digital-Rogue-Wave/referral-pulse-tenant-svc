@@ -38,6 +38,10 @@ model Tenant {
   /// set by the Owner through PATCH /v1/tenant/settings (API §3.17). Never published on the bus.
   legalAddress             Json?     @map("legal_address")
   vatId                    String?   @map("vat_id") @db.Text
+  /// v5.2 DB Model §3: the platform billing references only — Stripe Billing is the store of record (Product Spec
+  /// R-INT-02). Kept in step with the billing row by every billing write (`mirrorBillingOnTenant`, US1.8.2).
+  stripeCustomerId         String?   @map("stripe_customer_id") @db.Text
+  stripeSubscriptionId     String?   @map("stripe_subscription_id") @db.Text
   metadata                 Json?
 
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz

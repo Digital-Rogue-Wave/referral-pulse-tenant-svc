@@ -10,6 +10,7 @@ import { RedisService } from '@common/redis/redis.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 
 import { BillingEvents, TrialReminderEvent, TrialExpiredEvent, SubscriptionChangedEvent } from '@domains/billing';
+import { mirrorBillingOnTenant } from './tenant-billing-mirror';
 
 @Injectable()
 export class TrialLifecycleService {
@@ -112,6 +113,7 @@ export class TrialLifecycleService {
                         stripeSubscriptionId: null
                     }
                 });
+                await mirrorBillingOnTenant(tx, billing.tenantId, { plan: BillingPlanEnum.FREE, stripeSubscriptionId: null });
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CHANGED,
                     new SubscriptionChangedEvent(

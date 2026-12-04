@@ -234,7 +234,7 @@ export class PlanLimitService {
     }
 }
 
-function limitOf(limits: PlanLimits | null, metric: string): number | null {
+export function limitOf(limits: PlanLimits | null, metric: string): number | null {
     const value = limits?.[metric];
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

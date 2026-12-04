@@ -9,6 +9,41 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
     And a company has signed itself up for billing
     And I am that billing company's Owner
 
+@us-1.8.2
+@ac-us-1.8.2-1
+  Scenario: The Owner opens a fresh Stripe-hosted portal; card data never touches the dashboard
+    Given that company has a live "Growth" subscription
+    When I open the billing portal twice
+    Then each time I get a new Stripe-hosted portal URL that no cache may keep
+    And only the Owner may open the portal: "operator", "viewer" and "support" get 403
+    When I send a POST request to "/api/v1/billing/payment-methods" with that token
+    Then the response status should be 404
+    When I send a GET request to "/api/v1/billing/payment-methods" with that token
+    Then the response status should be 404
+    And no table of tenant-service has a card data column
+
+@us-1.8.2
+@ac-us-1.8.2-2
+  Scenario: tenants.plan and the Stripe references follow the platform's Stripe Billing subscription webhooks
+    When Stripe reports that company's "Growth" checkout completed
+    Then that company's tenant row is on plan "growth" with its Stripe customer and subscription
+    When Stripe reports that company's subscription moved to "Scale"
+    Then that company's tenant row is on plan "scale" with its Stripe customer and subscription
+    When Stripe reports that company's subscription ended
+    Then that company's tenant row is on plan "free" with its Stripe customer and no subscription
+
+@us-1.8.2
+@ac-us-1.8.2-3
+  Scenario: The portal does not offer a plan below the company's current usage, and its headline says why
+    Given that company has a live "Growth" subscription
+    When I send a POST request to "/api/v1/billing/portal-session" with that token
+    Then the response status should be 200
+    And the portal offers "Starter, Growth, Scale" with no headline
+    Given that company has 7 seats in use
+    When I send a POST request to "/api/v1/billing/portal-session" with that token
+    Then the response status should be 200
+    And the portal offers "Growth, Scale" with the headline "Starter is below what you use now: seats"
+
 @extension
   Scenario: A company that already pays cannot open a second subscription (F2)
     Given that company has a live "Growth" subscription
@@ -32,9 +67,7 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
       """
     Then the response status should be 400
 
-@us-1.8.2
-@ac-us-1.8.2-2
-@evidence-partial
+@extension
   Scenario: A plan changed in Stripe's portal reaches the company when Stripe confirms it (F10)
     Given that company has a live "Growth" subscription
     When Stripe reports that company's subscription moved to "Scale"
@@ -71,9 +104,7 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
     When Stripe delivers that company's paid invoice in its current shape
     Then that company's payments are back to "active"
 
-@us-1.8.2
-@ac-us-1.8.2-2
-@evidence-partial
+@extension
   Scenario: When the subscription ends, the company is Free and owes nothing, and the trail says so (F4, F9)
     Given that company has a live "Growth" subscription
     And that company's payments are "past_due"
@@ -81,10 +112,3 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
     Then that company's billing is on plan "Free" with status "canceled"
     And that company's payments are back to "active"
     And the end of the subscription is audit-logged with the system as actor
-
-@extension
-  Scenario: Cards are entered on Stripe's pages only: the embedded-form routes are gone (F7)
-    When I send a POST request to "/api/v1/billing/payment-methods" with that token
-    Then the response status should be 404
-    When I send a GET request to "/api/v1/billing/payment-methods" with that token
-    Then the response status should be 404

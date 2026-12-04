@@ -6,10 +6,16 @@ import { BillingPlanEnum } from '@common/enums/billing.enum';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { DateService } from '@common/helper/date.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
+import { RedisService } from '@common/redis/redis.service';
+
+import type { PortalOffer } from './portal-offer.service';
+import { offerKey, portalConfigurationParams } from './stripe-portal-configuration';
 
 /** Network retries the SDK makes itself; it sends an idempotency key with each retried write. */
 const STRIPE_NETWORK_RETRIES = 2;
 const STRIPE_TIMEOUT_MS = 20_000;
+/** A derived portal configuration is looked up by its offer for this long (a lost entry only creates another one). */
+const PORTAL_CONFIGURATION_TTL_SECONDS = 30 * 86_400;
 
 @Injectable()
 export class StripeService {
@@ -19,7 +25,8 @@ export class StripeService {
         private readonly configService: ConfigService<AllConfigType>,
         private readonly logger: AppLoggerService,
         private readonly dateService: DateService,
-        private readonly context: TenantContextService
+        private readonly context: TenantContextService,
+        private readonly redis: RedisService
     ) {
         this.logger.setContext(StripeService.name);
     }
@@ -334,18 +341,40 @@ export class StripeService {
     }
 
     /**
-     * A Stripe Customer Portal session: the Owner manages cards, billing address, tax ids and downloads
-     * invoices on Stripe's hosted page. Returns the one-time URL.
+     * A Stripe Customer Portal session: the Owner changes the plan, manages cards, billing address and tax ids, and
+     * downloads invoices on Stripe's hosted page. Plan switching offers only the plans that hold the tenant's current
+     * usage (US1.8.2 AC3). Returns Stripe's short-lived URL.
      */
-    async createPortalSession(customerId: string): Promise<string> {
+    async createPortalSession(customerId: string, offer: PortalOffer): Promise<string> {
         const returnUrl = this.configService.get('stripeConfig.portalReturnUrl', { infer: true });
         if (!returnUrl) {
             throw new HttpException('Stripe portal return URL is not configured', HttpStatus.SERVICE_UNAVAILABLE);
         }
+        const configuration = await this.portalConfigurationFor(offer);
         const session = await this.stripeClient().billingPortal.sessions.create(
-            { customer: customerId, return_url: returnUrl },
+            { customer: customerId, return_url: returnUrl, configuration },
             this.writeOptions('portal', customerId)
         );
         return session.url;
+    }
+
+    /** The portal configuration for this offer: derived once from the account's default one, then reused. */
+    private async portalConfigurationFor(offer: PortalOffer): Promise<string> {
+        const client = this.stripeClient();
+        const [base] = (await client.billingPortal.configurations.list({ is_default: true, limit: 1 })).data;
+        if (!base) {
+            throw new HttpException('The Stripe account has no default portal configuration', HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        const key = offerKey(base, offer);
+        const cacheKey = `stripe:portal-configuration:${key}`;
+        const cached = await this.redis.get<string>(cacheKey, { tenantScoped: false });
+        if (cached) {
+            return cached;
+        }
+        const created = await client.billingPortal.configurations.create(portalConfigurationParams(base, offer, key), {
+            idempotencyKey: `portal-configuration:${key}`
+        });
+        await this.redis.set(cacheKey, created.id, { tenantScoped: false, ttl: PORTAL_CONFIGURATION_TTL_SECONDS });
+        return created.id;
     }
 }

@@ -15,7 +15,12 @@ import { StripeService } from '../../../src/features/billing/stripe.service';
 
 type FakeStripe = Pick<
     StripeService,
-    'createSubscriptionCheckoutSession' | 'constructWebhookEvent' | 'resolvePlanFromSubscription' | 'getSubscription' | 'listInvoicesForCustomer'
+    | 'createSubscriptionCheckoutSession'
+    | 'constructWebhookEvent'
+    | 'resolvePlanFromSubscription'
+    | 'getSubscription'
+    | 'listInvoicesForCustomer'
+    | 'createPortalSession'
 >;
 
 /** BDD price ids, one per plan, so a subscription event can name the plan it moved to. */
@@ -35,10 +40,73 @@ const offlineStripeSdk = {
         })
     }
 };
+/**
+ * The Stripe account's portal as the real `StripeService` drives it (US1.8.2): the account's default configuration,
+ * the configurations derived from it, and the sessions opened. A scenario reads what the Owner was offered here.
+ */
+export const stripePortal = {
+    defaultConfiguration: {
+        id: 'bpc_bdd_default',
+        updated: 1_700_000_000,
+        is_default: true,
+        business_profile: { headline: null, privacy_policy_url: null, terms_of_service_url: null },
+        default_return_url: null,
+        features: {
+            customer_update: { enabled: true, allowed_updates: ['email', 'address'] },
+            invoice_history: { enabled: true },
+            payment_method_update: { enabled: true },
+            subscription_cancel: {
+                enabled: true,
+                mode: 'at_period_end',
+                proration_behavior: 'none',
+                cancellation_reason: { enabled: false, options: [] }
+            },
+            subscription_update: { enabled: false, default_allowed_updates: [], products: [], proration_behavior: 'create_prorations' }
+        }
+    } as Record<string, unknown> | null,
+    configurations: [] as Array<{ id: string; params: Stripe.BillingPortal.ConfigurationCreateParams }>,
+    sessions: [] as Array<{ customer: string; configuration: string; url: string }>
+};
+const portalCache = new Map<string, unknown>();
+
+/** Called before each scenario: a fresh account, nothing derived or cached yet. */
+export function resetStripePortal(): void {
+    stripePortal.configurations.length = 0;
+    stripePortal.sessions.length = 0;
+    portalCache.clear();
+}
+
+const offlinePortalSdk = {
+    billingPortal: {
+        configurations: {
+            list: async () => ({ data: stripePortal.defaultConfiguration ? [stripePortal.defaultConfiguration] : [] }),
+            create: async (params: Stripe.BillingPortal.ConfigurationCreateParams) => {
+                const id = `bpc_bdd_${stripePortal.configurations.length + 1}`;
+                stripePortal.configurations.push({ id, params });
+                return { id };
+            }
+        },
+        sessions: {
+            create: async (params: { customer: string; configuration: string }) => {
+                // Stripe issues a new URL for every session; the counter stands in for its random part.
+                const url = `https://billing.stripe.com/p/session/test_bdd_${stripePortal.sessions.length + 1}`;
+                stripePortal.sessions.push({ customer: params.customer, configuration: params.configuration, url });
+                return { url };
+            }
+        }
+    }
+};
+const memoryRedis = {
+    get: async (key: string) => portalCache.get(key),
+    set: async (key: string, value: unknown) => void portalCache.set(key, value)
+};
+const offlineConfig = { get: (key: string) => (key === 'stripeConfig.portalReturnUrl' ? process.env.STRIPE_PORTAL_RETURN_URL : undefined) };
+const noRequestKey = { getIdempotencyKey: () => undefined };
+
 const silentLogger = { setContext() {}, log() {}, warn() {}, error() {}, debug() {} };
-/** The real StripeService over an offline SDK: only the invoice reads are routed to it. */
-const realInvoiceReads = new StripeService({ get: () => undefined } as never, silentLogger as never, new DateService(), {} as never);
-Object.assign(realInvoiceReads, { client: offlineStripeSdk });
+/** The real StripeService over an offline SDK: the invoice reads and the portal are routed to it. */
+const realStripe = new StripeService(offlineConfig as never, silentLogger as never, new DateService(), noRequestKey as never, memoryRedis as never);
+Object.assign(realStripe, { client: { ...offlineStripeSdk, ...offlinePortalSdk } });
 
 /** Signs BDD webhook payloads; never a real Stripe secret. */
 export const BDD_STRIPE_WEBHOOK_SECRET = 'whsec_bdd_only_not_a_real_secret';
@@ -64,6 +132,10 @@ export const fakeStripeService: FakeStripe = {
     },
 
     listInvoicesForCustomer(customerId, page) {
-        return realInvoiceReads.listInvoicesForCustomer(customerId, page);
+        return realStripe.listInvoicesForCustomer(customerId, page);
+    },
+
+    createPortalSession(customerId, offer) {
+        return realStripe.createPortalSession(customerId, offer);
     }
 };

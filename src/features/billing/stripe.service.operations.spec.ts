@@ -7,6 +7,7 @@ import { BillingPlanEnum } from '@common/enums/billing.enum';
 import { DateService } from '@common/helper/date.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
+import { RedisService } from '@common/redis/redis.service';
 
 import realInvoice from './__fixtures__/stripe-invoice.subscription-create.json';
 import { StripeService } from './stripe.service';
@@ -51,7 +52,7 @@ describe('StripeService — Stripe operations', () => {
             paymentMethods: { list: jest.fn(), retrieve: jest.fn(), detach: jest.fn() },
             webhooks: { constructEvent: jest.fn().mockReturnValue({ id: 'evt_1' }) }
         };
-        service = new StripeService(cfg as never, mock<AppLoggerService>(), dates, mock<TenantContextService>());
+        service = new StripeService(cfg as never, mock<AppLoggerService>(), dates, mock<TenantContextService>(), mock<RedisService>());
         Object.assign(service, { client: stripe });
     });
 

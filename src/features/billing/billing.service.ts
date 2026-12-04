@@ -31,6 +31,8 @@ import { REPORTED_METRICS } from './usage-counter.service';
 import { StripeService } from './stripe.service';
 import { subscriptionPeriod } from './stripe-objects';
 import { PlanLimitService } from './plan-limit.service';
+import { mirrorBillingOnTenant } from './tenant-billing-mirror';
+import { PortalOfferService } from './portal-offer.service';
 
 @Injectable()
 export class BillingService {
@@ -43,7 +45,8 @@ export class BillingService {
         private readonly tenantService: TenantService,
         private readonly tenantStatsService: TenantStatsService,
         private readonly planLimitService: PlanLimitService,
-        private readonly dateService: DateService
+        private readonly dateService: DateService,
+        private readonly portalOffer: PortalOfferService
     ) {
         this.logger.setContext(BillingService.name);
     }
@@ -260,13 +263,14 @@ export class BillingService {
         };
     }
 
-    /** The Owner's link to Stripe's Customer Portal (cards, billing address, tax ids, invoice PDFs). */
+    /** The Owner's link to Stripe's Customer Portal (plan, cards, billing address, tax ids, invoice PDFs). */
     async createPortalSession(): Promise<{ url: string }> {
         const billing = await this.getOrCreateBillingForCurrentTenant();
         if (!billing.stripeCustomerId) {
             throw new HttpException(NO_STRIPE_CUSTOMER_ERROR, HttpStatus.BAD_REQUEST);
         }
-        return { url: await this.stripeService.createPortalSession(billing.stripeCustomerId) };
+        const offer = await this.portalOffer.of(billing.tenantId);
+        return { url: await this.stripeService.createPortalSession(billing.stripeCustomerId, offer) };
     }
 
     /**
@@ -298,8 +302,7 @@ export class BillingService {
                     deletedAt: now
                 }
             });
-            // v5.2 DB Model §3: the tenant row's plan follows the billing row.
-            await tx.tenant.update({ where: { id: tenantId }, data: { plan: 'free' } });
+            await mirrorBillingOnTenant(tx, tenantId, { plan: BillingPlanEnum.FREE, stripeSubscriptionId: null });
             if (billing.stripeSubscriptionId) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CANCELLED,

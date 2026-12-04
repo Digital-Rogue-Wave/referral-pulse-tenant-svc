@@ -8,9 +8,7 @@ Feature: Stripe webhooks (US1.8.2)
     Given the application is running
 
   @needs-active-subscription
-@us-1.8.2
-@ac-us-1.8.2-2
-@evidence-partial
+@extension
   Scenario: A signed event is applied once, and a redelivery is acknowledged without effect
     Given Stripe event "evt_bdd_subscription_deleted" was never received
     When Stripe delivers a signed "customer.subscription.deleted" event "evt_bdd_subscription_deleted" for subscription "sub_bdd_active"

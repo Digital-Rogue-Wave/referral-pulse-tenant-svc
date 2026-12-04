@@ -4,6 +4,7 @@ import { mock, MockProxy } from 'jest-mock-extended';
 import { BillingService } from './billing.service';
 import { StripeService } from './stripe.service';
 import { PlanLimitService } from './plan-limit.service';
+import { PortalOfferService } from './portal-offer.service';
 import { DatabaseService } from '@app/database/database.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
@@ -56,7 +57,8 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
                 { provide: TenantService, useValue: mock<TenantService>() },
                 { provide: TenantStatsService, useValue: mock<TenantStatsService>() },
                 { provide: PlanLimitService, useValue: mock<PlanLimitService>() },
-                { provide: DateService, useValue: dateService }
+                { provide: DateService, useValue: dateService },
+                { provide: PortalOfferService, useValue: mock<PortalOfferService>() }
             ]
         }).compile();
 
@@ -75,6 +77,11 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
             cancellationReason: 'tenant_deleted'
         });
         expect(txEventEmitter.emitAfterCommit.mock.calls[0]![1]).toMatchObject({ reason: 'tenant_deleted', stripeSubscriptionId: 'sub_123' });
+        // v5.2 DB Model §3: the tenant row's plan and Stripe references follow.
+        expect((prisma as unknown as { tenant: { update: jest.Mock } }).tenant.update).toHaveBeenCalledWith({
+            where: { id: 'ten_1' },
+            data: { plan: 'free', stripeSubscriptionId: null }
+        });
     });
 
     it('is a no-op the second time, so a retried saga does not fail', async () => {

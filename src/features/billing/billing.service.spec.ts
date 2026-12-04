@@ -14,6 +14,7 @@ import { TenantService } from '@app/features/tenant/tenant.service';
 
 import { BillingService } from './billing.service';
 import { PlanLimitService } from './plan-limit.service';
+import { PortalOfferService } from './portal-offer.service';
 import { StripeService } from './stripe.service';
 
 const FUTURE = new Date(Date.now() + 10 * 86_400_000);
@@ -43,6 +44,7 @@ describe('BillingService — the tenant’s subscription', () => {
     let stats: MockProxy<TenantStatsService>;
     let planLimits: MockProxy<PlanLimitService>;
     let events: MockProxy<TransactionEventEmitterService>;
+    let portalOffer: MockProxy<PortalOfferService>;
     let service: BillingService;
 
     const expectHttp = async (promise: Promise<unknown>, status: HttpStatus) => {
@@ -73,6 +75,7 @@ describe('BillingService — the tenant’s subscription', () => {
         context.getTenantId.mockReturnValue('t1');
         context.getUserId.mockReturnValue('u1');
         const dates = mock<DateService>();
+        portalOffer = mock<PortalOfferService>();
         dates.nowMoment.mockImplementation(() => moment('2026-09-22'));
         dates.format.mockImplementation((m: moment.Moment | Date, f: string) => moment(m).format(f));
         dates.subtract.mockImplementation((m: moment.Moment | Date, n: number, unit: moment.unitOfTime.DurationConstructor) =>
@@ -90,7 +93,8 @@ describe('BillingService — the tenant’s subscription', () => {
             tenants,
             stats,
             planLimits,
-            dates
+            dates,
+            portalOffer
         );
     });
 
@@ -193,6 +197,18 @@ describe('BillingService — the tenant’s subscription', () => {
             await expectHttp(service.subscriptionCheckout(BillingPlanEnum.FREE), HttpStatus.BAD_REQUEST);
             await expectHttp(service.subscriptionCheckout(BillingPlanEnum.ENTERPRISE), HttpStatus.BAD_REQUEST);
             expect(stripe.createSubscriptionCheckoutSession).not.toHaveBeenCalled();
+        });
+
+        it('opens the portal with the plans the tenant’s usage still fits (US1.8.2 AC3)', async () => {
+            const offer = {
+                prices: [{ plan: BillingPlanEnum.SCALE, product: 'prod_s', price: 'price_s' }],
+                headline: 'Starter and Growth are below what you use now: seats'
+            };
+            portalOffer.of.mockResolvedValue(offer);
+            stripe.createPortalSession.mockResolvedValue('https://billing.stripe.com/p/session/x');
+
+            await expect(service.createPortalSession()).resolves.toMatchObject({ url: 'https://billing.stripe.com/p/session/x' });
+            expect(stripe.createPortalSession).toHaveBeenCalledWith('cus_1', offer);
         });
 
         it('refuses the portal without a Stripe customer', async () => {
