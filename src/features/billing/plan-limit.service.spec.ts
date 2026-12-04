@@ -77,6 +77,15 @@ describe('PlanLimitService — plan entitlements', () => {
         await expect(service.getRemainingCapacity('t1', 'webhooks')).resolves.toBeNull();
     });
 
+    it('records reported usage (events, participants) as it happened: no limit, and not refused after the trial', async () => {
+        prisma.tenant!.findUnique!.mockResolvedValue({ id: 't1', status: 'active', paymentStatus: 'active', trialEndsAt: new Date(0) });
+        counters.consume.mockResolvedValue(120);
+
+        await expect(service.consume('t1', 'events', 120)).resolves.toBe(120);
+        expect(counters.consume).toHaveBeenCalledWith('t1', 'events', 120, null);
+        expect(prisma.plan!.findFirst).not.toHaveBeenCalled();
+    });
+
     it('describes entitlements for other services: limits, usage (seats included) and account state', async () => {
         counters.current.mockResolvedValue({ email_sends: 40 });
 

@@ -1,7 +1,11 @@
+import type { Prisma } from '@prisma-gen/generated/client';
+
 import type { BaseDomainEvent } from '@domains/common/events';
 import { toAuditActor } from '@common/events/actor';
+import { toSnakeCase } from '@common/http-contract/wire-case';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
-import type { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
+import type { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
+import type { AuditLoggedEvent } from '@domains/audit-log';
 import type {
     ConnectionCreatedEvent,
     ConnectionRevokedEvent,
@@ -31,6 +35,7 @@ import type {
     TenantOwnershipTransferredEvent,
     TenantSuspendedEvent,
     TenantUnlockedEvent,
+    TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
     TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
@@ -45,10 +50,22 @@ import type {
 } from '@domains/user';
 
 /** Event Model §2.3 `object.object_type`, extended with tenant-service's aggregates (additive enum values). */
-export type PublishedObjectType = 'tenant' | 'user' | 'api_key' | 'subscription' | 'invitation' | 'connection' | 'consent' | 'dsr_request';
+export type PublishedObjectType =
+    | 'tenant'
+    | 'user'
+    | 'api_key'
+    | 'subscription'
+    | 'invitation'
+    | 'connection'
+    | 'consent'
+    | 'dsr_request'
+    | 'audit_log';
 
-/** Flat properties (Event Model §2.5): primitive values only, snake_case keys. */
-export type FlatProperties = Record<string, string | number | boolean | null>;
+/**
+ * Flat properties (Event Model §2.5): primitives or flat arrays of primitives, snake_case keys. The one exception is
+ * `audit.logged`, whose §5.12 `before` / `after` are the changed fields as objects.
+ */
+export type FlatProperties = Record<string, string | number | boolean | null | string[] | Prisma.InputJsonObject>;
 
 /** What a domain event becomes on the bus; the envelope builder adds everything else. */
 export interface PublishedEventDraft {
@@ -101,6 +118,20 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 changed_fields: Object.keys(e.changes).sort().join(','),
                 // Services applying the tenant's retention window need the new value, not only the field name.
                 ...(e.changes.retentionMonths ? { retention_months: Number(e.changes.retentionMonths.to) } : {})
+            }
+        }
+    ],
+    'tenant.settings_updated': (e: TenantSettingsUpdatedEvent) => [
+        {
+            eventType: 'tenant.settings_updated',
+            externalId: `tenant.settings_updated:${e.eventId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                changed_fields: Object.keys(e.changes).map(toSnakeCase).sort(),
+                billing_country: e.snapshot.billingCountry,
+                retention_months: e.snapshot.retentionMonths,
+                actor: toAuditActor(e.userId)
             }
         }
     ],
@@ -490,18 +521,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
             }
         }
     ],
-    'audit.logged': (e: ComplianceAuditLoggedEvent) => [
+    // Event Model v5.2 §5.12: one per audited action, the `audit_log` row as stored (before/after redacted).
+    'audit.logged': (e: AuditLoggedEvent) => [
         {
             eventType: 'audit.logged',
-            externalId: `audit.logged:${e.payload.action}:${e.aggregateId}`,
-            object: { type: 'dsr_request', id: e.aggregateId },
-            properties: {
-                tenant_id: e.tenantId,
-                action: e.payload.action,
-                subject_email_hash: e.payload.subjectEmailHash,
-                receipt_count: e.payload.receiptCount,
-                record_url: e.payload.recordUrl
-            }
+            externalId: `audit.logged:${e.payload.audit_id}`,
+            object: { type: 'audit_log', id: e.payload.audit_id },
+            properties: { tenant_id: e.tenantId, ...e.payload }
         }
     ]
 };

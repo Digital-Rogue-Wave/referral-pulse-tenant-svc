@@ -14,6 +14,7 @@ import { TenantService } from '@app/features/tenant/tenant.service';
 
 import { BillingService } from './billing.service';
 import { PlanLimitService } from './plan-limit.service';
+import { PortalOfferService } from './portal-offer.service';
 import { StripeService } from './stripe.service';
 
 const FUTURE = new Date(Date.now() + 10 * 86_400_000);
@@ -43,6 +44,7 @@ describe('BillingService — the tenant’s subscription', () => {
     let stats: MockProxy<TenantStatsService>;
     let planLimits: MockProxy<PlanLimitService>;
     let events: MockProxy<TransactionEventEmitterService>;
+    let portalOffer: MockProxy<PortalOfferService>;
     let service: BillingService;
 
     const expectHttp = async (promise: Promise<unknown>, status: HttpStatus) => {
@@ -73,6 +75,7 @@ describe('BillingService — the tenant’s subscription', () => {
         context.getTenantId.mockReturnValue('t1');
         context.getUserId.mockReturnValue('u1');
         const dates = mock<DateService>();
+        portalOffer = mock<PortalOfferService>();
         dates.nowMoment.mockImplementation(() => moment('2026-09-22'));
         dates.format.mockImplementation((m: moment.Moment | Date, f: string) => moment(m).format(f));
         dates.subtract.mockImplementation((m: moment.Moment | Date, n: number, unit: moment.unitOfTime.DurationConstructor) =>
@@ -90,7 +93,8 @@ describe('BillingService — the tenant’s subscription', () => {
             tenants,
             stats,
             planLimits,
-            dates
+            dates,
+            portalOffer
         );
     });
 
@@ -102,7 +106,24 @@ describe('BillingService — the tenant’s subscription', () => {
             const view = await service.getCurrentSubscription();
 
             expect(prisma.billing.create).toHaveBeenCalledWith({ data: { tenantId: 't1', plan: 'Free', status: 'none' } });
-            expect(view.plan).toBe('Free');
+            expect(view.plan).toBe('free');
+        });
+
+        it('names the plan as `tenants.plan` does, lowercase (v5.2 DB Model §3)', async () => {
+            tenants.findOneById.mockResolvedValue({ id: 't1', plan: 'growth', paymentStatus: 'active', trialEndsAt: null } as never);
+
+            await expect(service.getCurrentSubscription()).resolves.toMatchObject({ plan: 'growth' });
+        });
+
+        it('gives the calendar month (UTC) the counters cover as the period', async () => {
+            jest.useFakeTimers({ now: new Date('2026-12-04T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+            try {
+                const view = await service.getCurrentSubscription();
+
+                expect(view.period).toEqual({ start: '2026-12-01T00:00:00.000Z', end: '2027-01-01T00:00:00.000Z' });
+            } finally {
+                jest.useRealTimers();
+            }
         });
 
         it('reports the payment status even for a tenant that never had a trial, with Stripe’s period', async () => {
@@ -143,6 +164,8 @@ describe('BillingService — the tenant’s subscription', () => {
                 { metric: 'email_sends', currentUsage: 45, limit: 100, percentageUsed: 45 },
                 // used but not limited by the plan
                 { metric: 'events', currentUsage: 7, limit: null, percentageUsed: null },
+                // reported by workflow-service, shown even before the first participant
+                { metric: 'participants', currentUsage: 0, limit: null, percentageUsed: null },
                 { metric: 'seats', currentUsage: 2, limit: 2, percentageUsed: 100 },
                 // limited but not used yet
                 { metric: 'webhooks', currentUsage: 0, limit: null, percentageUsed: null }
@@ -174,6 +197,18 @@ describe('BillingService — the tenant’s subscription', () => {
             await expectHttp(service.subscriptionCheckout(BillingPlanEnum.FREE), HttpStatus.BAD_REQUEST);
             await expectHttp(service.subscriptionCheckout(BillingPlanEnum.ENTERPRISE), HttpStatus.BAD_REQUEST);
             expect(stripe.createSubscriptionCheckoutSession).not.toHaveBeenCalled();
+        });
+
+        it('opens the portal with the plans the tenant’s usage still fits (US1.8.2 AC3)', async () => {
+            const offer = {
+                prices: [{ plan: BillingPlanEnum.SCALE, product: 'prod_s', price: 'price_s' }],
+                headline: 'Starter and Growth are below what you use now: seats'
+            };
+            portalOffer.of.mockResolvedValue(offer);
+            stripe.createPortalSession.mockResolvedValue('https://billing.stripe.com/p/session/x');
+
+            await expect(service.createPortalSession()).resolves.toMatchObject({ url: 'https://billing.stripe.com/p/session/x' });
+            expect(stripe.createPortalSession).toHaveBeenCalledWith('cus_1', offer);
         });
 
         it('refuses the portal without a Stripe customer', async () => {

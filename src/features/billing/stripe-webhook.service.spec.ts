@@ -195,6 +195,11 @@ describe('StripeWebhookService', () => {
                 where: { id: 'ten_1', trialEndsAt: { gt: expect.any(Date) } },
                 data: { trialEndsAt: expect.any(Date) }
             });
+            // DB Model §3: the plan and both Stripe references are mirrored on the tenant (US1.8.2).
+            expect(tx.tenant.update).toHaveBeenCalledWith({
+                where: { id: 'ten_1' },
+                data: { plan: 'growth', stripeCustomerId: 'cus_1', stripeSubscriptionId: 'sub_new' }
+            });
             expect(emitted()).toEqual(['subscription.created', 'subscription.changed']);
         });
 

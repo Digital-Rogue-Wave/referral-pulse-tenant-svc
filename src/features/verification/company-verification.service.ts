@@ -14,7 +14,7 @@ import { DatabaseService } from '@app/database/database.service';
 import type { AllConfigType } from '@config/config.type';
 import { TenantEvents, TenantVerificationRequestedEvent } from '@domains/tenant/events/tenant.events';
 import { VerificationRecordStatus, VerificationStatus, VerificationType } from '@domains/tenant/tenant.types';
-import { CompanyVerificationResponse, VerificationSessionResponse } from '@domains/verification';
+import { CompanyVerificationResponse, NEXT_STEP_BY_STATUS, VerificationSessionResponse } from '@domains/verification';
 
 import { AccountVerificationGateway } from './account-verification.gateway';
 import { KYB_PROVIDER, KybProvider } from './kyb-provider';
@@ -75,7 +75,8 @@ export class CompanyVerificationService {
                       submittedAt: latest.createdAt.toISOString(),
                       reviewedAt: latest.reviewedAt?.toISOString() ?? null
                   }
-                : null
+                : null,
+            nextStep: NEXT_STEP_BY_STATUS[tenant.verificationStatus as VerificationStatus]
         };
     }
 

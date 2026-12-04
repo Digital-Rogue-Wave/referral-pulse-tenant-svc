@@ -12,7 +12,8 @@ import {
     UsageMonthlySummaryEvent,
     UsageThresholdCrossedEvent
 } from '@domains/billing';
-import { ComplianceAuditLoggedEvent, ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
+import { AuditLoggedEvent } from '@domains/audit-log';
+import { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
 import type { BaseDomainEvent } from '@domains/common/events';
 import {
     ConnectionCreatedEvent,
@@ -32,6 +33,7 @@ import {
     TenantSuspendedEvent,
     TenantUnlockedEvent,
     TenantUnsuspendedEvent,
+    TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
     TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
@@ -50,6 +52,13 @@ const HASH = 'a'.repeat(64);
 const EVENTS: BaseDomainEvent[] = [
     new TenantCreatedEvent(T, T, 'Acme', 'acme', 'k1', NOW, NOW, 'u1', { dataRegion: 'eu-central-1', retentionMonths: 24 }),
     new TenantUpdatedEvent(T, T, { retentionMonths: { from: 24, to: 12 } }, 'u1'),
+    new TenantSettingsUpdatedEvent(
+        T,
+        T,
+        { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
+        { billingCountry: 'DE', retentionMonths: 12 },
+        'u1'
+    ),
     new TenantSuspendedEvent(T, T, 'fraud', NOW),
     new TenantUnsuspendedEvent(T, T, NOW),
     new TenantLockedEvent(T, T, 'owner request', NOW, NOW, 'u1'),
@@ -142,11 +151,19 @@ const EVENTS: BaseDomainEvent[] = [
             { service: 'reward-service', status: 'completed', retained_under_obligation: true }
         ]
     }),
-    new ComplianceAuditLoggedEvent('dsr1', T, {
-        action: 'erasure.completed',
-        subjectEmailHash: HASH,
-        receiptCount: 6,
-        recordUrl: '/api/v1/data-subject-requests/dsr1'
+    new AuditLoggedEvent({
+        id: '01JAUDIT00000000000000000A',
+        tenantId: T,
+        actor: 'user:u1',
+        action: 'user.role_changed',
+        targetType: 'user',
+        targetId: 'u2',
+        reason: null,
+        requestId: 'req_1',
+        ipHash: null,
+        before: { role: 'viewer' },
+        after: { role: 'operator' },
+        occurredAt: NOW
     })
 ];
 
@@ -164,9 +181,39 @@ describe('Published events — the wire contract of every tenant-service event',
             expect([undefined, T]).toContain(draft.properties.tenant_id);
             for (const [key, value] of Object.entries(draft.properties)) {
                 expect(key).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
-                expect(value === null || ['string', 'number', 'boolean'].includes(typeof value)).toBe(true);
+                // v5.2 Event Model §2.5: JSON primitives or flat arrays of primitives, no nested objects — except
+                // `audit.logged`'s `before` / `after`, which §5.12 defines as the changed fields.
+                const primitive = (item: unknown) => item === null || ['string', 'number', 'boolean'].includes(typeof item);
+                const auditChange = draft.eventType === 'audit.logged' && ['before', 'after'].includes(key);
+                expect(auditChange || (Array.isArray(value) ? value.every(primitive) : primitive(value))).toBe(true);
             }
         }
+    });
+
+    it('publishes audit.logged in the Event Model v5.2 §5.12 shape (US1.9.1 AC3)', () => {
+        const event = EVENTS.find((e) => e instanceof AuditLoggedEvent)!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft).toEqual({
+            eventType: 'audit.logged',
+            externalId: 'audit.logged:01JAUDIT00000000000000000A',
+            object: { type: 'audit_log', id: '01JAUDIT00000000000000000A' },
+            properties: {
+                tenant_id: T,
+                audit_id: '01JAUDIT00000000000000000A',
+                actor: 'user:u1',
+                action: 'user.role_changed',
+                object_type: 'user',
+                object_id: 'u2',
+                reason: null,
+                before: { role: 'viewer' },
+                after: { role: 'operator' },
+                ip_hash: null,
+                request_id: 'req_1',
+                logged_at: NOW.toISOString()
+            }
+        });
     });
 
     it('publishes a data-subject request under its v5.1 name, with no dsr_ alias (US1.2.4 F5)', () => {
@@ -268,6 +315,26 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(event.userId).toBe('staff:ops-1');
         expect(isPublishedEvent('tenant.verification_status_changed')).toBe(false);
         expect(isPublishedEvent('tenant.verification_requested')).toBe(false);
+    });
+
+    it('publishes tenant.settings_updated with the changed fields and the snapshot, never the VAT id or address (v5.2 Event Model §5.11)', () => {
+        const [draft] = toPublishedEvents(
+            'tenant.settings_updated',
+            new TenantSettingsUpdatedEvent(
+                T,
+                T,
+                { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
+                { billingCountry: 'DE', retentionMonths: 12 },
+                'u1'
+            )
+        );
+        expect(draft!.properties).toEqual({
+            tenant_id: T,
+            changed_fields: ['retention_months', 'vat_id'],
+            billing_country: 'DE',
+            retention_months: 12,
+            actor: 'user:u1'
+        });
     });
 
     it('covers every mapper in the registry', () => {

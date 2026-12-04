@@ -29,6 +29,9 @@ const tenantRow = (overrides: Record<string, unknown> = {}) => ({
     verificationStatus: 'verified',
     paymentStatus: 'active',
     retentionMonths: 24,
+    billingCountry: 'DE',
+    legalAddress: null,
+    vatId: null,
     dataRegion: 'eu-central-1',
     customDomain: null,
     domainVerificationStatus: 'unverified',
@@ -85,7 +88,13 @@ describe('TenantService — tenant lifecycle', () => {
             mock<KratosService>(),
             users,
             config as never,
-            { mint: (createdAt: Date) => ({ raw: 'a'.repeat(64), stored: { kid: 'kid-1', secret_encrypted: 'sealed-secret', created_at: createdAt } }), toColumn: () => [] } as unknown as WidgetSecretVault
+            {
+                mint: (createdAt: Date) => ({
+                    raw: 'a'.repeat(64),
+                    stored: { kid: 'kid-1', secret_encrypted: 'sealed-secret', created_at: createdAt }
+                }),
+                toColumn: () => []
+            } as unknown as WidgetSecretVault
         );
     });
 
@@ -109,23 +118,46 @@ describe('TenantService — tenant lifecycle', () => {
 
     describe('updating', () => {
         it('records only what changed and announces it', async () => {
-            await service.update({ name: 'Acme GmbH', billingCountry: 'fr' }, OWNER);
+            await service.update({ name: 'Acme GmbH' }, OWNER);
 
-            expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { name: 'Acme GmbH', billingCountry: 'FR' } });
+            expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { name: 'Acme GmbH' } });
             const [, event] = events.emitAfterCommit.mock.calls[0]!;
-            expect(event).toMatchObject({ changes: { name: { from: 'Acme', to: 'Acme GmbH' }, billingCountry: { to: 'FR' } } });
+            expect(event).toMatchObject({ changes: { name: { from: 'Acme', to: 'Acme GmbH' } } });
         });
 
-        describe('the Owner settings (PATCH /v1/tenant/settings, E1 decision D8)', () => {
-            it('records only the settings that changed, and announces them', async () => {
+        describe('the Owner settings (PATCH /v1/tenant/settings, v5.2 API §3.17)', () => {
+            it('records only the settings that changed, and announces them as tenant.settings_updated with the snapshot', async () => {
                 const settings = await service.updateSettings({ retentionMonths: 12 }, OWNER);
 
                 expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { retentionMonths: 12 } });
-                const [, event] = events.emitAfterCommit.mock.calls[0]!;
-                expect(event).toMatchObject({ changes: { retentionMonths: { to: 12 } } });
-                expect(settings).not.toHaveProperty('invitationChannel');
+                const [name, event] = events.emitAfterCommit.mock.calls[0]!;
+                expect(name).toBe('tenant.settings_updated');
+                expect(event).toMatchObject({
+                    changes: { retentionMonths: { from: 24, to: 12 } },
+                    snapshot: { billingCountry: 'DE', retentionMonths: 12 }
+                });
+                expect(settings).toEqual({ billingCountry: 'DE', legalAddress: null, vatId: null, retentionMonths: 12 });
             });
 
+            it('changes the billing country, legal address and VAT id in one change', async () => {
+                const legalAddress = { line1: 'Hauptstr. 1', postalCode: '10115', city: 'Berlin', country: 'de' };
+                await service.updateSettings({ billingCountry: 'fr', legalAddress, vatId: 'FR40303265045' }, OWNER);
+
+                expect(prisma.tenant.update).toHaveBeenCalledWith({
+                    where: { id: 't1' },
+                    data: { billingCountry: 'FR', legalAddress: { ...legalAddress, country: 'DE' }, vatId: 'FR40303265045' }
+                });
+                const [, event] = events.emitAfterCommit.mock.calls[0]!;
+                expect(Object.keys(event.changes).sort()).toEqual(['billingCountry', 'legalAddress', 'vatId']);
+                expect(event.snapshot).toEqual({ billingCountry: 'FR', retentionMonths: 24 });
+            });
+
+            it.each([5, 37])('refuses a retention of %i months with 422 and writes nothing', async (retentionMonths) => {
+                const refusal = (await service.updateSettings({ retentionMonths }, OWNER).catch((error: unknown) => error)) as BaseException;
+                expect(refusal).toBeInstanceOf(BaseException);
+                expect([refusal.code, refusal.getStatus()]).toEqual(['retention_out_of_range', HttpStatus.UNPROCESSABLE_ENTITY]);
+                expect(prisma.tenant.update).not.toHaveBeenCalled();
+            });
 
             it('writes nothing when nothing changed', async () => {
                 await service.updateSettings({ retentionMonths: 24 }, OWNER);

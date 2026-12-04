@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
 import { AllowUnpaidTenant } from '@common/auth/tenant-access.guard';
@@ -45,9 +45,11 @@ export class BillingController {
         return await this.billingService.listInvoices(query);
     }
 
-    @ApiOkResponse({ description: 'One-time URL of the Stripe Customer Portal' })
+    @ApiOkResponse({ description: 'Short-lived URL of the Stripe-hosted portal (plan, payment method, invoices)' })
     @RequirePermission('tenant:billing')
     @HttpCode(HttpStatus.OK)
+    // A fresh session per call; the link is a credential to the portal, so no cache keeps it.
+    @Header('Cache-Control', 'no-store')
     @Post('portal-session')
     async createPortalSession(): Promise<{ url: string }> {
         return await this.billingService.createPortalSession();

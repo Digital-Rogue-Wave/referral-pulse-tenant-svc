@@ -18,7 +18,7 @@ import { PrivilegedDatabaseService } from '@app/database/privileged-database.ser
 const QUEUE = 'retention-sweeper';
 const DAY_MS = 86_400_000;
 
-/** API Contract §8.3: the audit trail lives for the tenant's lifetime plus 12 months. */
+/** DB Model v5.2 §0.5 / §12.3: the audit trail lives for the tenant's lifetime plus 12 months (US1.9.2 AC3). */
 export const AUDIT_AFTER_CLOSE_DAYS = 365;
 /** An invitation that can no longer be accepted keeps the invitee's address this long, then is deleted. */
 export const INVITATION_AFTER_END_DAYS = 30;

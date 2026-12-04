@@ -31,8 +31,17 @@ model Tenant {
   /// After a rotation the previous entry verifies for 7 days (API §3.17). The `[]` default only serves rows
   /// created outside `TenantService` (seed, fixtures): no secret means no widget (503 to every reader).
   widgetSigningSecrets     Json      @default("[]") @map("widget_signing_secrets")
+  /// v5.2 API §8.3: EU-only — CHECK in (eu-central-1, eu-west-1) (migration 20261203110000). Read-only: no route writes it.
   dataRegion               String    @default("eu-central-1") @map("data_region") @db.VarChar(32)
   retentionMonths          Int       @default(24) @map("retention_months") @db.SmallInt
+  /// v5.2 DB Model §3: the tenant's legal address `{line1, line2?, postal_code, city, region?, country}` and VAT id,
+  /// set by the Owner through PATCH /v1/tenant/settings (API §3.17). Never published on the bus.
+  legalAddress             Json?     @map("legal_address")
+  vatId                    String?   @map("vat_id") @db.Text
+  /// v5.2 DB Model §3: the platform billing references only — Stripe Billing is the store of record (Product Spec
+  /// R-INT-02). Kept in step with the billing row by every billing write (`mirrorBillingOnTenant`, US1.8.2).
+  stripeCustomerId         String?   @map("stripe_customer_id") @db.Text
+  stripeSubscriptionId     String?   @map("stripe_subscription_id") @db.Text
   metadata                 Json?
 
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz

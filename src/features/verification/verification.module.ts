@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 
 import { TenantModule } from '@app/features/tenant/tenant.module';
 
@@ -20,7 +21,7 @@ import { VerificationController } from './verification.controller';
 
 /** Company verification through a KYB provider, and its Super Admin review (Product Spec R-INT-02, E1 D15). */
 @Module({
-    imports: [TenantModule],
+    imports: [TenantModule, AuditLogModule],
     controllers: [VerificationController, AdminVerificationController],
     providers: [
         CompanyVerificationService,

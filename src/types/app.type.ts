@@ -121,6 +121,7 @@ export type EventAction =
     | 'verification_status_changed'
     | 'widget_secret_revealed'
     | 'widget_secret_rotated'
+    | 'settings_updated'
     | 'verified'
     | 'credential_read'
     | 'sync_failed'
@@ -298,6 +299,8 @@ export type ErrorCode =
     | 'idempotency_key_in_flight'
     | 'foreign_key_violation'
     | 'optimistic_lock_error'
+    // 422 - Unprocessable (API Contract §1: semantically invalid)
+    | 'retention_out_of_range'
     // 429 - Rate Limit
     | 'rate_limit_exceeded'
     // 500 / 503
@@ -376,6 +379,7 @@ export type DnsEventType = 'dns.reserved' | 'dns.released' | 'dns.domain-added' 
 export type TenantEventType =
     | 'tenant.created'
     | 'tenant.updated'
+    | 'tenant.settings_updated'
     | 'tenant.deleted'
     | 'tenant.suspended'
     | 'tenant.unsuspended'

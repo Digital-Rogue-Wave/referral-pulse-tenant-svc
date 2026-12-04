@@ -97,6 +97,22 @@ export function makeActiveUserToken(tenantId: string, userId: string = BDD_OWNER
     return signInternal({ tenant_id: tenantId, user_id: userId, identity_id: BDD_OWNER.kratosIdentityId, email: null, perms });
 }
 
+/** The internal JWT the gateway mints for a secret API key (`source: api_key`, no perms), as US1.2.2 exchanges it. */
+export function makeApiKeyToken(tenantId: string, keyId = 'key-bdd-secret'): string {
+    return jwt.sign(
+        { tenant_id: tenantId, user_id: null, identity_id: null, email: null, source: 'api_key', key_type: 'secret', key_id: keyId, perms: [] },
+        internalKey.privateKey,
+        {
+            algorithm: 'ES256',
+            keyid: INTERNAL_KID,
+            issuer: INTERNAL_ISSUER,
+            audience: INTERNAL_AUDIENCE,
+            subject: `api_key:${keyId}`,
+            expiresIn: 3600
+        }
+    );
+}
+
 /** BDD's ReferralAI staff identity (E1 D17): never a tenant user. */
 export const BDD_STAFF_IDENTITY = 'kratos-bdd-staff';
 

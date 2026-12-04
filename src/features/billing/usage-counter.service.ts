@@ -7,7 +7,15 @@ import { DatabaseService } from '@app/database/database.service';
  * else is metered per calendar month (UTC). Seats are not counted here: they are the tenant's users and
  * pending invitations, read from their own tables.
  */
-export const GAUGE_METRICS: ReadonlySet<string> = new Set(['campaigns']);
+export const GAUGE_METRICS: ReadonlySet<string> = new Set(['campaigns', 'participants']);
+
+/**
+ * The two counters v5.2 API §3.17 names for `GET /v1/billing/plan`: events accepted this month (reported by Event
+ * Ingestion) and participants enrolled now (reported by workflow-service). Both record what already happened, so a
+ * report is never refused — not by a plan limit, not by an expired trial.
+ */
+export const REPORTED_METRICS = ['events', 'participants'] as const;
+export const isReportedMetric = (metric: string): boolean => (REPORTED_METRICS as readonly string[]).includes(metric);
 const GAUGE_PERIOD = 'current';
 
 export const periodOf = (metric: string, at = new Date()): string => (GAUGE_METRICS.has(metric) ? GAUGE_PERIOD : at.toISOString().slice(0, 7));

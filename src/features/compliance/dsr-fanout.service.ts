@@ -4,15 +4,7 @@ import type { Prisma } from '@prisma-gen/generated/client';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
-import {
-    ComplianceAuditLoggedEvent,
-    ComplianceEvents,
-    DsrReceiptStatus,
-    DsrRequestProps,
-    DsrStatus,
-    ErasureCompletedEvent,
-    ErasureReceiptSummary
-} from '@domains/compliance';
+import { ComplianceEvents, DsrReceiptStatus, DsrRequestProps, DsrStatus, ErasureCompletedEvent, ErasureReceiptSummary } from '@domains/compliance';
 import { OperatorErasureService } from '@app/features/users/operator-erasure.service';
 
 import { ERASURE_TARGETS, ErasureTarget } from './dsr-targets';
@@ -137,9 +129,9 @@ export class DsrFanOutService {
     }
 
     /**
-     * R-CPL-02's last two steps: `erasure.completed` carrying every receipt, then `audit.logged`. Both
-     * are emitted inside the transaction that stamps `completed_at`, so neither can describe a request
-     * that did not finish.
+     * R-CPL-02's last two steps: `erasure.completed` carrying every receipt, then `audit.logged`. The event is emitted
+     * inside the transaction that stamps `completed_at`; its audit row and that row's `audit.logged` (Event Model v5.2
+     * §5.12, `AuditLogWriter`) are written in the same commit, so none can describe a request that did not finish.
      */
     private async complete(dsrId: string, tenantId: string): Promise<void> {
         const completedAt = new Date();
@@ -158,15 +150,6 @@ export class DsrFanOutService {
             this.txEventEmitter.emitAfterCommit(
                 ComplianceEvents.ERASURE_COMPLETED,
                 new ErasureCompletedEvent(dsrId, tenantId, { ...subject, completedAt, receipts })
-            );
-            this.txEventEmitter.emitAfterCommit(
-                ComplianceEvents.AUDIT_LOGGED,
-                new ComplianceAuditLoggedEvent(dsrId, tenantId, {
-                    action: ComplianceEvents.ERASURE_COMPLETED,
-                    subjectEmailHash: row.subjectEmailHash,
-                    receiptCount: receipts.length,
-                    recordUrl: `/api/v1/data-subject-requests/${dsrId}`
-                })
             );
         });
         this.logger.log('Erasure completed across every target', { dsrId, completedAt });

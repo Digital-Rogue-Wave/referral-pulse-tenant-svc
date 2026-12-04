@@ -122,7 +122,7 @@ async function seedPlans() {
                 seats: 5,
                 leaderboard_entries: 1_000,
                 email_sends: 5_000,
-                sdk_requests_per_minute: 200
+                sdk_requests_per_minute: 2_000
             }
         },
         {
@@ -138,7 +138,7 @@ async function seedPlans() {
                 seats: 15,
                 leaderboard_entries: 10_000,
                 email_sends: 50_000,
-                sdk_requests_per_minute: 2_000
+                sdk_requests_per_minute: 10_000
             }
         },
         {
@@ -157,7 +157,7 @@ async function seedPlans() {
                 seats: 40,
                 leaderboard_entries: 35_000,
                 email_sends: 150_000,
-                sdk_requests_per_minute: 7_000
+                sdk_requests_per_minute: 50_000
             }
         },
         {
@@ -173,7 +173,7 @@ async function seedPlans() {
                 seats: 100,
                 leaderboard_entries: 100_000,
                 email_sends: 500_000,
-                sdk_requests_per_minute: 20_000
+                sdk_requests_per_minute: 50_000
             }
         }
     ];

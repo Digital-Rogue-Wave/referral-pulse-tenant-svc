@@ -14,6 +14,7 @@ import { StripeRedirectController } from './stripe-redirect.controller';
 
 // Services
 import { BillingService } from './billing.service';
+import { PortalOfferService } from './portal-offer.service';
 import { StripeService } from './stripe.service';
 import { PlanLimitModule } from './plan-limit.module';
 import { StripeWebhookService } from './stripe-webhook.service';
@@ -59,6 +60,7 @@ const DEV_ONLY_CONTROLLERS = process.env.ENABLE_TEST_ROUTES === 'true' ? [TestBi
     ],
     providers: [
         BillingService,
+        PortalOfferService,
         StripeService,
         StripeWebhookService,
         PlanService,

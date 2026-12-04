@@ -39,6 +39,25 @@ export class TenantUpdatedEvent extends BaseDomainEvent {
     }
 }
 
+/**
+ * v5.2 Event Model §5.11 `tenant.settings_updated`: the Owner changed settings through PATCH /v1/tenant/settings.
+ * Carries the changed fields and a snapshot of the billing country and retention window, which retention jobs and
+ * the services that word notices or apply tax rules read. Legal address and VAT id are named, never published.
+ */
+export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.settings_updated' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly changes: Record<string, { from: unknown; to: unknown }>,
+        public readonly snapshot: { billingCountry: string; retentionMonths: number },
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
 export class TenantDeletedEvent extends BaseDomainEvent {
     readonly eventType = 'tenant.deleted' as const;
 
@@ -245,6 +264,7 @@ export class TenantWidgetSecretRotatedEvent extends BaseDomainEvent {
 export const TenantEvents = {
     CREATED: 'tenant.created',
     UPDATED: 'tenant.updated',
+    SETTINGS_UPDATED: 'tenant.settings_updated',
     DELETED: 'tenant.deleted',
     SUSPENDED: 'tenant.suspended',
     UNSUSPENDED: 'tenant.unsuspended',

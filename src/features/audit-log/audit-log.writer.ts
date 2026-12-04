@@ -8,14 +8,17 @@ import { TenantContextService } from '@common/tenant-aware/tenant-context.servic
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { sha256Hex } from '@common/helper/hashing';
 import { DatabaseService } from '@app/database/database.service';
+import { EventOutboxWriter } from '@common/events/outbox/event-outbox.writer';
+import { AUDIT_LOGGED, AuditLoggedEvent } from '@domains/audit-log';
 import type { BaseDomainEvent } from '@domains/common/events';
 
 import { auditActor, toAuditEntry } from './audited-actions';
+import { isAnnounced, redactSecrets } from './audit-logged';
 
 /** Marks an in-process event whose audit row was already written inside its transaction. */
 const AUDIT_WRITTEN = Symbol('auditWritten');
 
-type AuditClient = Pick<Prisma.TransactionClient, 'auditLog'>;
+export type AuditClient = Pick<Prisma.TransactionClient, 'auditLog' | 'eventOutbox'>;
 type Flaggable = BaseDomainEvent & { [AUDIT_WRITTEN]?: true };
 
 /**
@@ -27,7 +30,9 @@ type Flaggable = BaseDomainEvent & { [AUDIT_WRITTEN]?: true };
  *   database are left there (an upgrade request answered by Stripe); a failed write is logged and counted in
  *   `audit_log_write_failures_total` (US1.9.1 F8).
  *
- * The row id is the domain event id, so a trail row can be matched to the outbox row of the same fact.
+ * The row id is the domain event id, so a trail row can be matched to the outbox row of the same fact. `before` and
+ * `after` are redacted of credentials, and a row written after a live Keto check is announced as `audit.logged`
+ * (Event Model v5.2 §5.12) in the same transaction.
  */
 @Injectable()
 export class AuditLogWriter implements OnModuleInit {
@@ -36,7 +41,8 @@ export class AuditLogWriter implements OnModuleInit {
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly context: TenantContextService,
         private readonly logger: AppLoggerService,
-        private readonly metrics: MetricsService
+        private readonly metrics: MetricsService,
+        private readonly outbox: EventOutboxWriter
     ) {
         this.logger.setContext(AuditLogWriter.name);
     }
@@ -68,9 +74,29 @@ export class AuditLogWriter implements OnModuleInit {
     }
 
     async write(client: AuditClient, events: BaseDomainEvent[]): Promise<void> {
-        const rows = events.flatMap((event) => this.toRow(event) ?? []);
-        if (rows.length > 0) {
-            await client.auditLog.createMany({ data: rows, skipDuplicates: true });
+        await this.record(
+            client,
+            events.flatMap((event) => this.toRow(event) ?? [])
+        );
+    }
+
+    /**
+     * Stores audit rows written outside the domain events too (break-glass, Super Admin decisions): redacted, and
+     * announced as `audit.logged` when §5.12 asks for it. Pass the transaction client to keep both in the change's commit.
+     */
+    async record(client: AuditClient, rows: Prisma.AuditLogCreateManyInput[]): Promise<void> {
+        if (rows.length === 0) {
+            return;
+        }
+        const redacted = rows.map((row) => ({ ...row, before: redactSecrets(row.before), after: redactSecrets(row.after) }));
+        await client.auditLog.createMany({ data: redacted, skipDuplicates: true });
+        const liveChecked = this.context.getMetadata<boolean>('liveChecked') === true;
+        const announced = redacted.filter((row) => isAnnounced(row.action, liveChecked));
+        if (announced.length > 0) {
+            await this.outbox.write(
+                client,
+                announced.map((row) => ({ event: AUDIT_LOGGED, payload: new AuditLoggedEvent(row) }))
+            );
         }
     }
 

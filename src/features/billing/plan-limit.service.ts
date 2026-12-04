@@ -12,7 +12,7 @@ import { DomainMetrics } from '@common/monitoring/domain-metrics.service';
 import { LimitExceededException } from './exceptions/limit-exceeded.exception';
 import type { PlanLimits } from './plan-limits.type';
 import type { TenantEntitlementsDto } from '@domains/billing';
-import { UsageCounterService } from './usage-counter.service';
+import { isReportedMetric, UsageCounterService } from './usage-counter.service';
 
 export interface PlanLimitCheckResult {
     metric: string;
@@ -88,6 +88,9 @@ export class PlanLimitService {
      * so concurrent callers cannot overshoot it. Throws when the limit (or the trial) is exhausted.
      */
     async consume(tenantId: string, metric: string, amount = 1): Promise<number> {
+        if (isReportedMetric(metric)) {
+            return (await this.counters.consume(tenantId, metric, amount, null)) ?? 0;
+        }
         await this.enforceTrialExpiryOrThrow(tenantId);
         const limit = limitOf(await this.getPlanLimits(tenantId), metric);
         const value = await this.counters.consume(tenantId, metric, amount, limit);
@@ -231,7 +234,7 @@ export class PlanLimitService {
     }
 }
 
-function limitOf(limits: PlanLimits | null, metric: string): number | null {
+export function limitOf(limits: PlanLimits | null, metric: string): number | null {
     const value = limits?.[metric];
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

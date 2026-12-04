@@ -1232,6 +1232,8 @@ export interface IExtendedRequest {
     correlationId?: string;
     requestId?: string;
     idempotencyKey?: string;
+    /** Set by PermissionGuard when the request passed a live Keto check (Event Model v5.2 §5.12 `audit.logged`). */
+    liveChecked?: boolean;
 }
 
 // ============================================================================

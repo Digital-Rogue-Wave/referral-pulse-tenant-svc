@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 
 import type { Request } from 'express';
 
-import type { IAuthenticatedUser } from '@app/types';
+import type { IAuthenticatedUser, IExtendedRequest } from '@app/types';
 import { IS_PUBLIC_KEY } from '@app/types';
 
 import { BaseException } from '@common/exceptions/base.exceptions';
@@ -12,7 +12,10 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { AuthorizationService } from './authz/authorization.service';
 import type { ServiceCapability } from './authz/keto-tuples';
 import { LIVE_CHECK_PERMISSIONS, Permission } from './authz/permission-catalog';
-import { PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+
+/** The principals a `@DashboardOnly` route accepts: a dashboard session, or the platform console's break-glass window. */
+const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'break_glass']);
 
 /**
  * Deny-by-default authorization (API Contract §2).
@@ -26,6 +29,8 @@ import { PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from '.
  * - Human principals: `@PlatformAdmin` routes need a platform-console token and a live platform grant;
  *   `@RequirePermission` routes are authorized from the JWT `perms` snapshot, except LIVE_CHECK_PERMISSIONS, which
  *   re-check Keto. A break-glass token (E1 D17) carries a read-only snapshot and passes no live check.
+ * - `@DashboardOnly` routes refuse every principal but a dashboard session or a break-glass window (Failure Model
+ *   §5.3), before any grant is looked at.
  * - The tenant is always the one in the verified token — never a header or a route param.
  */
 @Injectable()
@@ -44,7 +49,8 @@ export class PermissionGuard implements CanActivate {
             return true;
         }
 
-        const user = context.switchToHttp().getRequest<Request>().user as IAuthenticatedUser | undefined;
+        const request = context.switchToHttp().getRequest<Request & IExtendedRequest>();
+        const user = request.user as IAuthenticatedUser | undefined;
         if (!user) {
             throw this.denied('No authenticated principal');
         }
@@ -54,14 +60,22 @@ export class PermissionGuard implements CanActivate {
             );
         }
 
+        if (this.reflector.getAllAndOverride<boolean>(DASHBOARD_ONLY_KEY, targets) && (user.isServiceToken || !CONSOLE_SOURCES.has(user.source))) {
+            this.logger.warn('Dashboard-only route refused', { source: user.source, clientId: user.clientId });
+            throw this.denied('This endpoint is available in the dashboard only');
+        }
+
         const capabilities = this.reflector.getAllAndOverride<ServiceCapability[]>(SERVICE_CAPABILITIES_KEY, targets) ?? [];
         const permissions = this.reflector.getAllAndOverride<Permission[]>(PERMISSIONS_KEY, targets) ?? [];
         if (user.isServiceToken) {
-            return this.authorizeService(user, capabilities, permissions);
+            // Every service authorization is a live Keto check.
+            request.liveChecked = await this.authorizeService(user, capabilities, permissions);
+            return true;
         }
 
         if (this.reflector.getAllAndOverride<boolean>(PLATFORM_ADMIN_KEY, targets)) {
             await this.authorizePlatformAdmin(user);
+            request.liveChecked = true;
             return true;
         }
 
@@ -73,6 +87,7 @@ export class PermissionGuard implements CanActivate {
         for (const permission of permissions) {
             await this.authorizePermission(user, permission);
         }
+        request.liveChecked = permissions.some((permission) => LIVE_CHECK_PERMISSIONS.has(permission));
         return true;
     }
 

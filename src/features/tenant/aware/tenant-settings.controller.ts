@@ -9,10 +9,9 @@ import { TenantSettingsResponse, UpdateTenantSettingsDto } from '@domains/tenant
 import { TenantService } from '../tenant.service';
 
 /**
- * The Owner settings — v5.1's `PATCH /v1/tenant/settings` (E1 decision D8): invitation channel (R-PRT-02),
- * raw-data retention (6–36 months) and the payout verification threshold. JSON through the global
- * validation pipe; `tenant:settings` is Owner-only and live-checked; every change is one audited
- * `tenant.updated`.
+ * The Owner settings — v5.2 API §3.17 `PATCH /v1/tenant/settings`: billing country, legal address, VAT id and
+ * raw-data retention (6–36 months). JSON through the global validation pipe; `tenant:settings` is Owner-only and
+ * live-checked; every change is one audited `tenant.settings_updated` (Event Model §5.11).
  */
 @ApiTags('Tenant settings')
 @ApiBearerAuth()

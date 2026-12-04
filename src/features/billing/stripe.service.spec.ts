@@ -5,6 +5,7 @@ import { BillingPlanEnum } from '@common/enums/billing.enum';
 import { DateService } from '@common/helper/date.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
+import { RedisService } from '@common/redis/redis.service';
 
 import { StripeService } from './stripe.service';
 
@@ -17,14 +18,42 @@ const CONFIG: Record<string, unknown> = {
     stripeConfig: { starterPriceId: 'price_starter', growthPriceId: 'price_growth', scalePriceId: 'price_scale' }
 };
 
+/** The account's default portal configuration, as Stripe returns it (the fields the derivation reads). */
+const DEFAULT_PORTAL = {
+    id: 'bpc_default',
+    updated: 1_800_000_000,
+    is_default: true,
+    default_return_url: null,
+    business_profile: { headline: null, privacy_policy_url: 'https://acme.example/privacy', terms_of_service_url: null },
+    features: {
+        customer_update: { enabled: true, allowed_updates: ['address', 'tax_id'] },
+        invoice_history: { enabled: true },
+        payment_method_update: { enabled: true, payment_method_configuration: null },
+        subscription_cancel: {
+            enabled: true,
+            mode: 'at_period_end',
+            proration_behavior: 'none',
+            cancellation_reason: { enabled: false, options: [] }
+        },
+        subscription_update: {
+            enabled: false,
+            default_allowed_updates: [],
+            products: [],
+            proration_behavior: 'create_prorations',
+            billing_cycle_anchor: null
+        }
+    }
+};
+
 describe('StripeService', () => {
     let context: MockProxy<TenantContextService>;
     let stripe: {
         checkout: { sessions: { create: jest.Mock } };
         subscriptions: { retrieve: jest.Mock; update: jest.Mock; cancel: jest.Mock };
         invoices: { list: jest.Mock };
-        billingPortal: { sessions: { create: jest.Mock } };
+        billingPortal: { sessions: { create: jest.Mock }; configurations: { list: jest.Mock; create: jest.Mock } };
     };
+    let redis: MockProxy<RedisService>;
     let service: StripeService;
 
     beforeEach(() => {
@@ -40,9 +69,17 @@ describe('StripeService', () => {
                 cancel: jest.fn()
             },
             invoices: { list: jest.fn().mockResolvedValue({ data: [], has_more: true }) },
-            billingPortal: { sessions: { create: jest.fn().mockResolvedValue({ url: 'https://billing.stripe.com/p/x' }) } }
+            billingPortal: {
+                sessions: { create: jest.fn().mockResolvedValue({ url: 'https://billing.stripe.com/p/x' }) },
+                configurations: {
+                    list: jest.fn().mockResolvedValue({ data: [DEFAULT_PORTAL] }),
+                    create: jest.fn().mockResolvedValue({ id: 'bpc_offer_1' })
+                }
+            }
         };
-        service = new StripeService(config as never, mock<AppLoggerService>(), mock<DateService>(), context);
+        redis = mock<RedisService>();
+        redis.get.mockResolvedValue(undefined);
+        service = new StripeService(config as never, mock<AppLoggerService>(), mock<DateService>(), context, redis);
         Object.assign(service, { client: stripe });
     });
 
@@ -113,8 +150,69 @@ describe('StripeService', () => {
         expect(page.hasMore).toBe(true);
     });
 
-    it('opens a Customer Portal session that returns to the dashboard', async () => {
-        await expect(service.createPortalSession('cus_1')).resolves.toBe('https://billing.stripe.com/p/x');
-        expect(stripe.billingPortal.sessions.create.mock.calls[0]![0]).toEqual({ customer: 'cus_1', return_url: 'https://app.example/billing' });
+    describe('the Customer Portal (US1.8.2)', () => {
+        const OFFER = {
+            prices: [
+                { plan: 'Growth', product: 'prod_growth', price: 'price_growth' },
+                { plan: 'Scale', product: 'prod_scale', price: 'price_scale' }
+            ],
+            headline: 'Starter is below what you use now: seats'
+        };
+
+        it('opens a session on the default configuration narrowed to the offered plans, returning to the dashboard', async () => {
+            await expect(service.createPortalSession('cus_1', OFFER)).resolves.toBe('https://billing.stripe.com/p/x');
+
+            const params = stripe.billingPortal.configurations.create.mock.calls[0]![0];
+            expect(params.features.subscription_update).toEqual({
+                enabled: true,
+                default_allowed_updates: ['price'],
+                products: [
+                    { product: 'prod_growth', prices: ['price_growth'] },
+                    { product: 'prod_scale', prices: ['price_scale'] }
+                ],
+                proration_behavior: 'create_prorations'
+            });
+            expect(params.business_profile).toEqual({ headline: OFFER.headline, privacy_policy_url: 'https://acme.example/privacy' });
+            // Everything else is the account's own default, as set in Stripe's dashboard.
+            expect(params.features.subscription_cancel).toEqual({
+                enabled: true,
+                mode: 'at_period_end',
+                proration_behavior: 'none',
+                cancellation_reason: { enabled: false, options: [] }
+            });
+            expect(params.features.payment_method_update).toEqual({ enabled: true });
+            expect(params.features.invoice_history).toEqual({ enabled: true });
+            expect(stripe.billingPortal.sessions.create.mock.calls[0]![0]).toEqual({
+                customer: 'cus_1',
+                return_url: 'https://app.example/billing',
+                configuration: 'bpc_offer_1'
+            });
+        });
+
+        it('reuses the configuration of an offer already seen', async () => {
+            redis.get.mockResolvedValue('bpc_cached');
+
+            await service.createPortalSession('cus_1', OFFER);
+
+            expect(stripe.billingPortal.configurations.create).not.toHaveBeenCalled();
+            expect(stripe.billingPortal.sessions.create.mock.calls[0]![0]).toMatchObject({ configuration: 'bpc_cached' });
+        });
+
+        it('turns plan switching off when no plan fits, and keeps the rest of the portal', async () => {
+            await service.createPortalSession('cus_1', { prices: [], headline: 'Plans below what you use now are not offered' });
+
+            expect(stripe.billingPortal.configurations.create.mock.calls[0]![0].features.subscription_update).toMatchObject({
+                enabled: false,
+                default_allowed_updates: [],
+                products: []
+            });
+        });
+
+        it('answers 503 when the Stripe account has no default portal configuration', async () => {
+            stripe.billingPortal.configurations.list.mockResolvedValue({ data: [] });
+
+            await expect(service.createPortalSession('cus_1', OFFER)).rejects.toMatchObject({ status: 503 });
+            expect(stripe.billingPortal.sessions.create).not.toHaveBeenCalled();
+        });
     });
 });

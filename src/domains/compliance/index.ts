@@ -228,8 +228,7 @@ export const ComplianceEvents = {
     CONSENT_RECORDED: 'consent.recorded',
     // v5.1 renamed `dsr.requested` everywhere, with no alias period (US1.2.4 F5)
     DSR_REQUESTED: 'data_subject_request.requested',
-    ERASURE_COMPLETED: 'erasure.completed',
-    AUDIT_LOGGED: 'audit.logged'
+    ERASURE_COMPLETED: 'erasure.completed'
 } as const;
 
 /**
@@ -294,29 +293,6 @@ export class ErasureCompletedEvent extends BaseDomainEvent {
             subjectExternalId: string | null;
             completedAt: Date;
             receipts: ErasureReceiptSummary[];
-        }
-    ) {
-        super();
-    }
-}
-
-/**
- * R-CPL-02's last step: "erasure.completed — audit.logged with per-service receipts; subject informed".
- * Published only for a compliance record, not for every operator action: every published event already
- * becomes an `audit_log` row (`AuditLogWriter`), so a per-row event would be a firehose and would audit
- * itself. This one announces that the compliance record exists and where to read it.
- */
-export class ComplianceAuditLoggedEvent extends BaseDomainEvent {
-    readonly eventType = ComplianceEvents.AUDIT_LOGGED;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly payload: {
-            action: string;
-            subjectEmailHash: string | null;
-            receiptCount: number;
-            recordUrl: string;
         }
     ) {
         super();

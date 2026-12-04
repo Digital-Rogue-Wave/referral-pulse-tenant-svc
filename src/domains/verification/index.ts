@@ -24,12 +24,30 @@ export class CompanyVerificationSummary {
     reviewedAt!: string | null;
 }
 
+/** The Owner's next step for each status (v5.2 API §3.17 `GET /v1/verification`: "status, reviewer notes, next step"). */
+export enum VerificationNextStep {
+    START_VERIFICATION = 'start_verification',
+    WAIT_FOR_REVIEW = 'wait_for_review',
+    RESUBMIT = 'resubmit',
+    NONE = 'none'
+}
+
+export const NEXT_STEP_BY_STATUS: Readonly<Record<VerificationStatus, VerificationNextStep>> = {
+    [VerificationStatus.UNVERIFIED]: VerificationNextStep.START_VERIFICATION,
+    [VerificationStatus.PENDING_REVIEW]: VerificationNextStep.WAIT_FOR_REVIEW,
+    [VerificationStatus.REJECTED]: VerificationNextStep.RESUBMIT,
+    [VerificationStatus.VERIFIED]: VerificationNextStep.NONE
+};
+
 export class CompanyVerificationResponse {
     @ApiProperty({ enum: VerificationStatus, description: "The tenant's verification status" })
     status!: string;
 
     @ApiPropertyOptional({ type: CompanyVerificationSummary, nullable: true, description: 'The latest company verification, if any' })
     verification!: CompanyVerificationSummary | null;
+
+    @ApiProperty({ enum: VerificationNextStep, description: "What the Owner does next (API §3.17 'next step')" })
+    nextStep!: VerificationNextStep;
 }
 
 /** `POST /v1/verification`: where the Owner completes the provider's check. The status moves only on the provider's callback. */

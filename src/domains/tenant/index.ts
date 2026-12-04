@@ -1,5 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsDateString, IsEmail, IsInt, Min, Max, IsNotEmpty, MaxLength, IsISO31661Alpha2 } from 'class-validator';
+import {
+    IsString,
+    IsOptional,
+    IsDateString,
+    IsEmail,
+    IsInt,
+    Min,
+    Max,
+    IsNotEmpty,
+    MaxLength,
+    IsISO31661Alpha2,
+    ValidateIf,
+    ValidateNested
+} from 'class-validator';
+import { Type } from 'class-transformer';
 
 import { BaseResponseMapper } from '@common/helper';
 import { InvitationResponse } from '@domains/invitation';
@@ -74,31 +88,90 @@ export class UpdateTenantDto {
     @IsString()
     customDomain?: string;
 
-    @ApiPropertyOptional({ description: 'ISO 3166-1 alpha-2 billing country — the input to the invitation-channel default' })
+    // The Owner settings (billing country, legal address, VAT id, retention) live on PATCH /v1/tenant/settings
+    // (v5.2 API §3.17); sent here they are refused as unknown fields.
+}
+
+/** The tenant's legal address (v5.2 DB Model §3 `tenants.legal_address`), as printed on its invoices. */
+export class LegalAddressDto {
+    @ApiProperty({ maxLength: 200 })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(200)
+    line1!: string;
+
+    @ApiPropertyOptional({ maxLength: 200 })
+    @IsOptional()
+    @IsString()
+    @MaxLength(200)
+    line2?: string;
+
+    @ApiProperty({ maxLength: 20 })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(20)
+    postalCode!: string;
+
+    @ApiProperty({ maxLength: 100 })
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(100)
+    city!: string;
+
+    @ApiPropertyOptional({ maxLength: 100 })
+    @IsOptional()
+    @IsString()
+    @MaxLength(100)
+    region?: string;
+
+    @ApiProperty({ description: 'ISO 3166-1 alpha-2', example: 'DE' })
+    @IsISO31661Alpha2()
+    country!: string;
+}
+
+/**
+ * `PATCH /v1/tenant/settings` (v5.2 API §3.17): billing country, legal address, VAT id and raw-data retention, in
+ * JSON through the global validation pipe. Every field is optional; legal address and VAT id can be cleared with
+ * null. A whole number of months outside 6–36 is answered 422 by the service (AC-US1.7.3-2), not 400 here.
+ */
+export class UpdateTenantSettingsDto {
+    @ApiPropertyOptional({ description: 'ISO 3166-1 alpha-2; selects the lawful-contact notice wording and the payout tax rules' })
     @IsOptional()
     @IsISO31661Alpha2()
     billingCountry?: string;
 
-    // The Owner settings (retention, verification threshold) moved to
-    // PATCH /v1/tenant/settings (E1 decision D8); sent here they are refused as unknown fields.
-}
+    @ApiPropertyOptional({ type: LegalAddressDto, nullable: true })
+    @IsOptional()
+    @ValidateIf((_dto, value) => value !== null)
+    @ValidateNested()
+    @Type(() => LegalAddressDto)
+    legalAddress?: LegalAddressDto | null;
 
-/**
- * `PATCH /v1/tenant/settings` (v5.1 API surface; E1 decision D8): the Owner settings, in JSON, through the
- * global validation pipe. Every field is optional. There is no invitation setting (v5.2 R-PRT-02, Appendix A #79),
- * and the payout verification threshold is a Program setting in campaign-service (v5.2 API §3.1).
- */
-export class UpdateTenantSettingsDto {
+    @ApiPropertyOptional({ type: String, nullable: true, maxLength: 32 })
+    @IsOptional()
+    @ValidateIf((_dto, value) => value !== null)
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(32)
+    vatId?: string | null;
+
     @ApiPropertyOptional({ minimum: 6, maximum: 36, description: 'Raw-data retention window in months (API §8.3)' })
     @IsOptional()
     @IsInt()
-    @Min(6)
-    @Max(36)
     retentionMonths?: number;
 }
 
-/** `GET /v1/tenant/settings`: the Owner settings that apply. */
+/** `GET` and `PATCH /v1/tenant/settings`: the settings the Owner changes there. */
 export class TenantSettingsResponse {
+    @ApiProperty({ description: 'ISO 3166-1 alpha-2' })
+    billingCountry!: string;
+
+    @ApiProperty({ type: LegalAddressDto, nullable: true })
+    legalAddress!: LegalAddressDto | null;
+
+    @ApiProperty({ type: String, nullable: true })
+    vatId!: string | null;
+
     @ApiProperty({ minimum: 6, maximum: 36 })
     retentionMonths!: number;
 }
