@@ -62,6 +62,7 @@ export async function createSuspendedTenant(id: string): Promise<void> {
             name: `BDD Suspended Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'suspended',
             paymentStatus: 'active'
         }
@@ -90,6 +91,7 @@ export async function createLockedTenant(id: string): Promise<void> {
             name: `BDD Locked Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'locked',
             paymentStatus: 'active',
             lockedAt: now,
@@ -113,6 +115,7 @@ export async function createActiveTenant(id: string): Promise<void> {
             name: `BDD Active Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'active',
             paymentStatus: 'active'
         }

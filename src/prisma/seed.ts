@@ -216,6 +216,7 @@ async function seedTestTenant() {
             name: 'Test Tenant (dev)',
             slug: 'test-tenant-dev',
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'active',
             paymentStatus: 'active'
         }
@@ -255,6 +256,7 @@ async function seedDefaultTenant() {
             name: 'Default Tenant (dev)',
             slug: 'default-tenant',
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'active',
             paymentStatus: 'active'
         }

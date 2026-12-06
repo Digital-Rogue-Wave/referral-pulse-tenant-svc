@@ -44,8 +44,7 @@ describe('TrialLifecycleService', () => {
         prisma.tenant.findMany.mockResolvedValue([
             { id: 't3', trialEndsAt: inDays(2.5) },
             { id: 't1', trialEndsAt: inDays(0.5) },
-            { id: 't7', trialEndsAt: inDays(6.5) },
-            { id: 'tn', trialEndsAt: null }
+            { id: 't7', trialEndsAt: inDays(6.5) }
         ]);
 
         await service.runDailyLifecycle(NOW);
@@ -59,14 +58,24 @@ describe('TrialLifecycleService', () => {
         expect(events.emitAfterCommit).not.toHaveBeenCalled();
     });
 
-    it('drops an expired trial to the Free plan and announces the expiry in one transaction', async () => {
+    it('drops an expired trial to the Free plan, marks it trial_locked and announces the expiry in one transaction', async () => {
         prisma.tenant.findMany.mockResolvedValue([{ id: 't1', trialEndsAt: inDays(-1) }]);
 
         await service.runDailyLifecycle(NOW);
 
         expect(prisma.billing.update.mock.calls[0]![0].data).toMatchObject({ plan: 'Free', status: 'none', stripeSubscriptionId: null });
-        expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { trialEndsAt: null } });
+        expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { planState: 'trial_locked' } });
         expect(emitted()).toEqual(['subscription.changed', 'trial.expired']);
+    });
+
+    it('sweeps only active tenants whose trial is not already locked (v5.3: trial_ends_at stays set)', async () => {
+        prisma.tenant.findMany.mockResolvedValue([]);
+
+        await service.runDailyLifecycle(NOW);
+
+        expect(prisma.tenant.findMany).toHaveBeenCalledWith({
+            where: { status: 'active', planState: { not: 'trial_locked' }, deletedAt: null }
+        });
     });
 
     it('leaves a tenant alone when it already pays or is invoiced manually', async () => {

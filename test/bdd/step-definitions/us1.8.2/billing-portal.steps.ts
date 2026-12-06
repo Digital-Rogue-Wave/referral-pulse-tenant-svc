@@ -112,10 +112,12 @@ Then(
     }
 );
 
+// v5.3 DB Model §3 `tenants.card_on_file_at` is when the card was added (from the Stripe webhook), not card data.
 Then('no table of tenant-service has a card data column', async function () {
     const columns = await fixturesPrisma.$queryRaw<{ column: string }[]>`
         SELECT table_name || '.' || column_name AS column FROM information_schema.columns
-        WHERE table_schema = 'public' AND column_name ~* '(card|cvc|cvv|last4|exp_month|exp_year|payment_method)'`;
+        WHERE table_schema = 'public' AND column_name ~* '(card|cvc|cvv|last4|exp_month|exp_year|payment_method)'
+            AND (table_name, column_name) <> ('tenants', 'card_on_file_at')`;
     assert.deepStrictEqual(columns, []);
 });
 

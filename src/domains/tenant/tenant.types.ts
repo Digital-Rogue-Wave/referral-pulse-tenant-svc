@@ -9,3 +9,10 @@ export enum TenantStatus {
     LOCKED = 'locked',
     CLOSED = 'closed'
 }
+
+/** v5.3 DB Model §3 `tenants.plan_state` (Product Spec R-ACT-09/10). */
+export enum PlanState {
+    OK = 'ok',
+    TRIAL_LOCKED = 'trial_locked',
+    CAP_REACHED = 'cap_reached'
+}

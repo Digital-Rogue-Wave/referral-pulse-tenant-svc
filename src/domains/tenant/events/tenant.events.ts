@@ -20,7 +20,7 @@ export class TenantCreatedEvent extends BaseDomainEvent {
         /** Residency and raw-data retention (API §8.3) — services holding event data apply them. */
         public readonly residency?: { dataRegion: string; retentionMonths: number },
         /** v5.2 Event Model §5.11: the plan and billing country on the tenant row. */
-        public readonly account?: { plan: string; billingCountry: string }
+        public readonly account?: { plan: string; billingCountry: string | null }
     ) {
         super();
     }
@@ -51,7 +51,7 @@ export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
         public readonly aggregateId: string,
         public readonly tenantId: string,
         public readonly changes: Record<string, { from: unknown; to: unknown }>,
-        public readonly snapshot: { billingCountry: string; retentionMonths: number },
+        public readonly snapshot: { billingCountry: string | null; retentionMonths: number },
         public readonly userId?: string
     ) {
         super();

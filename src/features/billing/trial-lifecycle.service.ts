@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import type { Tenant, Billing } from '@prisma-gen/generated/client';
-import { TenantStatus } from '@domains/tenant/tenant.types';
+import { PlanState, TenantStatus } from '@domains/tenant/tenant.types';
 import { BillingPlanEnum, LIVE_SUBSCRIPTION_STATUSES, SubscriptionStatusEnum } from '@common/enums/billing.enum';
 
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
@@ -30,15 +30,13 @@ export class TrialLifecycleService {
         const tenants = await this.prisma.tenant.findMany({
             where: {
                 status: TenantStatus.ACTIVE,
+                // v5.3: an expired trial is kept as `trial_locked`, not by clearing trial_ends_at (now NOT NULL).
+                planState: { not: PlanState.TRIAL_LOCKED },
                 deletedAt: null
             }
         });
 
         for (const tenant of tenants) {
-            if (!tenant.trialEndsAt) {
-                continue;
-            }
-
             const trialEndsAt = tenant.trialEndsAt;
             const msRemaining = trialEndsAt.getTime() - now.getTime();
 
@@ -94,7 +92,7 @@ export class TrialLifecycleService {
         const resetBilling = billing.plan !== BillingPlanEnum.FREE || billing.status !== SubscriptionStatusEnum.NONE;
         const oldTrialEndsAt = tenant.trialEndsAt;
         // Under the tenant, like every key of tenant data (US1.3.7 AC3): tenant:{tenant_id}:dedup:trial-expired-{day}.
-        const dedupKey = `${tenantId}:dedup:trial-expired-${(oldTrialEndsAt ?? now).toISOString().slice(0, 10)}`;
+        const dedupKey = `${tenantId}:dedup:trial-expired-${oldTrialEndsAt.toISOString().slice(0, 10)}`;
         const announce = await this.redis.setNx(dedupKey, '1', TrialLifecycleService.DEDUP_TTL_SECONDS);
 
         // The billing reset, the trial end and their events commit together.
@@ -126,11 +124,11 @@ export class TrialLifecycleService {
                     )
                 );
             }
-            await tx.tenant.update({ where: { id: tenantId }, data: { trialEndsAt: null } });
+            await tx.tenant.update({ where: { id: tenantId }, data: { planState: PlanState.TRIAL_LOCKED } });
             if (announce) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.TRIAL_EXPIRED,
-                    new TrialExpiredEvent(tenantId, tenantId, (oldTrialEndsAt ?? now).toISOString(), now.toISOString())
+                    new TrialExpiredEvent(tenantId, tenantId, oldTrialEndsAt.toISOString(), now.toISOString())
                 );
             }
         });
