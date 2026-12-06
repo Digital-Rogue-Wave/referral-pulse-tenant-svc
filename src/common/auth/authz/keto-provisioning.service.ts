@@ -4,7 +4,7 @@ import { RoleEnum } from '@common/enums/role.enum';
 
 import { KetoRelationTuple, KetoService, KetoTuplePatch } from '../keto.service';
 import { KETO_MEMBER_RELATION, KETO_ROLE_NAMESPACE, membershipTuple, roleObject, tenantGrantTuples, userSubject } from './keto-tuples';
-import { PERMISSION_CATALOG, PermissionNamespace, RETIRED_NAMESPACES } from './permission-catalog';
+import { PERMISSION_CATALOG, PermissionNamespace, RETIRED_NAMESPACES, RETIRED_RELATIONS } from './permission-catalog';
 
 const ALL_ROLES = Object.values(RoleEnum);
 
@@ -35,13 +35,17 @@ export class KetoProvisioningService {
     }
 
     /**
-     * Deletes every tuple of the namespaces v5.1 retired, for all tenants at once (one Keto call each).
+     * Deletes every tuple of the namespaces and relations the catalogue retired, for all tenants at once (one Keto call
+     * each): role grants and service grants alike.
      * A namespace already removed from Keto's configuration has no reachable tuples left, so its error is
      * skipped rather than failing the re-provisioning.
      */
     async retireNamespaces(): Promise<void> {
         for (const namespace of RETIRED_NAMESPACES) {
             await this.keto.deleteTuples({ namespace }).catch(() => undefined);
+        }
+        for (const { namespace, relation } of RETIRED_RELATIONS) {
+            await this.keto.deleteTuples({ namespace, relation });
         }
     }
 

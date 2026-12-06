@@ -24,7 +24,7 @@ const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'break_glass'
  *   exposes neither.
  * - Service (client-credentials) principals pass a route marked `@AllowServices` with a live Keto grant for
  *   one of the listed capabilities, or a route's own permission when Keto holds that narrow relation for the
- *   service on the tenant it acts for (API §2 "payouts:tenant_acme#confirm@service:payout-worker"; E1 D18).
+ *   service on the tenant it acts for (API §2 "variants:tenant_acme#write@service:ai-optimizer"; E1 D18).
  *   Humans never pass a route that only lists service capabilities.
  * - Human principals: `@PlatformAdmin` routes need a platform-console token and a live platform grant;
  *   `@RequirePermission` routes are authorized from the JWT `perms` snapshot, except LIVE_CHECK_PERMISSIONS, which

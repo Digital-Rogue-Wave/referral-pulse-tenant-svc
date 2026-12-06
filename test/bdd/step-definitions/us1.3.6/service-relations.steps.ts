@@ -102,13 +102,13 @@ Given('a fresh tenant, and the client-credentials token of {string}', async func
     scene = { tenantId, clientId, token: makeServiceToken(clientId), variantId: ulid(), operatorId: ulid() };
 });
 
-Given('Keto holds for service:payout-worker only the tenant_status.read capability and payouts:confirm on that tenant', function () {
+Given('Keto holds for service:ai-optimizer only the tenant_status.read capability and variants:write on that tenant', function () {
     setKetoTuples(subject(), ServiceCapability.TENANT_STATUS_READ, ['services:call']);
-    addKetoTuples(subject(), theScene().tenantId, ['payouts:confirm']);
+    addKetoTuples(subject(), theScene().tenantId, ['variants:write']);
 });
 
-Given('Keto holds for service:payout-worker only payouts:confirm on that tenant', function () {
-    setKetoTuples(subject(), theScene().tenantId, ['payouts:confirm']);
+Given('Keto holds for service:ai-optimizer only variants:write on that tenant', function () {
+    setKetoTuples(subject(), theScene().tenantId, ['variants:write']);
 });
 
 When(/^the service reads the tenant's (status|entitlements)$/, async function (this: BddWorldInterface, what: string) {
@@ -125,12 +125,12 @@ When("the service lists the tenant's users", async function (this: BddWorldInter
         .set('x-tenant-id', theScene().tenantId);
 });
 
-When('tenant-service checks payouts:confirm for service:payout-worker on the tenant twice', async function (this: BddWorldInterface) {
+When('tenant-service checks variants:write for service:ai-optimizer on the tenant twice', async function (this: BddWorldInterface) {
     checksBefore = ketoChecksFor(subject()).length;
     const authorization = getTestApp().get(AuthorizationService);
     const answers = [
-        await authorization.serviceHasPermission('payout-worker', theScene().tenantId, 'payouts:confirm'),
-        await authorization.serviceHasPermission('payout-worker', theScene().tenantId, 'payouts:confirm')
+        await authorization.serviceHasPermission('ai-optimizer', theScene().tenantId, 'variants:write'),
+        await authorization.serviceHasPermission('ai-optimizer', theScene().tenantId, 'variants:write')
     ];
     (this as unknown as { answers: boolean[] }).answers = answers;
 });
@@ -177,7 +177,7 @@ Then('Keto answered both checks itself, allowed', function (this: BddWorldInterf
     const asked = ketoChecksFor(subject()).slice(checksBefore);
     assert.deepStrictEqual(
         asked.map(({ namespace, object, relation }) => `${namespace}:${object}#${relation}`),
-        [`payouts:${theScene().tenantId}#confirm`, `payouts:${theScene().tenantId}#confirm`]
+        [`variants:${theScene().tenantId}#write`, `variants:${theScene().tenantId}#write`]
     );
 });
 

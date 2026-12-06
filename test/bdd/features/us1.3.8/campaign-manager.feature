@@ -1,9 +1,9 @@
 @campaign-manager
 Feature: The Campaign Manager runs the program but holds no money-reversing, terminal or account-level permission (US1.3.8)
   As a Campaign Manager (operator)
-  I hold campaigns:read/write/activate/pause/complete, variants, segments, participants:read/write/block/review,
-  referrals:read/reject, rewards:read/approve/reject, payouts:read/write/confirm, analytics:read/query and webhooks:read —
-  but not clawback, ban, Connections, API keys, users or billing
+  I hold campaigns:read/write/activate/pause/complete, variants, segments, participants:read/write/block/review/ban,
+  referrals:read/reject, rewards:read/approve/reject, payouts:read/write/cancel, analytics:read/query and webhooks:read —
+  but not clawback, Connections, API keys, users or billing (v5.3 #114: no payouts:confirm; ban and cancel added)
 
   tenant-service owns the operator's grants (v5.2 Product Spec §4 Permission Catalogue), the internal JWT and the live
   Keto checks; reward-service (payouts, clawback), ai-service (dismiss, ban) and notification-service (webhooks) own the
@@ -15,7 +15,7 @@ Feature: The Campaign Manager runs the program but holds no money-reversing, ter
 
 @us-1.3.8
 @ac-us-1.3.8-1
-  Scenario: The Campaign Manager can create and confirm a payout batch, query analytics and read webhooks
+  Scenario: The Campaign Manager can build and cancel a payout batch, ban a participant, query analytics and read webhooks
     Given a Campaign Manager of a fresh tenant has signed in, Keto holding the operator role's tuples for them
     Then the Campaign Manager's internal JWT carries exactly these permissions
       | permission          |
@@ -33,6 +33,7 @@ Feature: The Campaign Manager runs the program but holds no money-reversing, ter
       | participants:write  |
       | participants:block  |
       | participants:review |
+      | participants:ban    |
       | referrals:read      |
       | referrals:reject    |
       | rewards:read        |
@@ -40,20 +41,19 @@ Feature: The Campaign Manager runs the program but holds no money-reversing, ter
       | rewards:reject      |
       | payouts:read        |
       | payouts:write       |
-      | payouts:confirm     |
+      | payouts:cancel      |
       | analytics:read      |
       | analytics:query     |
       | webhooks:read       |
-    And Keto, asked live, allows the Campaign Manager payouts:write and payouts:confirm
+    And Keto, asked live, allows the Campaign Manager payouts:write, payouts:cancel and participants:ban
 
 @us-1.3.8
 @ac-us-1.3.8-2
-  Scenario: Clawback, ban, API keys, users and the tenant's settings and billing are refused
+  Scenario: Clawback, API keys, users and the tenant's settings and billing are refused
     Given a Campaign Manager of a fresh tenant has signed in, Keto holding the operator role's tuples for them
     Then the Campaign Manager is refused each of these, in the JWT and live in Keto
       | permission       |
       | rewards:clawback |
-      | participants:ban |
       | api_keys:manage  |
       | users:read       |
       | users:manage     |

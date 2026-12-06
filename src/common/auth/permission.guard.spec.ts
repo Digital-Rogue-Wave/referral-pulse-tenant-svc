@@ -112,19 +112,19 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
             expect(authorization.serviceHas).toHaveBeenCalledWith('workflow-svc', ServiceCapability.USAGE_WRITE);
         });
 
-        /** API §2: "payouts:tenant_acme#confirm@service:payout-worker" — a narrow relation on the tenant it acts for (E1 D18). */
+        /** API §2: "variants:tenant_acme#write@service:ai-optimizer" — a narrow relation on the tenant it acts for (E1 D18). */
         it("then a route's own permission admits it when Keto holds that relation for the service on its tenant", async () => {
-            const worker: IAuthenticatedUser = { ...service, tenantId: 'tenant-1', clientId: 'payout-worker' };
+            const worker: IAuthenticatedUser = { ...service, tenantId: 'tenant-1', clientId: 'ai-optimizer' };
             authorization.serviceHasPermission.mockResolvedValue(true);
-            expect(await run(worker, { [PERMISSIONS_KEY]: ['payouts:confirm'] })).toBe(true);
-            expect(authorization.serviceHasPermission).toHaveBeenCalledWith('payout-worker', 'tenant-1', 'payouts:confirm');
+            expect(await run(worker, { [PERMISSIONS_KEY]: ['variants:write'] })).toBe(true);
+            expect(authorization.serviceHasPermission).toHaveBeenCalledWith('ai-optimizer', 'tenant-1', 'variants:write');
             authorization.serviceHasPermission.mockResolvedValue(false);
-            expectDenied(await run(worker, { [PERMISSIONS_KEY]: ['payouts:confirm'] }));
+            expectDenied(await run(worker, { [PERMISSIONS_KEY]: ['variants:write'] }));
         });
 
         it('then a service that names no tenant cannot use a tenant relation', async () => {
             authorization.serviceHasPermission.mockResolvedValue(true);
-            expectDenied(await run(service, { [PERMISSIONS_KEY]: ['payouts:confirm'] }));
+            expectDenied(await run(service, { [PERMISSIONS_KEY]: ['variants:write'] }));
         });
 
         it('then it is refused when Keto has no grant for its client', async () => {

@@ -40,7 +40,6 @@ Feature: The Support Agent's only writes are three live-checked, reason-mandator
       | rewards:reject     |
       | rewards:clawback   |
       | payouts:write      |
-      | payouts:confirm    |
       | payouts:cancel     |
       | participants:block |
       | participants:ban   |

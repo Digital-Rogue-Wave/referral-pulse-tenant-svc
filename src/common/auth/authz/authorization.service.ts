@@ -57,7 +57,7 @@ export class AuthorizationService {
     }
 
     /**
-     * A narrow service relation on one tenant (API Contract §2 "payouts:tenant_acme#confirm@service:payout-worker"):
+     * A narrow service relation on one tenant (API Contract §2 "variants:tenant_acme#write@service:ai-optimizer"):
      * the service may perform this permission for this tenant only. Always live.
      */
     async serviceHasPermission(clientId: string, tenantId: string, permission: Permission): Promise<boolean> {

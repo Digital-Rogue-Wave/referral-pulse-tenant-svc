@@ -19,7 +19,7 @@ export const PERMISSION_CATALOG = {
     participants: ['read', 'write', 'block', 'review', 'ban', 'note'],
     referrals: ['read', 'reject'],
     rewards: ['read', 'approve', 'reject', 'clawback', 'adjust', 'resend_email'],
-    payouts: ['read', 'write', 'confirm', 'cancel'],
+    payouts: ['read', 'write', 'cancel'],
     analytics: ['read', 'query'],
     webhooks: ['read', 'write', 'delete'],
     // Also gates Connections and the widget signing secret (v5.2 §4).
@@ -36,6 +36,12 @@ export const PERMISSION_CATALOG = {
  * which deletes their tuples before the namespaces leave the Keto configuration.
  */
 export const RETIRED_NAMESPACES = ['referrers', 'dsr', 'connections', 'tenants', 'billing', 'audit'] as const;
+
+/**
+ * Relations the current catalogue retired inside a namespace it keeps: v5.3 (#114) removed `payouts:confirm` — batches
+ * are sent by the batch worker with no confirmation — together with its `service:payout-worker` grant.
+ */
+export const RETIRED_RELATIONS = [{ namespace: 'payouts', relation: 'confirm' }] as const;
 
 export type PermissionNamespace = keyof typeof PERMISSION_CATALOG;
 export type Permission = {
@@ -68,6 +74,7 @@ export const ROLE_GRANTS: Readonly<Record<RoleEnum, readonly Permission[]>> = {
         'participants:write',
         'participants:block',
         'participants:review',
+        'participants:ban',
         'referrals:read',
         'referrals:reject',
         'rewards:read',
@@ -75,7 +82,7 @@ export const ROLE_GRANTS: Readonly<Record<RoleEnum, readonly Permission[]>> = {
         'rewards:reject',
         'payouts:read',
         'payouts:write',
-        'payouts:confirm',
+        'payouts:cancel',
         'analytics:read',
         'analytics:query',
         'webhooks:read'
@@ -108,7 +115,6 @@ export const LIVE_CHECK_PERMISSIONS: ReadonlySet<Permission> = new Set<Permissio
     'rewards:adjust',
     'rewards:resend_email',
     'payouts:write',
-    'payouts:confirm',
     'payouts:cancel',
     // API keys, Connections and the widget signing secret.
     'api_keys:manage',
