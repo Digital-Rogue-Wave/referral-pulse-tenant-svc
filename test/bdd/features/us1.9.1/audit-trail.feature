@@ -26,11 +26,11 @@ Feature: Every sensitive action writes an append-only audit record (US1.9.1)
     When campaign-service sends that company an audit.logged record of "program.updated"
     Then that company's "program.updated" audit row is by "service:campaign-service"
     Given a tenant with an Owner, and two Super Admins on the platform console
-    When the first Super Admin asks for break-glass access to the tenant because "incident INC-7: audit check"
-    Then the response status should be 201
-    And the tenant's audit log holds, with the reason "incident INC-7: audit check"
-      | action                | actor  |
-      | break_glass.requested | first  |
+    When the first Super Admin calls GET "/api/v1/users" on the tenant
+    Then the response status should be 200
+    And the tenant's audit log holds
+      | action           | actor | method | uri           |
+      | super_admin.read | first | GET    | /api/v1/users |
 
 @us-1.9.1
 @ac-us-1.9.1-2

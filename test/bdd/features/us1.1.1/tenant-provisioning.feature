@@ -51,7 +51,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
 @extension
   Scenario: A tenant without a billing country is refused and nothing is created
     Given I am signed in as a Super Admin
-    When I send a POST request to "/api/v1/admin/tenants" with body:
+    When I send a POST request to "/api/platform/v1/tenants" with body:
       """
       { "name": "Acme No Country", "owner_email": "owner-nocountry@acme.com" }
       """
@@ -82,7 +82,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
 @extension
   Scenario: An invalid owner email is refused
     Given I am signed in as a Super Admin
-    When I send a POST request to "/api/v1/admin/tenants" with body:
+    When I send a POST request to "/api/platform/v1/tenants" with body:
       """
       { "name": "Acme Invalid", "owner_email": "not-an-email", "billing_country": "DE" }
       """
@@ -105,5 +105,5 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
   @public-endpoint
 @extension
   Scenario: Creating a tenant requires authentication
-    When I send a POST request to "/api/v1/admin/tenants" without any token
+    When I send a POST request to "/api/platform/v1/tenants" without any token
     Then the response status should be 401

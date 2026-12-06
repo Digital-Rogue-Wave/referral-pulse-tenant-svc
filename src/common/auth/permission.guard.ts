@@ -14,8 +14,8 @@ import type { ServiceCapability } from './authz/keto-tuples';
 import { LIVE_CHECK_PERMISSIONS, Permission } from './authz/permission-catalog';
 import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
 
-/** The principals a `@DashboardOnly` route accepts: a dashboard session, or the platform console's break-glass window. */
-const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'break_glass']);
+/** The principals a `@DashboardOnly` route accepts: a dashboard session, or a Super Admin in the platform console. */
+const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'super_admin']);
 
 /**
  * Deny-by-default authorization (API Contract §2).
@@ -28,8 +28,9 @@ const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'break_glass'
  *   Humans never pass a route that only lists service capabilities.
  * - Human principals: `@PlatformAdmin` routes need a platform-console token and a live platform grant;
  *   `@RequirePermission` routes are authorized from the JWT `perms` snapshot, except LIVE_CHECK_PERMISSIONS, which
- *   re-check Keto. A break-glass token (E1 D17) carries a read-only snapshot and passes no live check.
- * - `@DashboardOnly` routes refuse every principal but a dashboard session or a break-glass window (Failure Model
+ *   re-check Keto. A Super Admin token (v5.3 API §3.17) carries every permission and passes the live checks: it is
+ *   issued only after a live check of the platform admin grant, never authorized by tenant Keto tuples.
+ * - `@DashboardOnly` routes refuse every principal but a dashboard session or a Super Admin (Failure Model
  *   §5.3), before any grant is looked at.
  * - The tenant is always the one in the verified token — never a header or a route param.
  */
@@ -124,17 +125,19 @@ export class PermissionGuard implements CanActivate {
     }
 
     /**
-     * A break-glass principal (E1 D17) has a tenant and a read-only `perms` snapshot but no user: it is not a tenant
-     * subject, so it passes only snapshot permissions and never a live-checked one.
+     * A Super Admin principal (v5.3 API §3.17) has a tenant and every permission but no user: it is not a tenant Keto
+     * subject. The gateway issued it only after a live check of the platform admin grant, so it passes the live-checked
+     * permissions too ("permanent full access", R-ACT-02) — from its token, like every other one.
      */
     private async authorizePermission(user: IAuthenticatedUser, permission: Permission): Promise<void> {
-        const isBreakGlass = user.source === 'break_glass';
-        if (!user.tenantId || (!user.userId && !isBreakGlass)) {
+        const isSuperAdmin = user.source === 'super_admin';
+        if (!user.tenantId || (!user.userId && !isSuperAdmin)) {
             throw this.denied(`Missing permission: ${permission}`);
         }
-        const allowed = LIVE_CHECK_PERMISSIONS.has(permission)
-            ? !isBreakGlass && (await this.authorization.userHas(user.userId, user.tenantId, permission))
-            : (user.perms ?? []).includes(permission);
+        const allowed =
+            LIVE_CHECK_PERMISSIONS.has(permission) && !isSuperAdmin
+                ? await this.authorization.userHas(user.userId, user.tenantId, permission)
+                : (user.perms ?? []).includes(permission);
         if (!allowed) {
             this.logger.warn('Permission denied', { userId: user.userId, tenantId: user.tenantId, permission });
             throw this.denied(`Missing permission: ${permission}`);

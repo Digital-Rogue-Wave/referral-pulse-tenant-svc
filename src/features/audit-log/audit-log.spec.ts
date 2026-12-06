@@ -183,7 +183,7 @@ describe('AuditLogWriter', () => {
         });
     });
 
-    it('announces a break-glass grant even without a live check, and never a plain row', async () => {
+    it('announces every Super Admin access even without a live check, and never a plain row', async () => {
         const row = (action: string): Prisma.AuditLogCreateManyInput => ({
             id: action,
             tenantId: 't1',
@@ -192,10 +192,10 @@ describe('AuditLogWriter', () => {
             occurredAt: new Date()
         });
 
-        await writer.record(prisma, [row('break_glass.granted'), row('break_glass.expired')]);
+        await writer.record(prisma, [row('super_admin.read'), row('super_admin.write'), row('tenant.settings_updated')]);
 
         const announced = outbox.write.mock.calls[0]![1];
-        expect(announced.map(({ payload }) => (payload as AuditLoggedEvent).payload.action)).toEqual(['break_glass.granted']);
+        expect(announced.map(({ payload }) => (payload as AuditLoggedEvent).payload.action)).toEqual(['super_admin.read', 'super_admin.write']);
     });
 
     it('stores before and after redacted of credentials, at any depth (AC2)', async () => {

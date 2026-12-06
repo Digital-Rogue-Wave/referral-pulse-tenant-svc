@@ -12,6 +12,7 @@ import { DnsModule } from '../dns/dns.module';
 import { AwareTenantController } from './aware/aware-tenant.controller';
 import { AgnosticTenantController } from './agnostic/agnostic-tenant.controller';
 import { AdminTenantController } from './agnostic/admin-tenant.controller';
+import { PlatformTenantController } from './agnostic/platform-tenant.controller';
 import { InternalWidgetSecretController } from './internal-widget-secret.controller';
 
 // Services
@@ -48,6 +49,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         AwareTenantController,
         AgnosticTenantController,
         AdminTenantController,
+        PlatformTenantController,
         InternalWidgetSecretController,
         TenantSettingsController,
         TenantRecordController

@@ -70,31 +70,31 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
         });
     });
 
-    describe('given a break-glass principal (E1 D17)', () => {
-        const breakGlass: IAuthenticatedUser = {
+    describe('given a Super Admin principal (v5.3 API §3.17)', () => {
+        const superAdmin: IAuthenticatedUser = {
             userId: '',
             tenantId: 'tenant-1',
             identityId: 'id-1',
-            source: 'break_glass',
-            perms: ['tenant:read', 'rewards:read']
+            source: 'super_admin',
+            perms: ['rewards:read', 'api_keys:manage']
         };
 
-        it('then a read in its snapshot is allowed', async () => {
-            expect(await run(breakGlass, { [PERMISSIONS_KEY]: ['rewards:read'] })).toBe(true);
+        it('then a permission in its token is allowed', async () => {
+            expect(await run(superAdmin, { [PERMISSIONS_KEY]: ['rewards:read'] })).toBe(true);
         });
 
-        it('then anything outside the snapshot is refused', async () => {
-            expectDenied(await run(breakGlass, { [PERMISSIONS_KEY]: ['tenant:settings'] }));
-        });
-
-        it('then a live-checked permission is refused even if the snapshot carried it, without asking Keto', async () => {
-            expectDenied(await run({ ...breakGlass, perms: ['api_keys:manage'] }, { [PERMISSIONS_KEY]: ['api_keys:manage'] }));
+        it('then a live-checked permission is allowed from its token, without asking tenant Keto tuples', async () => {
+            expect(await run(superAdmin, { [PERMISSIONS_KEY]: ['api_keys:manage'] })).toBe(true);
             expect(authorization.userHas).not.toHaveBeenCalled();
         });
 
-        it('then a platform-admin route is refused: break-glass is tenant access, not platform power', async () => {
+        it('then anything its token does not carry is refused', async () => {
+            expectDenied(await run(superAdmin, { [PERMISSIONS_KEY]: ['tenant:settings'] }));
+        });
+
+        it('then a platform-admin route is refused: a tenant token is not a platform token', async () => {
             authorization.isPlatformAdmin.mockResolvedValue(true);
-            expectDenied(await run(breakGlass, { [PLATFORM_ADMIN_KEY]: true }));
+            expectDenied(await run(superAdmin, { [PLATFORM_ADMIN_KEY]: true }));
         });
     });
 
@@ -203,8 +203,8 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
             expect(await run(human(['tenant:read']), route)).toBe(true);
         });
 
-        it("then a Super Admin's break-glass window passes with its read-only snapshot", async () => {
-            expect(await run({ userId: '', tenantId: 'tenant-1', source: 'break_glass', perms: ['tenant:read'] }, route)).toBe(true);
+        it('then a Super Admin in the platform console passes', async () => {
+            expect(await run({ userId: '', tenantId: 'tenant-1', source: 'super_admin', perms: ['tenant:read'] }, route)).toBe(true);
         });
 
         it('then a service token is refused even when Keto grants it the permission', async () => {

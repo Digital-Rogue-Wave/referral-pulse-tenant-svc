@@ -1,10 +1,10 @@
 /**
  * Actions announced even when no live Keto check stood before them: R-CPL-02 ("erasure.completed — audit.logged with
- * per-service receipts") and every break-glass grant (Event Model §5.12).
+ * per-service receipts") and every Super Admin access to tenant data (v5.3 Event Model §5.12).
  */
-const ALWAYS_ANNOUNCED: ReadonlySet<string> = new Set(['erasure.completed', 'break_glass.granted']);
+const ALWAYS_ANNOUNCED: ReadonlySet<string> = new Set(['erasure.completed', 'super_admin.read', 'super_admin.write']);
 
-/** §5.12: `audit.logged` is published for every Keto-live action, every break-glass grant, every bounded AI write. */
+/** §5.12: `audit.logged` is published for every Keto-live action, every Super Admin access, every bounded AI write. */
 export function isAnnounced(action: string, liveChecked: boolean): boolean {
     return liveChecked || ALWAYS_ANNOUNCED.has(action);
 }

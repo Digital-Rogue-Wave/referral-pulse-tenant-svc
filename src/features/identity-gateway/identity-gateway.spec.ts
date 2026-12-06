@@ -9,6 +9,7 @@ import * as jwt from 'jsonwebtoken';
 import type { IAuthenticatedUser, IInternalTokenClaims } from '@app/types';
 
 import { AuthorizationService } from '@common/auth/authz/authorization.service';
+import { ALL_PERMISSIONS } from '@common/auth/authz/permission-catalog';
 import { ServiceCapability } from '@common/auth/authz/keto-tuples';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { RedisService } from '@common/redis/redis.service';
@@ -17,7 +18,7 @@ import { ApiKeyService } from '@app/features/api-key/api-key.service';
 import { ApiKeyType } from '@domains/api-key';
 import { TenantStatus } from '@domains/tenant/tenant.types';
 
-import { BreakGlassService } from '@app/features/break-glass/break-glass.service';
+import { AuditLogWriter } from '@app/features/audit-log/audit-log.writer';
 import { SessionIndexService } from '@app/features/session/session-index.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 
@@ -127,7 +128,7 @@ describe('CredentialResolverService', () => {
     let resolver: CredentialResolverService;
     let findUser: jest.Mock;
     let findTenant: jest.Mock;
-    let breakGlass: MockProxy<BreakGlassService>;
+    let auditLog: MockProxy<AuditLogWriter>;
     let sessions: MockProxy<SessionIndexService>;
     let logger: MockProxy<AppLoggerService>;
 
@@ -141,8 +142,8 @@ describe('CredentialResolverService', () => {
         (prisma as unknown as { user: unknown }).user = { findFirst: findUser };
         (prisma as unknown as { tenant: unknown }).tenant = { findUnique: findTenant };
         redis.get.mockResolvedValue(undefined);
-        breakGlass = mock<BreakGlassService>();
-        breakGlass.activeGrant.mockResolvedValue(null);
+        auditLog = mock<AuditLogWriter>();
+        authorization.isPlatformAdmin.mockResolvedValue(true);
         sessions = mock<SessionIndexService>();
         sessions.open.mockResolvedValue('live');
         sessions.isMirrored.mockResolvedValue(true);
@@ -153,7 +154,7 @@ describe('CredentialResolverService', () => {
             apiKeys,
             authorization,
             new InternalTokenService(configWith()),
-            breakGlass,
+            auditLog,
             sessions,
             (logger = mock<AppLoggerService>())
         );
@@ -242,14 +243,6 @@ describe('CredentialResolverService', () => {
     describe('given a platform-console token (ReferralAI staff)', () => {
         /** A real unsigned JWT body is enough for routing; verification itself is stubbed. */
         const consoleToken = jwt.sign({ client_id: 'platform-console' }, 'routing-only');
-        const GRANT = {
-            grantId: 'g1',
-            staffIdentityId: 'staff-1',
-            tenantId: 't1',
-            reason: 'incident INC-42',
-            openedAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + 3_600_000).toISOString()
-        };
 
         beforeEach(() => stubHydra({ sub: 'staff-1', client_id: 'platform-console', email: 'ops@referralai.io' }));
 
@@ -269,7 +262,7 @@ describe('CredentialResolverService', () => {
             expect(verifySpy.verifyHydraToken).toHaveBeenCalledWith(consoleToken, 'platform-console');
         });
 
-        it('then it is never cached, so a closed window or an audited read is seen on every request', async () => {
+        it('then it is never cached, so a revoked platform grant or an audited access is seen on every request', async () => {
             await resolver.resolve(consoleToken);
 
             expect(redis.get).not.toHaveBeenCalled();
@@ -284,47 +277,47 @@ describe('CredentialResolverService', () => {
             expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
         });
 
-        describe('when the console asks for break-glass access to a tenant', () => {
-            it('then with no open window it is refused (403)', async () => {
-                const error = await resolver.resolve(consoleToken, { breakGlassTenantId: 't1' }).catch((e: BaseException) => e);
+        describe('when a Super Admin acts on a tenant (X-RefRev-Tenant, v5.3 API §3.17)', () => {
+            it('then without the platform admin grant it is refused (403) and nothing is audited', async () => {
+                authorization.isPlatformAdmin.mockResolvedValue(false);
+
+                const error = await resolver.resolve(consoleToken, { superAdminTenantId: 't1' }).catch((e: BaseException) => e);
 
                 expect((error as BaseException).getStatus()).toBe(HttpStatus.FORBIDDEN);
-                expect(breakGlass.recordRead).not.toHaveBeenCalled();
+                expect(auditLog.record).not.toHaveBeenCalled();
             });
 
-            it('then inside an open window it mints a read-only token for that tenant, valid one minute at most', async () => {
-                breakGlass.activeGrant.mockResolvedValue(GRANT);
+            it('then it mints a token for that tenant with every permission, valid one minute at most', async () => {
+                const payload = verify((await resolver.resolve(consoleToken, { superAdminTenantId: 't1' })).token);
 
-                const payload = verify((await resolver.resolve(consoleToken, { breakGlassTenantId: 't1' })).token);
-
-                expect(breakGlass.activeGrant).toHaveBeenCalledWith('staff-1', 't1');
-                expect(payload).toMatchObject({ source: 'break_glass', tenant_id: 't1', user_id: null, identity_id: 'staff-1' });
-                expect(payload.perms.length).toBeGreaterThan(0);
-                expect(payload.perms.every((permission: string) => permission.endsWith(':read'))).toBe(true);
+                expect(authorization.isPlatformAdmin).toHaveBeenCalledWith('staff-1');
+                expect(payload).toMatchObject({ source: 'super_admin', tenant_id: 't1', user_id: null, identity_id: 'staff-1' });
+                expect([...payload.perms].sort()).toEqual([...ALL_PERMISSIONS].sort());
                 expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(60);
             });
 
-            it('then the request is written to the audit log with the forwarded method and path', async () => {
-                breakGlass.activeGrant.mockResolvedValue(GRANT);
+            it.each([
+                ['GET', 'super_admin.read'],
+                ['PATCH', 'super_admin.write']
+            ])('then a %s is written to the tenant audit trail as %s by super_admin:{id}', async (method, action) => {
+                await resolver.resolve(consoleToken, { superAdminTenantId: 't1', method, uri: '/api/v1/tenant/settings' });
 
-                await resolver.resolve(consoleToken, { breakGlassTenantId: 't1', method: 'GET', uri: '/api/v1/campaigns' });
-
-                expect(breakGlass.recordRead).toHaveBeenCalledWith(GRANT, expect.objectContaining({ method: 'GET', uri: '/api/v1/campaigns' }));
+                expect(auditLog.record).toHaveBeenCalledWith(prisma, [
+                    expect.objectContaining({
+                        tenantId: 't1',
+                        actor: 'super_admin:staff-1',
+                        action,
+                        targetType: 'tenant',
+                        targetId: 't1',
+                        after: { method, uri: '/api/v1/tenant/settings' }
+                    })
+                ]);
             });
 
-            it('then the token never outlives the window', async () => {
-                breakGlass.activeGrant.mockResolvedValue({ ...GRANT, expiresAt: new Date(Date.now() + 20_000).toISOString() });
-
-                const payload = verify((await resolver.resolve(consoleToken, { breakGlassTenantId: 't1' })).token);
-
-                expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(20);
-            });
-
-            it('then a closed tenant authenticates nobody, break-glass included', async () => {
-                breakGlass.activeGrant.mockResolvedValue(GRANT);
+            it('then a closed tenant authenticates nobody, a Super Admin included', async () => {
                 findTenant.mockResolvedValue({ status: TenantStatus.CLOSED, deletedAt: new Date() });
 
-                const error = await resolver.resolve(consoleToken, { breakGlassTenantId: 't1' }).catch((e: BaseException) => e);
+                const error = await resolver.resolve(consoleToken, { superAdminTenantId: 't1' }).catch((e: BaseException) => e);
 
                 expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
             });
@@ -514,15 +507,15 @@ describe('IdentityGatewayController', () => {
             expect(body.token).toBe('internal.jwt');
         });
 
-        it('then it forwards the break-glass tenant and the original method and path (E1 D17)', async () => {
+        it("then it forwards the Super Admin's tenant and the original method and path", async () => {
             credentials.resolve.mockResolvedValue({ token: 'internal.jwt', expiresAt: new Date(), claims: claims() });
 
             await call(
-                { authorization: 'Bearer hydra.jwt', 'x-break-glass-tenant': 't1', 'x-forwarded-method': 'GET', 'x-forwarded-uri': '/api/v1/users' },
+                { authorization: 'Bearer hydra.jwt', 'x-refrev-tenant': 't1', 'x-forwarded-method': 'GET', 'x-forwarded-uri': '/api/v1/users' },
                 'gateway'
             );
 
-            expect(credentials.resolve).toHaveBeenCalledWith('hydra.jwt', { breakGlassTenantId: 't1', method: 'GET', uri: '/api/v1/users' });
+            expect(credentials.resolve).toHaveBeenCalledWith('hydra.jwt', { superAdminTenantId: 't1', method: 'GET', uri: '/api/v1/users' });
         });
 
         it('then it returns the internal JWT in the Authorization header for Traefik forwardAuth', async () => {

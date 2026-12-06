@@ -4,16 +4,18 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { JwksClient } from 'jwks-rsa';
+import { ulid } from 'ulid';
 
 import type { IInternalTokenClaims, IJwtPayload } from '@app/types';
 
 import { AuthorizationService } from '@common/auth/authz/authorization.service';
+import { ALL_PERMISSIONS } from '@common/auth/authz/permission-catalog';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisService } from '@common/redis/redis.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { ApiKeyService } from '@app/features/api-key/api-key.service';
-import { BREAK_GLASS_PERMISSIONS, BreakGlassService } from '@app/features/break-glass/break-glass.service';
+import { AuditLogWriter } from '@app/features/audit-log/audit-log.writer';
 import { OpenedSession, SessionIndexService } from '@app/features/session/session-index.service';
 import { ApiKeyType } from '@domains/api-key';
 import { TenantStatus } from '@domains/tenant/tenant.types';
@@ -21,12 +23,10 @@ import { TenantStatus } from '@domains/tenant/tenant.types';
 import type { AllConfigType } from '@config/config.type';
 
 import { InternalTokenService, IssuedToken } from './internal-token.service';
+import { SUPER_ADMIN_TOKEN_TTL_SECONDS, superAdminAuditAction } from './super-admin-access';
 
 /** API-key exchanges are re-resolved at least this often so a revocation lands within a minute. */
 const API_KEY_EXCHANGE_TTL_SECONDS = 60;
-/** A break-glass token outlives its request by a minute at most, so reads stay on the gateway, where they are audited. */
-const BREAK_GLASS_TOKEN_TTL_SECONDS = 60;
-
 /** The only routes an API key may reach (R-SDK-02, API §2): event ingestion and the SDK endpoints, with or without `/api`. */
 const API_KEY_ROUTES = /^(\/api)?\/v1\/(events|sdk)(\/|\?|$)/;
 
@@ -40,7 +40,8 @@ export interface ResolvedCredential extends IssuedToken {
 
 /** What the gateway forwards about the request being authorized (Traefik forwardAuth `X-Forwarded-*`). */
 export interface ExchangeContext {
-    breakGlassTenantId?: string;
+    /** The tenant a Super Admin acts on (`X-RefRev-Tenant`). */
+    superAdminTenantId?: string;
     method?: string;
     uri?: string;
 }
@@ -90,7 +91,7 @@ export class CredentialResolverService {
         private readonly apiKeys: ApiKeyService,
         private readonly authorization: AuthorizationService,
         private readonly internalTokens: InternalTokenService,
-        private readonly breakGlass: BreakGlassService,
+        private readonly auditLog: AuditLogWriter,
         private readonly sessions: SessionIndexService,
         private readonly logger: AppLoggerService
     ) {
@@ -111,7 +112,7 @@ export class CredentialResolverService {
         if (this.isApiKey(credential)) {
             return this.resolveApiKey(credential, context.uri);
         }
-        // Never cached: each request must see whether its break-glass window is still open, and each one is audited.
+        // Never cached: each Super Admin request is checked against the live platform grant and audited.
         if (this.isPlatformConsoleToken(credential)) {
             return this.resolvePlatformToken(credential, context);
         }
@@ -195,10 +196,11 @@ export class CredentialResolverService {
     }
 
     /**
-     * ReferralAI staff (Product Spec R-ACT-02, E1 D17). A platform-console token never resolves to a tenant membership:
-     * it becomes a platform token with no tenant, usable only on `@PlatformAdmin` routes. With `X-Break-Glass-Tenant`
-     * and an open window on that tenant, it becomes instead a read-only token for that tenant, valid one minute at most
-     * (never past the window), and the request is written to the tenant's audit log.
+     * ReferralAI staff (Product Spec R-ACT-02). A platform-console token never resolves to a tenant membership: it
+     * becomes a platform token with no tenant, usable only on `@PlatformAdmin` routes. With `X-RefRev-Tenant` it becomes
+     * a Super Admin token for that tenant (v5.3 API §3.17: permanent full access through the ordinary tenant endpoints,
+     * no break-glass, #112): every permission, valid one minute at most, issued only while the staff identity holds the
+     * platform admin grant, and each request is written to the tenant's audit trail as `super_admin.read|write`.
      */
     private async resolvePlatformToken(token: string, context: ExchangeContext): Promise<ResolvedCredential> {
         const payload = await this.verifyHydraToken(token, this.platformConsoleClientId);
@@ -216,22 +218,35 @@ export class CredentialResolverService {
             key_id: null,
             perms: []
         };
-        if (!context.breakGlassTenantId) {
+        const tenantId = context.superAdminTenantId;
+        if (!tenantId) {
             return { ...this.internalTokens.issue(`staff:${identityId}`, base, new Date(payload.exp * 1000)), claims: base };
         }
-
-        const grant = await this.breakGlass.activeGrant(identityId, context.breakGlassTenantId);
-        if (!grant) {
-            throw new BaseException('authorization_error', 'No open break-glass window on this tenant', HttpStatus.FORBIDDEN);
+        if (!(await this.authorization.isPlatformAdmin(identityId))) {
+            throw new BaseException('authorization_error', 'Platform administrator access required', HttpStatus.FORBIDDEN);
         }
-        await this.assertTenantOpen(grant.tenantId);
-        await this.breakGlass.recordRead(grant, context);
+        await this.assertTenantOpen(tenantId);
+        await this.recordSuperAdminAccess(identityId, tenantId, context);
 
-        const claims: IInternalTokenClaims = { ...base, tenant_id: grant.tenantId, source: 'break_glass', perms: [...BREAK_GLASS_PERMISSIONS] };
-        const notAfter = new Date(
-            Math.min(payload.exp * 1000, new Date(grant.expiresAt).getTime(), Date.now() + BREAK_GLASS_TOKEN_TTL_SECONDS * 1000)
-        );
+        const claims: IInternalTokenClaims = { ...base, tenant_id: tenantId, source: 'super_admin', perms: [...ALL_PERMISSIONS] };
+        const notAfter = new Date(Math.min(payload.exp * 1000, Date.now() + SUPER_ADMIN_TOKEN_TTL_SECONDS * 1000));
         return { ...this.internalTokens.issue(`staff:${identityId}`, claims, notAfter), claims };
+    }
+
+    /** v5.3 DB Model `audit_log`: every Super Admin access to tenant data, `actor = super_admin:{id}`. */
+    private async recordSuperAdminAccess(identityId: string, tenantId: string, context: ExchangeContext): Promise<void> {
+        await this.auditLog.record(this.prisma, [
+            {
+                id: ulid(),
+                tenantId,
+                actor: `super_admin:${identityId}`,
+                action: superAdminAuditAction(context.method),
+                targetType: 'tenant',
+                targetId: tenantId,
+                after: { method: context.method ?? null, uri: context.uri ?? null },
+                occurredAt: new Date()
+            }
+        ]);
     }
 
     private isApiKey(credential: string): boolean {

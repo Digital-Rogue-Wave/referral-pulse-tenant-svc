@@ -55,7 +55,7 @@ async function postTenant(world: BddWorldInterface, body: Record<string, string>
     assert.ok(world.currentToken, 'No token set — use a "Given I am signed in …" step first');
     world.response = await world
         .agent()
-        .post('/api/v1/admin/tenants')
+        .post('/api/platform/v1/tenants')
         .set('Authorization', `Bearer ${world.currentToken}`)
         .set('Idempotency-Key', `bdd-${randomUUID()}`)
         .send(body);

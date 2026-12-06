@@ -167,7 +167,7 @@ export function makeHydraUserToken(kratosIdentityId: string, expiresInSeconds = 
 
 /**
  * The access token Ory Hydra gives the platform console after a staff sign-in (E1 D17): its own client and audience,
- * `sub` the staff Kratos identity. The exchange turns it into a platform token, or a break-glass token inside a window.
+ * `sub` the staff Kratos identity. The exchange turns it into a platform token, or a Super Admin token with `X-RefRev-Tenant`.
  */
 export function makePlatformConsoleHydraToken(staffIdentityId: string, expiresInSeconds = 900): string {
     return jwt.sign({ client_id: 'platform-console' }, hydraKey.privateKey, {

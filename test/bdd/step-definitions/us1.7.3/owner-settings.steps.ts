@@ -1,15 +1,18 @@
 /**
  * US1.7.3 — the tenant record (GET /v1/tenant) and the tenant settings (PATCH /v1/tenant/settings, v5.2 API §3.17).
  * Reuses the signed-up company of `common/billing-plan.steps.ts`, the settings PATCH of `common/owner-settings.steps.ts`
- * and the Keto steps of `us1.6.4`; what is announced is read from the real outbox, what is audited from `audit_log`.
+ * and defines the Owner's Keto and token steps (moved from the removed `us1.6.4`); what is announced is read from the real outbox, what is audited from `audit_log`.
  */
 
-import { After, Then, When } from '@cucumber/cucumber';
+import { After, Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 
-import { clearKetoTuples } from '../../support/nock.setup';
+import { ALL_PERMISSIONS, ROLE_GRANTS } from '../../../../src/common/auth/authz/permission-catalog';
+import { RoleEnum } from '../../../../src/common/enums/role.enum';
+import { clearKetoTuples, ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
 import { fixturesPrisma } from '../../support/db.fixtures';
+import { makeActiveUserToken } from '../../support/jwt.helper';
 import type { BddWorldInterface } from '../../support/world';
 import { theCompany } from '../common/billing-plan.steps';
 
@@ -21,6 +24,39 @@ After({ tags: '@owner-settings' }, function () {
     } catch {
         // no company in this scenario: nothing was set
     }
+});
+
+const ownerSubject = (): string => `user:${theCompany().ownerUserId}`;
+
+function ownerToken(perms: readonly string[]): string {
+    return makeActiveUserToken(theCompany().tenantId, theCompany().ownerUserId, [...perms]);
+}
+
+Given("Keto holds the Owner role's tuples for me", function () {
+    setKetoTuples(ownerSubject(), theCompany().tenantId, ROLE_GRANTS[RoleEnum.OWNER]);
+});
+
+Given('Keto no longer holds my {string} tuple, while my token still carries it', function (this: BddWorldInterface, permission: string) {
+    assert.ok(this.currentToken, 'No token');
+    setKetoTuples(
+        ownerSubject(),
+        theCompany().tenantId,
+        ROLE_GRANTS[RoleEnum.OWNER].filter((held) => held !== permission)
+    );
+});
+
+Given('my token carries every permission but {string}', function (this: BddWorldInterface, permission: string) {
+    this.currentToken = ownerToken([...ALL_PERMISSIONS].filter((held) => held !== permission));
+});
+
+Given('my token carries only {string}', function (this: BddWorldInterface, permission: string) {
+    this.currentToken = ownerToken([permission]);
+});
+
+Then('Keto was asked {string} for my session', function (permission: string) {
+    const [namespace, relation] = permission.split(':');
+    const asked = ketoChecksFor(ownerSubject()).filter((check) => check.namespace === namespace && check.relation === relation);
+    assert.strictEqual(asked.length, 1, `Keto was asked ${permission} ${asked.length} times`);
 });
 
 async function settingsOf(world: BddWorldInterface): Promise<Record<string, unknown>> {

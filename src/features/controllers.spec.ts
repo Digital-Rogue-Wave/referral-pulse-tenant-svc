@@ -28,6 +28,7 @@ import { UsageInternalController } from './billing/usage-internal.controller';
 import { InvitationController, PublicInvitationController } from './invitation/invitation.controller';
 import { InvitationService } from './invitation/invitation.service';
 import { AdminTenantController } from './tenant/agnostic/admin-tenant.controller';
+import { PlatformTenantController } from './tenant/agnostic/platform-tenant.controller';
 import { AwareTenantController } from './tenant/aware/aware-tenant.controller';
 import { TenantStatsService } from './tenant/aware/tenant-stats.service';
 import { TenantService } from './tenant/tenant.service';
@@ -108,7 +109,8 @@ describe('Controllers delegate to their services', () => {
         const stats = mock<TenantStatsService>();
         const aware = new AwareTenantController(service, stats);
         const adminTenants = mock<AdminTenantService>();
-        const admin = new AdminTenantController(service, adminTenants);
+        const admin = new AdminTenantController(service);
+        const platform = new PlatformTenantController(adminTenants);
         expectDelegation([
             [() => aware.checkSubdomain('acme'), service.checkSubdomainAvailability],
             [() => aware.getStats(), stats.getStats],
@@ -124,7 +126,9 @@ describe('Controllers delegate to their services', () => {
             [() => admin.unsuspend('t2'), service.unsuspend],
             [() => admin.lock('t2', { reason: 'r', lockUntil: '2026-10-01T00:00:00Z' }, USER), service.lockAsAdmin],
             [() => admin.unlock('t2', USER), service.unlockAsAdmin],
-            [() => admin.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
+            [() => platform.list({}), adminTenants.list],
+            [() => platform.findOne('t2'), adminTenants.findOne],
+            [() => platform.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
         ]);
     });
 

@@ -81,7 +81,7 @@ export class AuditLogWriter implements OnModuleInit {
     }
 
     /**
-     * Stores audit rows written outside the domain events too (break-glass, Super Admin decisions): redacted, and
+     * Stores audit rows written outside the domain events too (Super Admin access, Super Admin decisions): redacted, and
      * announced as `audit.logged` when §5.12 asks for it. Pass the transaction client to keep both in the change's commit.
      */
     async record(client: AuditClient, rows: Prisma.AuditLogCreateManyInput[]): Promise<void> {

@@ -30,8 +30,8 @@ export const PlatformAdmin = (): CustomDecorator<string> => SetMetadata(PLATFORM
 export const AllowLockedTenant = (): CustomDecorator<string> => SetMetadata(ALLOW_LOCKED_TENANT_KEY, true);
 
 /**
- * A route people read in a console, never from a program: only a dashboard session (or a Super Admin's break-glass
- * window in the platform console) passes; API keys and service tokens are refused whatever Keto grants them.
+ * A route people read in a console, never from a program: only a dashboard session (or a Super Admin in the
+ * platform console) passes; API keys and service tokens are refused whatever Keto grants them.
  * Failure Model v5.2 §5.3: "Audit logs via API — dashboard-only, to prevent programmatic access that could cover tracks".
  */
 export const DashboardOnly = (): CustomDecorator<string> => SetMetadata(DASHBOARD_ONLY_KEY, true);
