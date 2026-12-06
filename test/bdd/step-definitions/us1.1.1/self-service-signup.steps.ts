@@ -173,9 +173,15 @@ Then('its Owner is {string}, bound to the new Kratos identity', async function (
     assert.deepStrictEqual(owner, { role: 'owner', status: 'active', kratosIdentityId: theScene().identities.get(address(email)) });
 });
 
-Then('tenant.created is in the outbox for it', async function () {
+Then('tenant.created is in the outbox for it, naming its Owner, the website and the self-service source', async function () {
     const owner = await fixturesPrisma.user.findFirstOrThrow({ where: { email: { in: [...theScene().identities.keys()] } } });
-    assert.strictEqual(await fixturesPrisma.eventOutbox.count({ where: { tenantId: owner.tenantId, eventType: 'tenant.created' } }), 1);
+    const rows = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: owner.tenantId, eventType: 'tenant.created' } });
+    assert.strictEqual(rows.length, 1);
+    const properties = (rows[0]!.payload as { properties: Record<string, unknown> }).properties;
+    assert.deepStrictEqual(
+        [properties['owner_user_id'], properties['website_url'], properties['signup_source']],
+        [owner.id, 'https://acme.test', 'self_service']
+    );
 });
 
 Then('Kratos was asked to register only once', function () {

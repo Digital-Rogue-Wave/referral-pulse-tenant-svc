@@ -19,7 +19,7 @@ Feature: A client creates its own account from the website (US1.1.1, v5.3 POST /
     And Kratos registered "ada@acme.test" with the password and the company traits, and its session was ended
     And the tenant "Acme Signup" is on a 14-day trial with the website "https://acme.test", no billing country, signed up self-service
     And its Owner is "ada@acme.test", bound to the new Kratos identity
-    And tenant.created is in the outbox for it
+    And tenant.created is in the outbox for it, naming its Owner, the website and the self-service source
 
 @us-1.1.1
 @ac-us-1.1.1-signup

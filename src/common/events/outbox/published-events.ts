@@ -104,7 +104,11 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 data_region: e.residency?.dataRegion ?? null,
                 retention_months: e.residency?.retentionMonths ?? null,
                 plan: e.account?.plan ?? null,
-                billing_country: e.account?.billingCountry ?? null
+                billing_country: e.account?.billingCountry ?? null,
+                // v5.3 Event Model §5.11 adds these three.
+                signup_source: e.signup?.source ?? null,
+                website_url: e.signup?.websiteUrl ?? null,
+                owner_user_id: e.ownerUserId
             }
         }
     ],

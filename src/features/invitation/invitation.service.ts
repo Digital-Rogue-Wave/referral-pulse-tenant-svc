@@ -87,7 +87,7 @@ export class InvitationService {
      */
     async issue(
         tx: Prisma.TransactionClient,
-        params: { tenantId: string; email: string; role: RoleEnum; actingUserId: string }
+        params: { tenantId: string; email: string; role: RoleEnum; actingUserId: string; invitedUserId?: string }
     ): Promise<InvitationProps> {
         const token = this.generateToken();
         const expiresAt = this.expiry();
@@ -101,7 +101,7 @@ export class InvitationService {
                 expiresAt
             }
         })) as InvitationProps;
-        await this.usersService.addInvited(tx, { tenantId: params.tenantId, email: params.email, role: params.role });
+        await this.usersService.addInvited(tx, { tenantId: params.tenantId, email: params.email, role: params.role, userId: params.invitedUserId });
         // The invitation email needs the raw token, so this in-process event carries it; it is never published.
         this.txEventEmitter.emitAfterCommit(
             'invitation.created',

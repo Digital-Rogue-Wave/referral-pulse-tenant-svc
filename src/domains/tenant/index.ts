@@ -25,8 +25,8 @@ import { InvitationResponse } from '@domains/invitation';
 // Enums (canonical definition lives in tenant.types.ts)
 // ============================================================
 
-import { TenantStatus } from './tenant.types';
-export { TenantStatus };
+import { SignupSource, TenantStatus } from './tenant.types';
+export { SignupSource, TenantStatus };
 export { SignupDto } from './signup.dto';
 
 // ============================================================
@@ -335,6 +335,12 @@ export class AdminCreateTenantDto {
     @ApiProperty({ description: 'ISO 3166-1 alpha-2 billing country (v5.2 DB Model §3: required)', example: 'DE' })
     @IsISO31661Alpha2()
     billingCountry!: string;
+
+    @ApiPropertyOptional({ example: 'https://acme.com', description: 'v5.3 API §3.17: optional on the platform create' })
+    @IsOptional()
+    @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+    @MaxLength(2048)
+    websiteUrl?: string;
 }
 
 export class SuspendTenantDto {

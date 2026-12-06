@@ -41,7 +41,8 @@ import {
     UpdateTenantSettingsDto,
     TenantSettingsResponse,
     TenantRecordResponse,
-    PayoutSchedule
+    PayoutSchedule,
+    SignupSource
 } from '@domains/tenant';
 
 import {
@@ -212,6 +213,7 @@ export class TenantService {
         }
 
         const id = ulid();
+        const ownerUserId = ulid();
         const slug = await this.freeSlug(data.name, id, data.slug);
         const imageId = options.file ? await this.uploadLogo(id, options.file) : undefined;
 
@@ -223,9 +225,10 @@ export class TenantService {
                 billingCountry: data.billingCountry ?? null,
                 websiteUrl: data.websiteUrl,
                 imageId,
-                ownerIdentityId: owner.identityId
+                ownerUserId,
+                signupSource: SignupSource.SELF_SERVICE
             });
-            const createdOwner = await this.usersService.createOwner(tx, created.id, owner);
+            const createdOwner = await this.usersService.createOwner(tx, created.id, owner, ownerUserId);
             return { tenant: created, ownerUser: createdOwner };
         });
 
@@ -274,7 +277,9 @@ export class TenantService {
             billingCountry: string | null;
             websiteUrl?: string;
             imageId?: string;
-            ownerIdentityId: string | null;
+            /** Chosen by the caller, which writes the Owner (or the Owner's invitation) with it next: `tenant.created` names it and is queued first. */
+            ownerUserId: string;
+            signupSource: SignupSource;
             actingUserId?: string;
         }
     ): Promise<{ tenant: Tenant }> {
@@ -287,6 +292,7 @@ export class TenantService {
                 slug: params.slug,
                 billingCountry: params.billingCountry?.toUpperCase() ?? null,
                 websiteUrl: params.websiteUrl ?? null,
+                signupSource: params.signupSource,
                 imageId: params.imageId ?? null,
                 status: TenantStatus.ACTIVE,
                 paymentStatus: 'active',
@@ -310,7 +316,7 @@ export class TenantService {
                 created.id,
                 created.name,
                 created.slug,
-                params.ownerIdentityId,
+                params.ownerUserId,
                 trialStartedAt,
                 trialEndsAt,
                 params.actingUserId,
@@ -318,7 +324,8 @@ export class TenantService {
                     dataRegion: created.dataRegion,
                     retentionMonths: created.retentionMonths
                 },
-                { plan: created.plan, billingCountry: created.billingCountry }
+                { plan: created.plan, billingCountry: created.billingCountry },
+                { source: params.signupSource, websiteUrl: created.websiteUrl }
             )
         );
         return { tenant: created };

@@ -9,7 +9,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RoleEnum } from '@common/enums/role.enum';
 import { invitationResponseMapper } from '@domains/invitation';
-import { AdminCreateTenantDto, AdminTenantCreatedResponse, TenantResponse, tenantResponseMapper } from '@domains/tenant';
+import { AdminCreateTenantDto, AdminTenantCreatedResponse, SignupSource, TenantResponse, tenantResponseMapper } from '@domains/tenant';
 
 import { InvitationService } from '../invitation/invitation.service';
 import { TenantService } from './tenant.service';
@@ -34,6 +34,7 @@ export class AdminTenantService {
 
     async create(dto: AdminCreateTenantDto, adminUserId: string): Promise<AdminTenantCreatedResponse> {
         const id = ulid();
+        const ownerUserId = ulid();
         const slug = await this.tenants.freeSlug(dto.name, id, dto.slug);
 
         const { tenant, invitation } = await this.prisma.$transaction(async (tx) => {
@@ -42,14 +43,17 @@ export class AdminTenantService {
                 name: dto.name,
                 slug,
                 billingCountry: dto.billingCountry,
-                ownerIdentityId: null,
+                websiteUrl: dto.websiteUrl,
+                ownerUserId,
+                signupSource: SignupSource.PLATFORM,
                 actingUserId: adminUserId
             });
             const ownerInvitation = await this.invitations.issue(tx, {
                 tenantId: id,
                 email: dto.ownerEmail,
                 role: RoleEnum.OWNER,
-                actingUserId: adminUserId
+                actingUserId: adminUserId,
+                invitedUserId: ownerUserId
             });
             return { tenant: inserted.tenant, invitation: ownerInvitation };
         });

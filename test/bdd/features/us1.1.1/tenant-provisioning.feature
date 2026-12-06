@@ -28,6 +28,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     And the new tenant has exactly one user: an invited "owner" "owner-inv@acme.com" with no Ory identity
     And the new tenant has exactly one pending "owner" invitation for "owner-inv@acme.com"
     And "tenant.created" is queued exactly once for the new tenant, keyed on its id, with plan "free" and billing country "DE"
+    And that tenant.created names the invited Owner and the platform source
     And the response carries neither the widget token secret nor the invitation token hash
 
 @us-1.1.1
@@ -47,6 +48,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     When I send a POST request to "/api/v1/invitations/public/bdd-prov-invite-token/accept" with that token
     Then the response status should be 200
     And "owner-join@acme.com" is the active "owner" of the new tenant and still its only user
+    And that tenant.created names the invited Owner and the platform source
 
 @extension
   Scenario: A tenant without a billing country is refused and nothing is created

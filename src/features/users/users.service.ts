@@ -96,8 +96,9 @@ export class UsersService {
     }
 
     /** Creates the Owner membership of a brand-new tenant, inside the tenant-creation transaction. */
-    async createOwner(tx: Prisma.TransactionClient, tenantId: string, identity: MemberIdentity): Promise<UserProps> {
-        return this.createMembership(tx, { tenantId, identity, role: RoleEnum.OWNER, assignedBy: null });
+    /** `userId`: the id `tenant.created` already announced as the Owner's (`TenantService.insertTenant`). */
+    async createOwner(tx: Prisma.TransactionClient, tenantId: string, identity: MemberIdentity, userId?: string): Promise<UserProps> {
+        return this.createMembership(tx, { tenantId, identity, role: RoleEnum.OWNER, assignedBy: null, userId });
     }
 
     /** Invitation acceptance: the invitation fixed the tenant and role; the inviter's grant was checked at invite time. */
@@ -116,7 +117,7 @@ export class UsersService {
      * no Ory identity and no Keto role yet. Accepting the invitation activates this row (`createMembership`). A
      * re-invitation of the same address reuses it; a removed membership with that address is history and is replaced.
      */
-    async addInvited(tx: Prisma.TransactionClient, params: { tenantId: string; email: string; role: RoleEnum }): Promise<UserProps> {
+    async addInvited(tx: Prisma.TransactionClient, params: { tenantId: string; email: string; role: RoleEnum; userId?: string }): Promise<UserProps> {
         const existing = (await tx.user.findFirst({
             where: { tenantId: params.tenantId, email: { equals: params.email, mode: 'insensitive' } }
         })) as UserProps | null;
@@ -130,7 +131,14 @@ export class UsersService {
             await tx.user.delete({ where: { id: existing.id } });
         }
         return (await tx.user.create({
-            data: { tenantId: params.tenantId, email: params.email, emailHash: hashEmail(params.email), role: params.role, status: 'invited' }
+            data: {
+                id: params.userId,
+                tenantId: params.tenantId,
+                email: params.email,
+                emailHash: hashEmail(params.email),
+                role: params.role,
+                status: 'invited'
+            }
         })) as UserProps;
     }
 
@@ -319,7 +327,7 @@ export class UsersService {
 
     private async createMembership(
         tx: Prisma.TransactionClient,
-        input: { tenantId: string; identity: MemberIdentity; role: RoleEnum; assignedBy: string | null }
+        input: { tenantId: string; identity: MemberIdentity; role: RoleEnum; assignedBy: string | null; userId?: string }
     ): Promise<UserProps> {
         const existing = await tx.user.findUnique({ where: { kratosIdentityId: input.identity.identityId } });
         if (existing && !existing.deletedAt) {
@@ -346,7 +354,7 @@ export class UsersService {
         const saved = (
             invited
                 ? await tx.user.update({ where: { id: invited.id }, data: member })
-                : await tx.user.create({ data: { tenantId: input.tenantId, ...member } })
+                : await tx.user.create({ data: { id: input.userId, tenantId: input.tenantId, ...member } })
         ) as UserProps;
         await this.replaceRoleProjection(tx, saved, input.role, input.assignedBy);
 

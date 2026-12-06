@@ -37,6 +37,7 @@ import {
     TenantUpdatedEvent,
     TenantWidgetSecretRotatedEvent
 } from '@domains/tenant/events/tenant.events';
+import { SignupSource } from '@domains/tenant/tenant.types';
 import {
     UserAnonymisedEvent,
     UserInvitedEvent,
@@ -243,6 +244,17 @@ describe('Published events — the wire contract of every tenant-service event',
 
         expect(draft!.properties).toMatchObject({ tenant_id: T });
         expect(draft!.properties).not.toHaveProperty('invitation_channel');
+    });
+
+    it('gives tenant.created the v5.3 signup_source, website_url and owner_user_id (Event Model §5.11)', () => {
+        const event = new TenantCreatedEvent(T, T, 'Acme', 'acme', 'u1', NOW, NOW, 'admin-1', undefined, undefined, {
+            source: SignupSource.PLATFORM,
+            websiteUrl: 'https://acme.com'
+        });
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toMatchObject({ signup_source: 'platform', website_url: 'https://acme.com', owner_user_id: 'u1' });
     });
 
     it('carries no verification threshold: v5.2 moved it to the Program (API §3.1)', () => {

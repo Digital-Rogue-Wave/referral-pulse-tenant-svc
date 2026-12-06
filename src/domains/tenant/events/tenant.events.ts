@@ -1,4 +1,5 @@
 import { BaseDomainEvent } from '@domains/common/events';
+import type { SignupSource } from '../tenant.types';
 
 // ============================================================
 // Tenant Domain Events
@@ -12,15 +13,17 @@ export class TenantCreatedEvent extends BaseDomainEvent {
         public readonly tenantId: string,
         public readonly name: string,
         public readonly slug: string,
-        /** Null when a platform admin creates the tenant: the Owner joins later by invitation. */
-        public readonly ownerId: string | null,
+        /** The Owner's `users.id`; on a platform create that is the invited Owner, who keeps the id on accepting. */
+        public readonly ownerUserId: string,
         public readonly trialStartedAt: Date,
         public readonly trialEndsAt: Date,
         public readonly userId?: string,
         /** Residency and raw-data retention (API §8.3) — services holding event data apply them. */
         public readonly residency?: { dataRegion: string; retentionMonths: number },
         /** v5.2 Event Model §5.11: the plan and billing country on the tenant row. */
-        public readonly account?: { plan: string; billingCountry: string | null }
+        public readonly account?: { plan: string; billingCountry: string | null },
+        /** v5.3 Event Model §5.11: how the tenant was created and the website given then. */
+        public readonly signup?: { source: SignupSource; websiteUrl: string | null }
     ) {
         super();
     }

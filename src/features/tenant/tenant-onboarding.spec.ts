@@ -89,8 +89,20 @@ describe('TenantService.create — tenant onboarding', () => {
             // The Owner and the outbox rows that follow belong to the new tenant (row-level security).
             expect(tx.$queryRaw).toHaveBeenCalled();
             expect(tx.tenant.create).toHaveBeenCalledWith({ data: expect.objectContaining({ name: 'Acme', status: 'active' }) });
-            expect(users.createOwner).toHaveBeenCalledWith(tx, tenant.id, owner);
+            expect(users.createOwner).toHaveBeenCalledWith(tx, tenant.id, owner, expect.any(String));
             expect(events.emitAfterCommit).toHaveBeenCalledWith('tenant.created', expect.objectContaining({ tenantId: tenant.id }));
+        });
+
+        it('then tenant.created names the Owner by the user id the Owner is written with, and the self-service source (v5.3)', async () => {
+            await service.create({ name: 'Acme', websiteUrl: 'https://acme.com' }, owner, { onExisting: 'conflict' });
+
+            const ownerUserId = (users.createOwner as jest.Mock).mock.calls[0][3] as string;
+            const { data } = tx.tenant.create.mock.calls[0][0] as { data: { signupSource: string; websiteUrl: string } };
+            expect([data.signupSource, data.websiteUrl]).toEqual(['self_service', 'https://acme.com']);
+            expect(events.emitAfterCommit).toHaveBeenCalledWith(
+                'tenant.created',
+                expect.objectContaining({ ownerUserId, signup: { source: 'self_service', websiteUrl: 'https://acme.com' } })
+            );
         });
 
         it('then a taken slug is refused with 409 before anything is written', async () => {

@@ -16,3 +16,9 @@ export enum PlanState {
     TRIAL_LOCKED = 'trial_locked',
     CAP_REACHED = 'cap_reached'
 }
+
+/** v5.3 DB Model §3 `tenants.signup_source`: `POST /v1/signup` or `POST /platform/v1/tenants`. */
+export enum SignupSource {
+    SELF_SERVICE = 'self_service',
+    PLATFORM = 'platform'
+}

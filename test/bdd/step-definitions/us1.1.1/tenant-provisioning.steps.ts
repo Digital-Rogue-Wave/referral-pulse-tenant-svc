@@ -202,6 +202,18 @@ Then(
     }
 );
 
+Then('that tenant.created names the invited Owner and the platform source', async function () {
+    const [row] = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
+    const [invitedOwner] = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
+    const properties = (row!.payload as { properties: Record<string, unknown> }).properties;
+    assert.deepStrictEqual(
+        [properties['owner_user_id'], properties['signup_source'], properties['website_url']],
+        [invitedOwner!.id, 'platform', null]
+    );
+    const tenant = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id }, select: { signupSource: true } });
+    assert.strictEqual(tenant.signupSource, 'platform');
+});
+
 Then('the sign-up was refused with status {int}', function (status: number) {
     assert.strictEqual(signedUp.length, 1);
     assert.strictEqual(signedUp[0]!.status, status);

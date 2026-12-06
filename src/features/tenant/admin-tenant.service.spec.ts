@@ -47,17 +47,27 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
         service = new AdminTenantService(prisma, mock<PrivilegedDatabaseService>(), tenants, invitations, events, mock<AppLoggerService>());
     });
 
-    it('creates the tenant with no Owner and an OWNER invitation in one transaction, both attributed to the admin', async () => {
-        const result = await service.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1');
+    it('creates the tenant from the platform with an OWNER invitation in one transaction, the invited Owner keeping the announced user id', async () => {
+        const result = await service.create(
+            { name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE', websiteUrl: 'https://acme.com' },
+            'admin-1'
+        );
 
         const [insertTx, inserted] = tenants.insertTenant.mock.calls[0]!;
         expect(insertTx).toBe(tx);
-        expect(inserted).toMatchObject({ name: 'Acme', slug: 'acme', ownerIdentityId: null, actingUserId: 'admin-1' });
+        expect(inserted).toMatchObject({
+            name: 'Acme',
+            slug: 'acme',
+            websiteUrl: 'https://acme.com',
+            signupSource: 'platform',
+            actingUserId: 'admin-1'
+        });
         expect(invitations.issue).toHaveBeenCalledWith(tx, {
             tenantId: inserted.id,
             email: 'owner@acme.com',
             role: RoleEnum.OWNER,
-            actingUserId: 'admin-1'
+            actingUserId: 'admin-1',
+            invitedUserId: inserted.ownerUserId
         });
         expect(result.tenant).toMatchObject({ id: inserted.id, name: 'Acme', slug: 'acme' });
         expect(result.ownerInvitation).toMatchObject({ email: 'owner@acme.com', role: RoleEnum.OWNER, status: 'pending' });
