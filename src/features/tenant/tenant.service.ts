@@ -180,7 +180,7 @@ export class TenantService {
      * gets a 409 (`'conflict'`).
      */
     async create(
-        data: Pick<CreateTenantDto, 'name' | 'billingCountry'> & { slug?: string },
+        data: { name: string; slug?: string; billingCountry?: string | null; websiteUrl?: string },
         owner: MemberIdentity,
         options: { file?: Express.Multer.File | Express.MulterS3.File; onExisting: 'return' | 'conflict' }
     ): Promise<TenantResponse> {
@@ -204,7 +204,8 @@ export class TenantService {
                 id,
                 name: data.name,
                 slug,
-                billingCountry: data.billingCountry,
+                billingCountry: data.billingCountry ?? null,
+                websiteUrl: data.websiteUrl,
                 imageId,
                 ownerIdentityId: owner.identityId
             });
@@ -253,7 +254,9 @@ export class TenantService {
             id: string;
             name: string;
             slug: string;
-            billingCountry: string;
+            /** v5.3 DB Model §3: not asked at signup; set later from Stripe or Settings → Billing. */
+            billingCountry: string | null;
+            websiteUrl?: string;
             imageId?: string;
             ownerIdentityId: string | null;
             actingUserId?: string;
@@ -266,7 +269,8 @@ export class TenantService {
                 id: params.id,
                 name: params.name,
                 slug: params.slug,
-                billingCountry: params.billingCountry.toUpperCase(),
+                billingCountry: params.billingCountry?.toUpperCase() ?? null,
+                websiteUrl: params.websiteUrl ?? null,
                 imageId: params.imageId ?? null,
                 status: TenantStatus.ACTIVE,
                 paymentStatus: 'active',

@@ -37,7 +37,15 @@ import {
     TenantUpdatedEvent,
     TenantWidgetSecretRotatedEvent
 } from '@domains/tenant/events/tenant.events';
-import { UserAnonymisedEvent, UserInvitedEvent, UserLoggedInEvent, UserRegisteredEvent, UserRemovedEvent, UserRoleChangedEvent } from '@domains/user';
+import {
+    UserAnonymisedEvent,
+    UserInvitedEvent,
+    UserLoggedInEvent,
+    UserRegisteredEvent,
+    UserRemovedEvent,
+    UserRoleChangedEvent,
+    UserSigninReminderRequestedEvent
+} from '@domains/user';
 
 import { isPublishedEvent, PUBLISHED_EVENT_TYPES, toPublishedEvents } from './published-events';
 
@@ -73,6 +81,7 @@ const EVENTS: BaseDomainEvent[] = [
     new UserRemovedEvent('u2', T, 'operator', 'u1'),
     new UserInvitedEvent('inv1', T, 'operator', 'u1'),
     new UserLoggedInEvent('u1', T, 'password', 'owner', 'u1'),
+    new UserSigninReminderRequestedEvent('u1', T, NOW),
     new UserAnonymisedEvent('u2', T, 'dsr1'),
     new ApiKeyCreatedEvent(
         'k1',
@@ -257,6 +266,19 @@ describe('Published events — the wire contract of every tenant-service event',
             previous_role: null,
             actor: 'user:u1',
             auth_method: 'password'
+        });
+    });
+
+    it('asks for a sign-in reminder with ids only — notification-svc reads the address from the contact route (v5.3 signup)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'user.signin_reminder_requested')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft).toEqual({
+            eventType: 'user.signin_reminder_requested',
+            externalId: `user.signin_reminder_requested:u1:${NOW.toISOString()}`,
+            object: { type: 'user', id: 'u1' },
+            properties: { user_id: 'u1', tenant_id: T, requested_at: NOW.toISOString() }
         });
     });
 

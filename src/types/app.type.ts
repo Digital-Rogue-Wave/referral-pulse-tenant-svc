@@ -114,6 +114,7 @@ export type EventAction =
     | 'rotated'
     | 'invited'
     | 'anonymised'
+    | 'signin_reminder_requested'
     | 'action_required'
     | 'disputed'
     | 'refunded'
@@ -356,7 +357,8 @@ export type UserEventType =
     | 'user.disabled'
     | 'user.enabled'
     | 'user.invited'
-    | 'user.anonymised';
+    | 'user.anonymised'
+    | 'user.signin_reminder_requested';
 
 // API Key domain events
 export type ApiKeyEventType = 'api-key.created' | 'api-key.updated' | 'api-key.deleted' | 'api-key.rotated';

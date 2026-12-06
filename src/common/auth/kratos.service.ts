@@ -1,13 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isAxiosError } from 'axios';
 
+import { BaseException } from '@common/exceptions/base.exceptions';
 import { HttpClientService } from '@common/http/http-client.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 
 import type { OryConfig } from '@config/ory.config';
 
 import type { KratosIdentity } from '@app/types';
+
+/** Kratos UI message 4000007: "An account with the same identifier (email, phone, username, ...) exists already." */
+const KRATOS_IDENTIFIER_EXISTS = 4000007;
+
+interface KratosUiMessage {
+    id: number;
+    text?: string;
+}
+
+interface KratosFlowUi {
+    messages?: KratosUiMessage[];
+    nodes?: Array<{ attributes?: { name?: string }; messages?: KratosUiMessage[] }>;
+}
 
 @Injectable()
 export class KratosService {
@@ -85,6 +99,64 @@ export class KratosService {
             });
         }
         return true;
+    }
+
+    /**
+     * v5.3 `POST /v1/signup`: the Kratos native registration flow with the password method. Kratos applies its password
+     * policy, stores the credential and — verification being enabled — mails the verification link itself ("If
+     * verification is enabled, Ory Identities starts the verification process automatically when users sign up").
+     * The session the `session` after-hook may open is revoked at once: the person signs in after verifying.
+     *
+     * Kratos answers a rejected submission with 400 and the flow: UI message 4000007 means the identifier is taken
+     * (`exists`); any other message on the password node is a policy failure, raised as a 400 `validation_failed` on `password`.
+     * No retries and outside the circuit breaker, like `verifyPassword`: a 400 here is an expected answer.
+     */
+    async registerWithPassword(
+        email: string,
+        password: string,
+        traits: Record<string, unknown>
+    ): Promise<{ outcome: 'created'; identityId: string } | { outcome: 'exists' }> {
+        const flow = await this.http.get<{ id: string }>(`${this.publicUrl}/self-service/registration/api`);
+        let registered: { identity?: { id?: string }; session?: { id?: string } };
+        try {
+            const response = await this.http.post<{ identity?: { id?: string }; session?: { id?: string } }>(
+                `${this.publicUrl}/self-service/registration`,
+                { method: 'password', password, traits: { ...traits, email } },
+                { params: { flow: flow.data.id }, retries: 0, skipCircuitBreaker: true }
+            );
+            registered = response.data;
+        } catch (error) {
+            return this.registrationRejected(error);
+        }
+        const identityId = registered.identity?.id;
+        if (!identityId) {
+            throw new Error('Kratos registration answered without an identity');
+        }
+        const sessionId = registered.session?.id;
+        if (sessionId) {
+            await this.http.delete(`${this.adminUrl}/admin/sessions/${sessionId}`).catch(() => {
+                this.logger.warn('Could not revoke the registration session', { identityId });
+            });
+        }
+        return { outcome: 'created', identityId };
+    }
+
+    private registrationRejected(error: unknown): { outcome: 'exists' } {
+        if (!isAxiosError(error) || error.response?.status !== 400) {
+            throw error;
+        }
+        const ui = (error.response.data as { ui?: KratosFlowUi } | undefined)?.ui;
+        const messages = [...(ui?.messages ?? []), ...(ui?.nodes ?? []).flatMap((node) => node.messages ?? [])];
+        if (messages.some((message) => message.id === KRATOS_IDENTIFIER_EXISTS)) {
+            return { outcome: 'exists' };
+        }
+        const passwordProblem = (ui?.nodes ?? []).find((node) => node.attributes?.name === 'password')?.messages?.[0];
+        throw new BaseException(
+            'validation_failed',
+            passwordProblem?.text ?? 'The registration was rejected',
+            HttpStatus.BAD_REQUEST,
+            passwordProblem ? 'password' : undefined
+        );
     }
 
     async updateIdentityMetadata(

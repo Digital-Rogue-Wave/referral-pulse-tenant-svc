@@ -29,6 +29,8 @@ import { InvitationController, PublicInvitationController } from './invitation/i
 import { InvitationService } from './invitation/invitation.service';
 import { AdminTenantController } from './tenant/agnostic/admin-tenant.controller';
 import { PlatformTenantController } from './tenant/agnostic/platform-tenant.controller';
+import { SignupController } from './tenant/agnostic/signup.controller';
+import { SignupService } from './tenant/signup.service';
 import { AwareTenantController } from './tenant/aware/aware-tenant.controller';
 import { TenantStatsService } from './tenant/aware/tenant-stats.service';
 import { TenantService } from './tenant/tenant.service';
@@ -102,6 +104,16 @@ describe('Controllers delegate to their services', () => {
             [() => admin.delete('p1'), service.softDelete],
             [() => new PlanPublicController(service).listPublicPlans(), service.getPublicPlansCached]
         ]);
+    });
+
+    it('signup passes the caller IP Traefik forwarded, first hop only', async () => {
+        const service = mock<SignupService>();
+        const dto = { email: 'ada@acme.io', password: 'p', companyName: 'Acme', websiteUrl: 'https://acme.io' };
+
+        await new SignupController(service).signup(dto, { headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.2' }, ip: '10.0.0.2' } as never);
+        await new SignupController(service).signup(dto, { headers: {}, ip: '10.0.0.3' } as never);
+
+        expect(service.signup.mock.calls.map(([, ip]) => ip)).toEqual(['203.0.113.7', '10.0.0.3']);
     });
 
     it('tenants (tenant-scoped and platform-admin)', () => {

@@ -138,6 +138,23 @@ export class UserAnonymisedEvent extends BaseDomainEvent {
 }
 
 /**
+ * v5.3 API §2 `POST /v1/signup` for an address that already has an account: the answer stays the same 202 and the
+ * member gets a sign-in reminder instead of a verification mail. Not in the v5.3 Event Model — tenant-service's
+ * extension (decided 2026-12-06), for notification-svc, which resolves the address through the internal contact route.
+ */
+export class UserSigninReminderRequestedEvent extends BaseDomainEvent {
+    readonly eventType = 'user.signin_reminder_requested' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly requestedAt: Date
+    ) {
+        super();
+    }
+}
+
+/**
  * Event type constants for convenience
  */
 export const UserEvents = {
@@ -146,5 +163,6 @@ export const UserEvents = {
     LOGGED_IN: 'user.logged_in',
     REMOVED: 'user.removed',
     INVITED: 'user.invited',
-    ANONYMISED: 'user.anonymised'
+    ANONYMISED: 'user.anonymised',
+    SIGNIN_REMINDER_REQUESTED: 'user.signin_reminder_requested'
 } as const;

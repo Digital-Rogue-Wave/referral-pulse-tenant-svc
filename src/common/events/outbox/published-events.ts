@@ -45,7 +45,8 @@ import type {
     UserLoggedInEvent,
     UserRegisteredEvent,
     UserRemovedEvent,
-    UserRoleChangedEvent
+    UserRoleChangedEvent,
+    UserSigninReminderRequestedEvent
 } from '@domains/user';
 
 /** Event Model §2.3 `object.object_type`, extended with tenant-service's aggregates (additive enum values). */
@@ -268,6 +269,14 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `user.invited:${e.aggregateId}`,
             object: { type: 'invitation', id: e.aggregateId },
             properties: { invitation_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+        }
+    ],
+    'user.signin_reminder_requested': (e: UserSigninReminderRequestedEvent) => [
+        {
+            eventType: 'user.signin_reminder_requested',
+            externalId: `user.signin_reminder_requested:${e.aggregateId}:${e.requestedAt.toISOString()}`,
+            object: { type: 'user', id: e.aggregateId },
+            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, requested_at: e.requestedAt.toISOString() }
         }
     ],
     'user.logged_in': (e: UserLoggedInEvent) => [

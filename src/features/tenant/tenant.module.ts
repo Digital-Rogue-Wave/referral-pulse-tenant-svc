@@ -13,6 +13,8 @@ import { AwareTenantController } from './aware/aware-tenant.controller';
 import { AgnosticTenantController } from './agnostic/agnostic-tenant.controller';
 import { AdminTenantController } from './agnostic/admin-tenant.controller';
 import { PlatformTenantController } from './agnostic/platform-tenant.controller';
+import { SignupController } from './agnostic/signup.controller';
+import { SignupService } from './signup.service';
 import { InternalWidgetSecretController } from './internal-widget-secret.controller';
 
 // Services
@@ -50,6 +52,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         AgnosticTenantController,
         AdminTenantController,
         PlatformTenantController,
+        SignupController,
         InternalWidgetSecretController,
         TenantSettingsController,
         TenantRecordController
@@ -58,6 +61,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         // Core Services
         TenantService,
         AdminTenantService,
+        SignupService,
         WidgetSecretService,
         WidgetSecretVault,
         ProviderSecretCipher,

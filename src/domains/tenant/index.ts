@@ -24,6 +24,7 @@ import { InvitationResponse } from '@domains/invitation';
 
 import { TenantStatus } from './tenant.types';
 export { TenantStatus };
+export { SignupDto } from './signup.dto';
 
 // ============================================================
 // Props (shape of the Prisma model)
