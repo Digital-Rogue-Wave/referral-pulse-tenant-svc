@@ -178,7 +178,7 @@ affinity: {}
 topologySpreadConstraints: []
 
 # -------- Worker deployment (APP_MODE=worker) --------
-# The outbox relay, the Keto outbox, every BullMQ job and the account_verification Temporal worker run only here.
+# The outbox relay, the Keto outbox and every BullMQ job run only here.
 # It uses the web pod's image, security contexts, service account, envVars, secretVars and extraEnv.
 worker:
   enabled: true
@@ -358,11 +358,6 @@ envVars:
   # tuple like the rest of the fleet, so the token has to carry this as well as the grant.
   SERVICE_AUTH_SCOPE: "dsr.erase"
   SERVICE_NOTIFICATIONS_URL: "http://referral-pulse-notification-svc.default.svc.cluster.local:5005"
-  # Company verification (E1 D15): the KYB provider, its verification level (set in the Sumsub dashboard) and link life.
-  KYB_PROVIDER: "sumsub"
-  SUMSUB_BASE_URL: "https://api.sumsub.com"
-  SUMSUB_LEVEL_NAME: ""
-  KYB_LINK_TTL_SECONDS: "1800"
   # v5.2 US1.6.1: the account_verification Temporal workflow. tenant-service's own task queue: sharing another
   # service's queue would let this worker take that service's tasks. The worker runs in the worker deployment.
   # Set per environment: the address of the cluster's Temporal frontend (no other service records one yet).
@@ -395,9 +390,6 @@ secretVars:
   # This service's own Hydra client secret, for the erasure fan-out's outbound calls. Its client id and
   # token URL are in envVars; this half is not.
   SERVICE_AUTH_CLIENT_SECRET: ""
-  # Sumsub API credentials (E1 D15). Opening a verification session fails loudly without them.
-  SUMSUB_APP_TOKEN: ""
-  SUMSUB_SECRET_KEY: ""
   CH_PASSWORD: "sa"
   REDIS_USERNAME: "appuser"
   REDIS_PASSWORD: "super-secret"

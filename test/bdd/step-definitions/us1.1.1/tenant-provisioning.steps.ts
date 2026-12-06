@@ -126,17 +126,13 @@ When(
 
 // ─── Then ────────────────────────────────────────────────────────────────────
 
-Then(
-    'the response holds an active tenant {string} whose verification is {string}',
-    function (this: BddWorldInterface, name: string, verification: string) {
-        const tenant = (this.response?.body as { tenant?: Record<string, unknown> }).tenant;
-        assert.ok(tenant, `No tenant in the response: ${JSON.stringify(this.response?.body)}`);
-        assert.strictEqual(tenant['name'], name);
-        assert.strictEqual(tenant['status'], 'active');
-        assert.strictEqual(tenant['verification_status'], verification);
-        assert.ok(String(tenant['slug']).startsWith(SLUG_PREFIX));
-    }
-);
+Then('the response holds an active tenant {string}', function (this: BddWorldInterface, name: string) {
+    const tenant = (this.response?.body as { tenant?: Record<string, unknown> }).tenant;
+    assert.ok(tenant, `No tenant in the response: ${JSON.stringify(this.response?.body)}`);
+    assert.strictEqual(tenant['name'], name);
+    assert.strictEqual(tenant['status'], 'active');
+    assert.ok(String(tenant['slug']).startsWith(SLUG_PREFIX));
+});
 
 Then('the response holds a pending {string} invitation for {string}', function (this: BddWorldInterface, role: string, email: string) {
     const invitation = (this.response?.body as { owner_invitation?: Record<string, unknown> }).owner_invitation;
@@ -170,18 +166,17 @@ Then("the second tenant's slug is the first one's plus a 6-character suffix", as
 });
 
 Then(
-    /^the new tenant row is on plan "([a-z]+)" in "([A-Z]{2})", region "([a-z0-9-]+)", retention (\d+) months and "([a-z_]+)"$/,
-    async function (plan: string, country: string, region: string, retention: string, verification: string) {
+    /^the new tenant row is on plan "([a-z]+)" in "([A-Z]{2})", region "([a-z0-9-]+)", retention (\d+) months$/,
+    async function (plan: string, country: string, region: string, retention: string) {
         const row = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id } });
         assert.deepStrictEqual(
             {
                 plan: row.plan,
                 billingCountry: row.billingCountry,
                 dataRegion: row.dataRegion,
-                retentionMonths: row.retentionMonths,
-                verificationStatus: row.verificationStatus
+                retentionMonths: row.retentionMonths
             },
-            { plan, billingCountry: country, dataRegion: region, retentionMonths: Number(retention), verificationStatus: verification }
+            { plan, billingCountry: country, dataRegion: region, retentionMonths: Number(retention) }
         );
     }
 );

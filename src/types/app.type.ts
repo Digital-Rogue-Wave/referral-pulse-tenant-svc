@@ -117,8 +117,6 @@ export type EventAction =
     | 'action_required'
     | 'disputed'
     | 'refunded'
-    | 'verification_requested'
-    | 'verification_status_changed'
     | 'widget_secret_revealed'
     | 'widget_secret_rotated'
     | 'settings_updated'
@@ -392,8 +390,6 @@ export type TenantEventType =
     | 'tenant.restricted'
     | 'tenant.restored'
     | 'tenant.payment-status-changed'
-    | 'tenant.verification_requested'
-    | 'tenant.verified'
     | 'tenant.widget_secret_revealed'
     | 'tenant.widget_secret_rotated';
 

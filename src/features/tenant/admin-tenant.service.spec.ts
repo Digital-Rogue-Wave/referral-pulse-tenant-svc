@@ -28,8 +28,7 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
         events = mock<TransactionEventEmitterService>();
         tenants.freeSlug.mockResolvedValue('acme');
         tenants.insertTenant.mockImplementation(async (_tx, params) => ({
-            tenant: { id: params.id, name: params.name, slug: params.slug, status: 'active', createdAt: now, updatedAt: now } as never,
-            verificationId: 'verif-1'
+            tenant: { id: params.id, name: params.name, slug: params.slug, status: 'active', createdAt: now, updatedAt: now } as never
         }));
         invitations.issue.mockImplementation(
             async (_tx, params) =>
@@ -59,8 +58,6 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
             role: RoleEnum.OWNER,
             actingUserId: 'admin-1'
         });
-        // E1 D15: verification starts when the Owner opens a KYB session, not at creation.
-        expect(events.emitAfterCommit).not.toHaveBeenCalledWith('tenant.verification_requested', expect.anything());
         expect(result.tenant).toMatchObject({ id: inserted.id, name: 'Acme', slug: 'acme' });
         expect(result.ownerInvitation).toMatchObject({ email: 'owner@acme.com', role: RoleEnum.OWNER, status: 'pending' });
     });

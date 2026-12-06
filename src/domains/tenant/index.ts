@@ -22,8 +22,8 @@ import { InvitationResponse } from '@domains/invitation';
 // Enums (canonical definition lives in tenant.types.ts)
 // ============================================================
 
-import { TenantStatus, VerificationRecordStatus, VerificationStatus, VerificationType } from './tenant.types';
-export { TenantStatus, VerificationRecordStatus, VerificationStatus, VerificationType };
+import { TenantStatus } from './tenant.types';
+export { TenantStatus };
 
 // ============================================================
 // Props (shape of the Prisma model)
@@ -35,7 +35,6 @@ export interface TenantProps {
     slug: string;
     imageId?: string | null;
     status: string;
-    verificationStatus: string;
     paymentStatus: string;
     paymentStatusChangedAt?: Date | null;
     trialStartedAt?: Date | null;
@@ -301,9 +300,6 @@ export class TenantResponse {
     @ApiProperty({ enum: TenantStatus })
     status!: string;
 
-    @ApiProperty({ enum: VerificationStatus })
-    verificationStatus!: string;
-
     @ApiProperty()
     paymentStatus!: string;
 
@@ -449,7 +445,6 @@ class TenantResponseMapper extends BaseResponseMapper<TenantProps, TenantRespons
             slug: entity.slug,
             imageId: entity.imageId ?? null,
             status: entity.status,
-            verificationStatus: entity.verificationStatus,
             paymentStatus: entity.paymentStatus,
             paymentStatusChangedAt: entity.paymentStatusChangedAt ?? null,
             trialStartedAt: entity.trialStartedAt ?? null,
@@ -523,9 +518,6 @@ export class TenantRecordResponse {
 
     @ApiProperty({ description: 'The platform plan (Stripe Billing is the store of record)' })
     plan!: string;
-
-    @ApiProperty({ enum: ['unverified', 'pending_review', 'verified', 'rejected'] })
-    verificationStatus!: string;
 
     @ApiProperty({ type: String, nullable: true, description: 'ISO 3166-1 alpha-2' })
     billingCountry!: string | null;

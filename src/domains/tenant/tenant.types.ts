@@ -9,28 +9,3 @@ export enum TenantStatus {
     LOCKED = 'locked',
     CLOSED = 'closed'
 }
-
-/**
- * Company verification status (v5.2 DB Model §3 `tenants.verification_status`): `unverified` until the KYB provider
- * calls back, `pending_review` until a Super Admin decides, then `verified` or `rejected`.
- */
-export enum VerificationStatus {
-    UNVERIFIED = 'unverified',
-    PENDING_REVIEW = 'pending_review',
-    VERIFIED = 'verified',
-    REJECTED = 'rejected'
-}
-
-/** What a `tenant_verifications` row verifies (DB Model §3). Only `company` drives the tenant's status. */
-export enum VerificationType {
-    COMPANY = 'company',
-    TAX = 'tax',
-    PAYOUT_PROVIDER = 'payout_provider'
-}
-
-/** A verification's own state (v5.2 DB Model §3 `tenant_verifications.status`): the tenant's values once started. */
-export enum VerificationRecordStatus {
-    PENDING_REVIEW = 'pending_review',
-    VERIFIED = 'verified',
-    REJECTED = 'rejected'
-}

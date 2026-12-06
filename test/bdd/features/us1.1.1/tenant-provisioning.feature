@@ -16,8 +16,8 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Given I am signed in as a Super Admin
     When I create the tenant "Acme Provisioned" in "FR" for the owner "owner-prov@acme.com"
     Then the response status should be 201
-    And the new tenant row is on plan "free" in "FR", region "eu-central-1", retention 24 months and "unverified"
-    And the response holds an active tenant "Acme Provisioned" whose verification is "unverified"
+    And the new tenant row is on plan "free" in "FR", region "eu-central-1", retention 24 months
+    And the response holds an active tenant "Acme Provisioned"
 
 @us-1.1.1
 @ac-us-1.1.1-2

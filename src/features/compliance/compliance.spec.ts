@@ -502,10 +502,8 @@ describe('ConsentConsumer — reading consent off the bus', () => {
     beforeEach(() => {
         consent = mock<ConsentService>();
         consent.record.mockResolvedValue('recorded');
-        // A message that is not a KYB result (E1 D15) falls through to the consent registry.
         consumer = new ConsentConsumer(
             consent,
-            { handle: jest.fn().mockResolvedValue(false) } as never,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
             logger()

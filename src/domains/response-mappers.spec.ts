@@ -12,7 +12,6 @@ describe('response mappers — explicit field lists', () => {
             name: 'Acme',
             slug: 'acme',
             status: 'active',
-            verificationStatus: 'pending',
             paymentStatus: 'active',
             billingCountry: 'DE',
             dataRegion: 'eu-central-1',

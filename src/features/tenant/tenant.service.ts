@@ -38,7 +38,6 @@ import {
     DeletionScheduledResponse,
     tenantResponseMapper,
     TenantStatus,
-    VerificationStatus,
     UpdateTenantSettingsDto,
     TenantSettingsResponse,
     TenantRecordResponse
@@ -128,7 +127,6 @@ export class TenantService {
                 id: true,
                 name: true,
                 slug: true,
-                verificationStatus: true,
                 billingCountry: true,
                 retentionMonths: true,
                 dataRegion: true,
@@ -247,8 +245,7 @@ export class TenantService {
 
     /**
      * Writes the tenant row inside the caller's transaction and queues `tenant.created`. The caller adds the Owner
-     * (self-onboarding) or the Owner's invitation (platform admin). A new tenant is `unverified` with no verification
-     * row: company verification starts when the Owner opens a KYB session (`POST /v1/verification`, E1 D15).
+     * (self-onboarding) or the Owner's invitation (platform admin).
      */
     async insertTenant(
         tx: Prisma.TransactionClient,
@@ -272,7 +269,6 @@ export class TenantService {
                 billingCountry: params.billingCountry.toUpperCase(),
                 imageId: params.imageId ?? null,
                 status: TenantStatus.ACTIVE,
-                verificationStatus: VerificationStatus.UNVERIFIED,
                 paymentStatus: 'active',
                 trialStartedAt,
                 trialEndsAt,

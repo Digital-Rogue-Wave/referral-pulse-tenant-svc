@@ -37,7 +37,6 @@ import type {
     TenantUnlockedEvent,
     TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
-    TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
 } from '@domains/tenant/events/tenant.events';
 import type {
@@ -209,23 +208,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `tenant.widget_secret_rotated:${e.eventId}`,
             object: tenantObject(e),
             properties: { tenant_id: e.tenantId, kid: e.kid, previous_valid_until: iso(e.previousValidUntil) }
-        }
-    ],
-    // v5.2 Event Model §5.11: the four spec fields, plus the previous status and the reason (additive: the audit trail
-    // reads before / after from previous_, and the Owner's notice shows a rejection reason).
-    'tenant.verified': (e: TenantVerifiedEvent) => [
-        {
-            eventType: 'tenant.verified',
-            externalId: `tenant.verified:${e.eventId}`,
-            object: tenantObject(e),
-            properties: {
-                tenant_id: e.tenantId,
-                verification_status: e.verificationStatus,
-                previous_status: e.previousStatus,
-                decided_by: e.decidedBy,
-                decided_at: iso(e.decidedAt),
-                reason: e.reason
-            }
         }
     ],
 

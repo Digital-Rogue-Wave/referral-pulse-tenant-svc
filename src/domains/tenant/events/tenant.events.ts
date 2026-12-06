@@ -185,47 +185,6 @@ export class TenantDomainVerifiedEvent extends BaseDomainEvent {
     }
 }
 
-/**
- * The Owner opened a KYB session (`POST /v1/verification`). In-process only, for the audit trail: v5.2 publishes the
- * verification only as `tenant.verified`, when the status changes.
- */
-export class TenantVerificationRequestedEvent extends BaseDomainEvent {
-    readonly eventType = 'tenant.verification_requested' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly tenantName: string,
-        public readonly userId?: string,
-        public readonly verificationId?: string
-    ) {
-        super();
-    }
-}
-
-/**
- * v5.2 Event Model §5.11 `tenant.verified`, on every `verification_status` change (Payout Model §5 gate 1):
- * `pending_review` when the KYB provider calls back, `verified` or `rejected` on the Super Admin's decision.
- * `decidedBy` is `provider:{name}` or `staff:{identity}`.
- */
-export class TenantVerifiedEvent extends BaseDomainEvent {
-    readonly eventType = 'tenant.verified' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly previousStatus: string,
-        public readonly verificationStatus: string,
-        public readonly decidedBy: string,
-        public readonly decidedAt: Date,
-        public readonly reason: string | null,
-        /** The audit trail's actor: the same decider. */
-        public readonly userId: string = decidedBy
-    ) {
-        super();
-    }
-}
-
 // ============================================================
 // Event type constants
 // ============================================================
@@ -274,8 +233,6 @@ export const TenantEvents = {
     DELETION_CANCELLED: 'tenant.deletion-cancelled',
     OWNERSHIP_TRANSFERRED: 'tenant.ownership-transferred',
     DOMAIN_VERIFIED: 'tenant.domain-verified',
-    VERIFICATION_REQUESTED: 'tenant.verification_requested',
-    VERIFIED: 'tenant.verified',
     WIDGET_SECRET_REVEALED: 'tenant.widget_secret_revealed',
     WIDGET_SECRET_ROTATED: 'tenant.widget_secret_rotated'
 } as const;
