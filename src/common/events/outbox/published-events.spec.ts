@@ -63,7 +63,7 @@ const EVENTS: BaseDomainEvent[] = [
         T,
         T,
         { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
-        { billingCountry: 'DE', retentionMonths: 12 },
+        { billingCountry: 'DE', retentionMonths: 12, websiteUrl: null, brand: null, payoutSchedule: 'daily' },
         'u1'
     ),
     new TenantSuspendedEvent(T, T, 'fraud', NOW),
@@ -333,7 +333,7 @@ describe('Published events — the wire contract of every tenant-service event',
                 T,
                 T,
                 { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
-                { billingCountry: 'DE', retentionMonths: 12 },
+                { billingCountry: 'DE', retentionMonths: 12, websiteUrl: null, brand: null, payoutSchedule: 'daily' },
                 'u1'
             )
         );
@@ -342,7 +342,40 @@ describe('Published events — the wire contract of every tenant-service event',
             changed_fields: ['retention_months', 'vat_id'],
             billing_country: 'DE',
             retention_months: 12,
+            website_url: null,
+            brand_logo_url: null,
+            brand_primary_color: null,
+            brand_font: null,
+            payout_schedule: 'daily',
             actor: 'user:u1'
+        });
+    });
+
+    it('flattens the v5.3 brand snapshot into brand_* fields (Event Model §2.5: flat properties)', () => {
+        const [draft] = toPublishedEvents(
+            'tenant.settings_updated',
+            new TenantSettingsUpdatedEvent(
+                T,
+                T,
+                { brand: { from: null, to: { primaryColor: '#1A73E8' } } },
+                {
+                    billingCountry: null,
+                    retentionMonths: 24,
+                    websiteUrl: 'https://acme.io',
+                    brand: { logoUrl: 'https://acme.io/logo.svg', primaryColor: '#1A73E8', font: 'Inter' },
+                    payoutSchedule: 'weekly'
+                },
+                'u1'
+            )
+        );
+        expect(draft!.properties).toMatchObject({
+            changed_fields: ['brand'],
+            billing_country: null,
+            website_url: 'https://acme.io',
+            brand_logo_url: 'https://acme.io/logo.svg',
+            brand_primary_color: '#1A73E8',
+            brand_font: 'Inter',
+            payout_schedule: 'weekly'
         });
     });
 

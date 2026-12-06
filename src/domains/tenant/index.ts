@@ -11,7 +11,10 @@ import {
     MaxLength,
     IsISO31661Alpha2,
     ValidateIf,
-    ValidateNested
+    ValidateNested,
+    IsIn,
+    IsUrl,
+    Matches
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -129,6 +132,31 @@ export class LegalAddressDto {
     country!: string;
 }
 
+/** v5.3 DB Model §3 `tenants.payout_schedule`: when the batch worker builds and sends payout batches (R-RWD-07). */
+export const PAYOUT_SCHEDULES = ['daily', 'weekly', 'manual'] as const;
+export type PayoutSchedule = (typeof PAYOUT_SCHEDULES)[number];
+
+/** v5.3 DB Model §3 `tenants.brand`: pre-filled from the website analysis, edited in Settings, used by the widget. */
+export class TenantBrandDto {
+    @ApiPropertyOptional({ example: 'https://acme.com/logo.svg' })
+    @IsOptional()
+    @IsUrl({ protocols: ['https'], require_protocol: true })
+    @MaxLength(2048)
+    logoUrl?: string;
+
+    @ApiPropertyOptional({ example: '#1A73E8', description: 'Hex colour #RRGGBB' })
+    @IsOptional()
+    @Matches(/^#[0-9A-Fa-f]{6}$/)
+    primaryColor?: string;
+
+    @ApiPropertyOptional({ example: 'Inter', maxLength: 100 })
+    @IsOptional()
+    @IsString()
+    @IsNotEmpty()
+    @MaxLength(100)
+    font?: string;
+}
+
 /**
  * `PATCH /v1/tenant/settings` (v5.2 API §3.17): billing country, legal address, VAT id and raw-data retention, in
  * JSON through the global validation pipe. Every field is optional; legal address and VAT id can be cleared with
@@ -159,12 +187,37 @@ export class UpdateTenantSettingsDto {
     @IsOptional()
     @IsInt()
     retentionMonths?: number;
+
+    @ApiPropertyOptional({ type: String, nullable: true, description: 'v5.3: entered at signup, confirmed at "New campaign"' })
+    @IsOptional()
+    @ValidateIf((_dto, value) => value !== null)
+    @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+    @MaxLength(2048)
+    websiteUrl?: string | null;
+
+    @ApiPropertyOptional({ type: TenantBrandDto, nullable: true, description: 'v5.3: the widget brand' })
+    @IsOptional()
+    @ValidateIf((_dto, value) => value !== null)
+    @ValidateNested()
+    @Type(() => TenantBrandDto)
+    brand?: TenantBrandDto | null;
+
+    @ApiPropertyOptional({ enum: PAYOUT_SCHEDULES, description: 'v5.3: money configuration — needs `password`' })
+    @IsOptional()
+    @IsIn(PAYOUT_SCHEDULES)
+    payoutSchedule?: PayoutSchedule;
+
+    @ApiPropertyOptional({ description: 'v5.3 R-ACT-08: asked again to change the payout schedule (money configuration)' })
+    @IsOptional()
+    @IsString()
+    @IsNotEmpty()
+    password?: string;
 }
 
 /** `GET` and `PATCH /v1/tenant/settings`: the settings the Owner changes there. */
 export class TenantSettingsResponse {
-    @ApiProperty({ description: 'ISO 3166-1 alpha-2' })
-    billingCountry!: string;
+    @ApiProperty({ type: String, nullable: true, description: 'ISO 3166-1 alpha-2; null until the card is added or set here' })
+    billingCountry!: string | null;
 
     @ApiProperty({ type: LegalAddressDto, nullable: true })
     legalAddress!: LegalAddressDto | null;
@@ -174,6 +227,15 @@ export class TenantSettingsResponse {
 
     @ApiProperty({ minimum: 6, maximum: 36 })
     retentionMonths!: number;
+
+    @ApiProperty({ type: String, nullable: true })
+    websiteUrl!: string | null;
+
+    @ApiProperty({ type: TenantBrandDto, nullable: true })
+    brand!: TenantBrandDto | null;
+
+    @ApiProperty({ enum: PAYOUT_SCHEDULES })
+    payoutSchedule!: PayoutSchedule;
 }
 
 export class TransferOwnershipDto {
@@ -506,7 +568,7 @@ export class WidgetSigningSecretsResponse {
     secrets!: WidgetSigningSecretResponse[];
 }
 
-/** `GET /v1/tenant` (v5.2 API §3.17, US1.7.3): the tenant record. */
+/** `GET /v1/tenant` (v5.3 API §3.17, US1.7.3): the tenant record. */
 export class TenantRecordResponse {
     @ApiProperty()
     id!: string;
@@ -528,6 +590,24 @@ export class TenantRecordResponse {
 
     @ApiProperty()
     dataRegion!: string;
+
+    @ApiProperty({ enum: ['ok', 'trial_locked', 'cap_reached'], description: 'v5.3 R-ACT-09/10' })
+    planState!: string;
+
+    @ApiProperty({ type: Date })
+    trialEndsAt!: Date;
+
+    @ApiProperty({ description: 'A card is on file (Stripe Billing)' })
+    cardOnFile!: boolean;
+
+    @ApiProperty({ type: String, nullable: true })
+    websiteUrl!: string | null;
+
+    @ApiProperty({ type: TenantBrandDto, nullable: true })
+    brand!: TenantBrandDto | null;
+
+    @ApiProperty({ enum: PAYOUT_SCHEDULES })
+    payoutSchedule!: PayoutSchedule;
 }
 
 // Re-export events for convenience

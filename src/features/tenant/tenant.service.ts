@@ -40,7 +40,8 @@ import {
     TenantStatus,
     UpdateTenantSettingsDto,
     TenantSettingsResponse,
-    TenantRecordResponse
+    TenantRecordResponse,
+    PayoutSchedule
 } from '@domains/tenant';
 
 import {
@@ -118,7 +119,10 @@ export class TenantService {
         return tenantResponseMapper.toResponse(tenant) as TenantProfileResponse;
     }
 
-    /** `GET /v1/tenant` (v5.2 API Â§3.17): the tenant record; `plan` is the row's own, kept in step by the billing webhook. */
+    /**
+     * `GET /v1/tenant` (v5.3 API §3.17): the tenant record; `plan` is the row's own, kept in step by the billing webhook.
+     * `card_on_file` is whether Stripe reported a card, never the card itself.
+     */
     async getRecord(): Promise<TenantRecordResponse> {
         const tenantId = this.tenantContext.getTenantId()!;
         const tenant = await this.prisma.tenant.findFirst({
@@ -130,13 +134,25 @@ export class TenantService {
                 billingCountry: true,
                 retentionMonths: true,
                 dataRegion: true,
-                plan: true
+                plan: true,
+                planState: true,
+                trialEndsAt: true,
+                cardOnFileAt: true,
+                websiteUrl: true,
+                brand: true,
+                payoutSchedule: true
             }
         });
         if (!tenant) {
             throw new NotFoundException(`Tenant ${tenantId} not found`);
         }
-        return tenant;
+        const { cardOnFileAt, brand, payoutSchedule, ...record } = tenant;
+        return {
+            ...record,
+            cardOnFile: cardOnFileAt !== null,
+            brand: (brand as TenantRecordResponse['brand']) ?? null,
+            payoutSchedule: payoutSchedule as PayoutSchedule
+        };
     }
 
     /**
@@ -403,8 +419,11 @@ export class TenantService {
         if (Object.keys(changes).length === 0) {
             return toTenantSettings(tenant);
         }
+        if (changes.payoutSchedule) {
+            await this.assertMoneyChangeConfirmed(user, tenantId, dto.password);
+        }
         const updateData = Object.fromEntries(
-            Object.entries(changes).map(([field, change]) => [field, change.to === null && field === 'legalAddress' ? Prisma.DbNull : change.to])
+            Object.entries(changes).map(([field, change]) => [field, change.to === null && JSON_SETTINGS.has(field) ? Prisma.DbNull : change.to])
         );
         const updated = await this.applyChange(tenantId, updateData, (row) => [
             TenantEvents.SETTINGS_UPDATED,
@@ -412,7 +431,13 @@ export class TenantService {
                 row.id,
                 row.id,
                 changes,
-                { billingCountry: row.billingCountry, retentionMonths: row.retentionMonths },
+                {
+                    billingCountry: row.billingCountry,
+                    retentionMonths: row.retentionMonths,
+                    websiteUrl: row.websiteUrl,
+                    brand: (row.brand as TenantSettingsUpdatedEvent['snapshot']['brand']) ?? null,
+                    payoutSchedule: row.payoutSchedule
+                },
                 user.userId
             )
         ]);
@@ -577,6 +602,19 @@ export class TenantService {
      * The JWT carries the application user id, not the Kratos identity id, so the
      * identity has to be resolved from `users.kratos_identity_id` first.
      */
+    /** v5.3 Product Spec R-ACT-08: changing money configuration (here the payout schedule) asks for the password again. */
+    private async assertMoneyChangeConfirmed(user: IAuthenticatedUser, tenantId: string, password: string | undefined): Promise<void> {
+        if (!password) {
+            throw new BaseException(
+                'missing_required_field',
+                'Changing the payout schedule asks for your password again',
+                HttpStatus.BAD_REQUEST,
+                'password'
+            );
+        }
+        await this.assertPasswordConfirmed(user, tenantId, password);
+    }
+
     private async assertPasswordConfirmed(user: IAuthenticatedUser, tenantId: string, password: string): Promise<void> {
         const record = await this.prisma.user.findFirst({
             where: { id: user.userId, tenantId, deletedAt: null },
@@ -702,9 +740,15 @@ function toTenantSettings(tenant: Tenant): TenantSettingsResponse {
         billingCountry: tenant.billingCountry,
         legalAddress: (tenant.legalAddress as TenantSettingsResponse['legalAddress']) ?? null,
         vatId: tenant.vatId,
-        retentionMonths: tenant.retentionMonths
+        retentionMonths: tenant.retentionMonths,
+        websiteUrl: tenant.websiteUrl,
+        brand: (tenant.brand as TenantSettingsResponse['brand']) ?? null,
+        payoutSchedule: tenant.payoutSchedule as PayoutSchedule
     });
 }
+
+/** The JSON settings columns: cleared with SQL NULL, not a JSON null. */
+const JSON_SETTINGS: ReadonlySet<string> = new Set(['legalAddress', 'brand']);
 
 const RETENTION_MONTHS = { min: 6, max: 36 } as const;
 
@@ -726,7 +770,10 @@ function settingsChanges(tenant: Tenant, dto: UpdateTenantSettingsDto): Record<s
         legalAddress:
             dto.legalAddress === undefined ? undefined : dto.legalAddress && { ...dto.legalAddress, country: dto.legalAddress.country.toUpperCase() },
         vatId: dto.vatId,
-        retentionMonths: dto.retentionMonths
+        retentionMonths: dto.retentionMonths,
+        websiteUrl: dto.websiteUrl,
+        brand: dto.brand === undefined ? undefined : dto.brand && { ...dto.brand },
+        payoutSchedule: dto.payoutSchedule
     };
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     for (const [field, to] of Object.entries(wanted)) {

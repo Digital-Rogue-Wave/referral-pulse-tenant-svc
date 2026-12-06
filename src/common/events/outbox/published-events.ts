@@ -131,6 +131,13 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 changed_fields: Object.keys(e.changes).map(toSnakeCase).sort(),
                 billing_country: e.snapshot.billingCountry,
                 retention_months: e.snapshot.retentionMonths,
+                // v5.3 Event Model: the snapshot adds website_url, brand (logo_url, primary_color, font) and payout_schedule.
+                // Properties are flat (§2.5), so the brand travels as three brand_* fields.
+                website_url: e.snapshot.websiteUrl,
+                brand_logo_url: e.snapshot.brand?.logoUrl ?? null,
+                brand_primary_color: e.snapshot.brand?.primaryColor ?? null,
+                brand_font: e.snapshot.brand?.font ?? null,
+                payout_schedule: e.snapshot.payoutSchedule,
                 actor: toAuditActor(e.userId)
             }
         }

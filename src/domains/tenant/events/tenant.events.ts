@@ -42,7 +42,8 @@ export class TenantUpdatedEvent extends BaseDomainEvent {
 /**
  * v5.2 Event Model §5.11 `tenant.settings_updated`: the Owner changed settings through PATCH /v1/tenant/settings.
  * Carries the changed fields and a snapshot of the billing country and retention window, which retention jobs and
- * the services that word notices or apply tax rules read. Legal address and VAT id are named, never published.
+ * the services that word notices or apply tax rules read, plus (v5.3) the website URL, the widget brand Ingestion
+ * serves and the payout schedule the batch worker reads. Legal address and VAT id are named, never published.
  */
 export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
     readonly eventType = 'tenant.settings_updated' as const;
@@ -51,7 +52,13 @@ export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
         public readonly aggregateId: string,
         public readonly tenantId: string,
         public readonly changes: Record<string, { from: unknown; to: unknown }>,
-        public readonly snapshot: { billingCountry: string | null; retentionMonths: number },
+        public readonly snapshot: {
+            billingCountry: string | null;
+            retentionMonths: number;
+            websiteUrl: string | null;
+            brand: { logoUrl?: string; primaryColor?: string; font?: string } | null;
+            payoutSchedule: string;
+        },
         public readonly userId?: string
     ) {
         super();
