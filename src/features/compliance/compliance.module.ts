@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { UsersModule } from '@app/features/users/users.module';
-import { ReferralArrModule } from '@app/features/billing/referral-arr.module';
+import { PlanStateModule } from '@app/features/billing/plan-state.module';
 import { ServiceTokenProvider } from '@common/clients/service-token.provider';
 
 import { ConsentConsumer } from './consent.consumer';
@@ -20,7 +20,7 @@ import { ErasureClient } from './erasure.client';
  * service's own, so the fan-out calls the handler directly rather than over HTTP to itself.
  */
 @Module({
-    imports: [UsersModule, ReferralArrModule],
+    imports: [UsersModule, PlanStateModule],
     controllers: [DsrController],
     providers: [DsrService, DsrFanOutService, DsrFanOutWorker, ErasureClient, ServiceTokenProvider, ConsentService, ConsentConsumer],
     exports: [DsrService]

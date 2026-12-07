@@ -21,6 +21,7 @@ import { PlanStripeSyncService } from './plan-stripe-sync.service';
 import { BillingUsageQueueService } from './billing-queue.service';
 import { PaymentStatusEscalationService } from './payment-status-escalation.service';
 import { TrialLifecycleService } from './trial-lifecycle.service';
+import { PlanStateModule } from './plan-state.module';
 
 // Processors
 import { BillingUsageProcessor } from './processors/billing-usage.processor';
@@ -40,7 +41,7 @@ import { BillingUsageProcessor } from './processors/billing-usage.processor';
 const DEV_ONLY_CONTROLLERS = process.env.ENABLE_TEST_ROUTES === 'true' ? [TestBillingController] : [];
 
 @Module({
-    imports: [TenantModule, EventsModule],
+    imports: [TenantModule, EventsModule, PlanStateModule],
     controllers: [
         BillingController,
         PlanAdminController,

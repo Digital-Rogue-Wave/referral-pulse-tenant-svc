@@ -43,6 +43,14 @@ Feature: The Owner sees the current plan and its referral ARR cap (US1.8.1)
     When analytics reports a referral ARR of 100 for that company computed at "2026-12-04T02:00:00Z"
     And I send a GET request to "/api/v1/billing/plan" with that token
     Then the referral ARR is 5000000 computed at "2026-12-06T02:00:00.000Z"
+    And that company's plan-state changes in the outbox are:
+      | plan | plan_state  | previous_state | reason      |
+      | grow | cap_reached | ok             | cap_reached |
+    When analytics reports a referral ARR of 4000000 for that company computed at "2026-12-07T02:00:00Z"
+    Then that company's plan-state changes in the outbox are:
+      | plan | plan_state  | previous_state | reason      |
+      | grow | cap_reached | ok             | cap_reached |
+      | grow | ok          | cap_reached    | cap_cleared |
 
 @extension
   Scenario: The sold plans are offered, each with its referral ARR cap and a price field

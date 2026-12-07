@@ -1,5 +1,5 @@
 import { BaseDomainEvent } from '@domains/common/events';
-import type { SignupSource } from '../tenant.types';
+import type { PlanState, PlanStateChangeReason, SignupSource } from '../tenant.types';
 
 // ============================================================
 // Tenant Domain Events
@@ -63,6 +63,30 @@ export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
             payoutSchedule: string;
         },
         public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
+/**
+ * v5.3 Event Model `tenant.plan_state_changed` (Product Spec R-ACT-09/10): the plan or its state moved — the trial
+ * locked, a card lifted the lock, the referral ARR reached or left the cap, or the plan changed. Ingestion's edge copy,
+ * referral-service, campaign-service and notifications act on it.
+ */
+export class TenantPlanStateChangedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.plan_state_changed' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly plan: string,
+        public readonly planState: PlanState,
+        public readonly previousState: PlanState,
+        public readonly reason: PlanStateChangeReason,
+        /** Minor units of `currency`; null on an uncapped plan. */
+        public readonly cap: { referralArr: number | null; currency: string },
+        public readonly referralArr12m: number | null,
+        public readonly changedAt: Date
     ) {
         super();
     }
@@ -234,6 +258,7 @@ export const TenantEvents = {
     CREATED: 'tenant.created',
     UPDATED: 'tenant.updated',
     SETTINGS_UPDATED: 'tenant.settings_updated',
+    PLAN_STATE_CHANGED: 'tenant.plan_state_changed',
     DELETED: 'tenant.deleted',
     SUSPENDED: 'tenant.suspended',
     UNSUSPENDED: 'tenant.unsuspended',

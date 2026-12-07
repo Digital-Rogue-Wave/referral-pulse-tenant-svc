@@ -4,13 +4,15 @@
  * Redis, so it is cleared first to read what the seed holds.
  */
 
-import { After, Before, Given, Then, When } from '@cucumber/cucumber';
+import { After, Before, DataTable, Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 
 import type { Message } from '@aws-sdk/client-sqs';
 
 import { PLAN_CAP_CURRENCY, referralArrCapOf } from '../../../../src/common/enums/billing.enum';
+import { PrivilegedDatabaseService } from '../../../../src/database/privileged-database.service';
+import { PlanStateService } from '../../../../src/features/billing/plan-state.service';
 import { PlanService } from '../../../../src/features/billing/plan.service';
 import { ConsentConsumer } from '../../../../src/features/compliance/consent.consumer';
 import { getTestApp } from '../../support/app.bootstrap';
@@ -78,6 +80,15 @@ Given("I am that billing company's Owner", function (this: BddWorldInterface) {
     this.currentToken = makeActiveUserToken(theCompany().tenantId, theCompany().ownerUserId);
 });
 
+/**
+ * The trial sweep's decision for this one company (the sweep itself, with its paying and manual-invoicing exceptions, is
+ * unit-tested; running it here would sweep every tenant of the shared database).
+ */
+Given("that company's trial expired without a card", async function () {
+    const app = getTestApp();
+    await app.get(PrivilegedDatabaseService).$transaction((tx) => app.get(PlanStateService).apply(tx, theCompany().tenantId, { trialExpired: true }));
+});
+
 /** Analytics' daily `analytics.referral_arr_computed`, as SNS fans it out to this service's queue (v5.3 R-ACT-10). */
 When(
     /^analytics reports a referral ARR of (\d+) for that company computed at "([^"]+)"$/,
@@ -95,6 +106,19 @@ When(
 );
 
 // ─── Then ────────────────────────────────────────────────────────────────────
+
+/** v5.3 Event Model `tenant.plan_state_changed`, as queued in the outbox for this company, oldest first. */
+Then("that company's plan-state changes in the outbox are:", async function (table: DataTable) {
+    const rows = await fixturesPrisma.eventOutbox.findMany({
+        where: { tenantId: theCompany().tenantId, eventType: 'tenant.plan_state_changed' },
+        orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }]
+    });
+    const queued = rows.map((row) => {
+        const p = (row.payload as { properties: Record<string, unknown> }).properties;
+        return { plan: p['plan'], plan_state: p['plan_state'], previous_state: p['previous_state'], reason: p['reason'] };
+    });
+    assert.deepStrictEqual(queued, table.hashes());
+});
 
 Then('the plans offered are {string}', function (this: BddWorldInterface, names: string) {
     const plans = this.response?.body as { name: string }[];

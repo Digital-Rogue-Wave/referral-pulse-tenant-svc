@@ -9,6 +9,7 @@ import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { MetricsService } from '@common/monitoring/metrics.service';
 
+import { PlanStateService } from './plan-state.service';
 import { StripeService } from './stripe.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 
@@ -33,6 +34,7 @@ describe('StripeWebhookService', () => {
     let prisma: MockProxy<DatabaseService>;
     let stripe: MockProxy<StripeService>;
     let events: MockProxy<TransactionEventEmitterService>;
+    let planState: MockProxy<PlanStateService>;
     let tx: {
         billing: { findFirst: jest.Mock; upsert: jest.Mock; updateMany: jest.Mock };
         tenant: { findUnique: jest.Mock; updateMany: jest.Mock; update: jest.Mock };
@@ -71,7 +73,8 @@ describe('StripeWebhookService', () => {
         events = mock<TransactionEventEmitterService>();
         const metrics = mock<MetricsService>();
         metrics.createCounter.mockReturnValue({ add: jest.fn() } as never);
-        service = new StripeWebhookService(prisma as never, stripe, events, metrics, mock<AppLoggerService>());
+        planState = mock<PlanStateService>();
+        service = new StripeWebhookService(prisma as never, stripe, events, metrics, mock<AppLoggerService>(), planState);
     });
 
     describe('delivery guarantees', () => {
@@ -195,10 +198,13 @@ describe('StripeWebhookService', () => {
                 where: { id: 'ten_1', trialEndsAt: { gt: expect.any(Date) } },
                 data: { trialEndsAt: expect.any(Date) }
             });
-            // DB Model §3: the plan and both Stripe references are mirrored on the tenant (US1.8.2).
-            expect(tx.tenant.update).toHaveBeenCalledWith({
-                where: { id: 'ten_1' },
-                data: { plan: 'grow', stripeCustomerId: 'cus_1', stripeSubscriptionId: 'sub_new' }
+            // DB Model §3: the plan and both Stripe references are mirrored on the tenant (US1.8.2), with the card the
+            // checkout collected (v5.3 `card_on_file_at`), through the plan state (R-ACT-09/10).
+            expect(planState.apply).toHaveBeenCalledWith(tx, 'ten_1', {
+                plan: 'grow',
+                stripeCustomerId: 'cus_1',
+                stripeSubscriptionId: 'sub_new',
+                cardOnFileAt: new Date(CREATED * 1000)
             });
             expect(emitted()).toEqual(['subscription.created', 'subscription.changed']);
         });

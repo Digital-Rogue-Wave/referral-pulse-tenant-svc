@@ -33,9 +33,10 @@ import {
     TenantUnsuspendedEvent,
     TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
-    TenantWidgetSecretRotatedEvent
+    TenantWidgetSecretRotatedEvent,
+    TenantPlanStateChangedEvent
 } from '@domains/tenant/events/tenant.events';
-import { SignupSource } from '@domains/tenant/tenant.types';
+import { PlanState, PlanStateChangeReason, SignupSource } from '@domains/tenant/tenant.types';
 import {
     UserAnonymisedEvent,
     UserInvitedEvent,
@@ -58,6 +59,17 @@ const HASH = 'a'.repeat(64);
 const EVENTS: BaseDomainEvent[] = [
     new TenantCreatedEvent(T, T, 'Acme', 'acme', 'k1', NOW, NOW, 'u1', { dataRegion: 'eu-central-1', retentionMonths: 24 }),
     new TenantUpdatedEvent(T, T, { retentionMonths: { from: 24, to: 12 } }, 'u1'),
+    new TenantPlanStateChangedEvent(
+        T,
+        T,
+        'trial',
+        PlanState.TRIAL_LOCKED,
+        PlanState.OK,
+        PlanStateChangeReason.TRIAL_EXPIRED,
+        { referralArr: null, currency: 'EUR' },
+        null,
+        NOW
+    ),
     new TenantSettingsUpdatedEvent(
         T,
         T,
@@ -332,6 +344,36 @@ describe('Published events — the wire contract of every tenant-service event',
             reason: 'HubSpot 503'
         });
         expect(draft!.externalId).toBe('connection.sync_failed:c2:delivery-1');
+    });
+
+    it('publishes tenant.plan_state_changed with the v5.3 Event Model fields, the cap flattened (§2.5)', () => {
+        const changedAt = new Date('2026-12-07T02:00:00Z');
+        const [draft] = toPublishedEvents(
+            'tenant.plan_state_changed',
+            new TenantPlanStateChangedEvent(
+                T,
+                T,
+                'grow',
+                PlanState.CAP_REACHED,
+                PlanState.OK,
+                PlanStateChangeReason.CAP_REACHED,
+                { referralArr: 5_000_000, currency: 'EUR' },
+                5_100_000,
+                changedAt
+            )
+        );
+        expect(draft).toMatchObject({ eventType: 'tenant.plan_state_changed', object: { type: 'tenant', id: T } });
+        expect(draft!.properties).toEqual({
+            tenant_id: T,
+            plan: 'grow',
+            plan_state: 'cap_reached',
+            previous_state: 'ok',
+            reason: 'cap_reached',
+            cap_referral_arr: 5_000_000,
+            cap_currency: 'EUR',
+            referral_arr_12m: 5_100_000,
+            changed_at: changedAt.toISOString()
+        });
     });
 
     it('publishes tenant.settings_updated with the changed fields and the snapshot, never the VAT id or address (v5.2 Event Model §5.11)', () => {

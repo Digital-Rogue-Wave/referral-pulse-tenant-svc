@@ -31,6 +31,26 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
     Then that company's tenant row is on plan "scale" with its Stripe customer and subscription
     When Stripe reports that company's subscription ended
     Then that company's tenant row is on plan "trial" with its Stripe customer and no subscription
+    And that company's plan-state changes in the outbox are:
+      | plan  | plan_state | previous_state | reason       |
+      | grow  | ok         | ok             | plan_changed |
+      | scale | ok         | ok             | plan_changed |
+      | trial | ok         | ok             | plan_changed |
+
+@extension
+  Scenario: A trial that expired without a card is locked, and the card taken at checkout lifts the lock (v5.3 R-ACT-09)
+    Given that company's trial expired without a card
+    When I send a GET request to "/api/v1/billing/plan" with that token
+    Then the response status should be 200
+    And the plan state is "trial_locked"
+    When Stripe reports that company's "grow" checkout completed
+    And I send a GET request to "/api/v1/billing/plan" with that token
+    Then the plan state is "ok"
+    And a card is on file
+    And that company's plan-state changes in the outbox are:
+      | plan  | plan_state   | previous_state | reason        |
+      | trial | trial_locked | ok             | trial_expired |
+      | grow  | ok           | trial_locked   | card_on_file  |
 
 @us-1.8.2
 @ac-us-1.8.2-3

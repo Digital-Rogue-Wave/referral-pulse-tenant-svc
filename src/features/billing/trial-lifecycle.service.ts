@@ -10,7 +10,8 @@ import { RedisService } from '@common/redis/redis.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 
 import { BillingEvents, TrialReminderEvent, TrialExpiredEvent, SubscriptionChangedEvent } from '@domains/billing';
-import { mirrorBillingOnTenant } from './tenant-billing-mirror';
+import { PlanStateService } from './plan-state.service';
+import { tenantMirrorOf } from './tenant-billing-mirror';
 
 @Injectable()
 export class TrialLifecycleService {
@@ -21,7 +22,8 @@ export class TrialLifecycleService {
         private readonly prisma: PrivilegedDatabaseService,
         private readonly logger: AppLoggerService,
         private readonly redis: RedisService,
-        private readonly txEventEmitter: TransactionEventEmitterService
+        private readonly txEventEmitter: TransactionEventEmitterService,
+        private readonly planState: PlanStateService
     ) {
         this.logger.setContext(TrialLifecycleService.name);
     }
@@ -111,7 +113,6 @@ export class TrialLifecycleService {
                         stripeSubscriptionId: null
                     }
                 });
-                await mirrorBillingOnTenant(tx, billing.tenantId, { plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null });
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CHANGED,
                     new SubscriptionChangedEvent(
@@ -124,7 +125,10 @@ export class TrialLifecycleService {
                     )
                 );
             }
-            await tx.tenant.update({ where: { id: tenantId }, data: { planState: PlanState.TRIAL_LOCKED } });
+            // v5.3 R-ACT-09: the tenant is locked (with its plan back on the trial when billing was reset), announced as
+            // tenant.plan_state_changed.
+            const mirror = resetBilling ? tenantMirrorOf({ plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null }) : {};
+            await this.planState.apply(tx, tenantId, { ...mirror, trialExpired: true });
             if (announce) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.TRIAL_EXPIRED,

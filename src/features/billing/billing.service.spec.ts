@@ -13,6 +13,7 @@ import { TenantStatsService } from '@app/features/tenant/aware/tenant-stats.serv
 import { TenantService } from '@app/features/tenant/tenant.service';
 
 import { BillingService } from './billing.service';
+import { PlanStateService } from './plan-state.service';
 import { PortalOfferService } from './portal-offer.service';
 import { StripeService } from './stripe.service';
 
@@ -89,7 +90,8 @@ describe('BillingService — the tenant’s subscription', () => {
             tenants,
             stats,
             dates,
-            portalOffer
+            portalOffer,
+            mock<PlanStateService>()
         );
     });
 

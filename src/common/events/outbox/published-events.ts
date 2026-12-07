@@ -31,6 +31,7 @@ import type {
     TenantDomainVerifiedEvent,
     TenantLockedEvent,
     TenantOwnershipTransferredEvent,
+    TenantPlanStateChangedEvent,
     TenantSuspendedEvent,
     TenantUnlockedEvent,
     TenantSettingsUpdatedEvent,
@@ -141,6 +142,25 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 brand_font: e.snapshot.brand?.font ?? null,
                 payout_schedule: e.snapshot.payoutSchedule,
                 actor: toAuditActor(e.userId)
+            }
+        }
+    ],
+    'tenant.plan_state_changed': (e: TenantPlanStateChangedEvent) => [
+        {
+            eventType: 'tenant.plan_state_changed',
+            externalId: `tenant.plan_state_changed:${e.eventId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                plan: e.plan,
+                plan_state: e.planState,
+                previous_state: e.previousState,
+                reason: e.reason,
+                // Properties are flat (Event Model §2.5), so the cap travels as cap_referral_arr and cap_currency.
+                cap_referral_arr: e.cap.referralArr,
+                cap_currency: e.cap.currency,
+                referral_arr_12m: e.referralArr12m,
+                changed_at: iso(e.changedAt)
             }
         }
     ],

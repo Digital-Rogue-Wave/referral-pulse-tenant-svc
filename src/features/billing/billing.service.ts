@@ -30,7 +30,8 @@ import { CursorPage, DEFAULT_PAGE_LIMIT, ListQueryDto } from '@common/http-contr
 
 import { StripeService } from './stripe.service';
 import { subscriptionPeriod } from './stripe-objects';
-import { mirrorBillingOnTenant } from './tenant-billing-mirror';
+import { PlanStateService } from './plan-state.service';
+import { tenantMirrorOf } from './tenant-billing-mirror';
 import { PortalOfferService } from './portal-offer.service';
 
 @Injectable()
@@ -44,7 +45,8 @@ export class BillingService {
         private readonly tenantService: TenantService,
         private readonly tenantStatsService: TenantStatsService,
         private readonly dateService: DateService,
-        private readonly portalOffer: PortalOfferService
+        private readonly portalOffer: PortalOfferService,
+        private readonly planState: PlanStateService
     ) {
         this.logger.setContext(BillingService.name);
     }
@@ -298,7 +300,7 @@ export class BillingService {
                     deletedAt: now
                 }
             });
-            await mirrorBillingOnTenant(tx, tenantId, { plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null });
+            await this.planState.apply(tx, tenantId, tenantMirrorOf({ plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null }));
             if (billing.stripeSubscriptionId) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CANCELLED,

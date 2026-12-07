@@ -21,7 +21,8 @@ import {
 
 import { StripeService } from './stripe.service';
 import { idOf, invoiceRefs, subscriptionPeriod, toSubscriptionStatus } from './stripe-objects';
-import { mirrorBillingOnTenant } from './tenant-billing-mirror';
+import { PlanStateService, type TenantPlanChange } from './plan-state.service';
+import { tenantMirrorOf } from './tenant-billing-mirror';
 
 type Tx = Prisma.TransactionClient;
 type Outcome = 'processed' | 'ignored';
@@ -49,7 +50,8 @@ export class StripeWebhookService {
         private readonly stripe: StripeService,
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly metrics: MetricsService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly planState: PlanStateService
     ) {
         this.logger.setContext(StripeWebhookService.name);
     }
@@ -185,13 +187,21 @@ export class StripeWebhookService {
         const subscriptionId = paid ? (idOf(session.subscription) ?? null) : null;
         const customerId = idOf(session.customer) ?? null;
         const paymentIntentId = idOf(session.payment_intent);
-        const applied = await this.advance(tx, billing, event, {
-            plan,
-            status: paid ? SubscriptionStatusEnum.ACTIVE : SubscriptionStatusEnum.NONE,
-            stripeSubscriptionId: subscriptionId,
-            stripeCustomerId: customerId,
-            ...(paymentIntentId ? { stripeTransactionId: paymentIntentId } : {})
-        });
+        // A paid checkout collected the card (v5.3 DB Model §3 `card_on_file_at`): it lifts a trial lock (R-ACT-09).
+        const card = paid ? { cardOnFileAt: new Date(event.created * 1000) } : {};
+        const applied = await this.advance(
+            tx,
+            billing,
+            event,
+            {
+                plan,
+                status: paid ? SubscriptionStatusEnum.ACTIVE : SubscriptionStatusEnum.NONE,
+                stripeSubscriptionId: subscriptionId,
+                stripeCustomerId: customerId,
+                ...(paymentIntentId ? { stripeTransactionId: paymentIntentId } : {})
+            },
+            card
+        );
         if (!applied) {
             return 'ignored';
         }
@@ -413,9 +423,16 @@ export class StripeWebhookService {
 
     /**
      * Applies `data` only if no newer Stripe event was applied to this billing yet (compare-and-set on
-     * `last_stripe_event_at`). Returns false for a stale event.
+     * `last_stripe_event_at`), and its plan, Stripe references and `card` to the tenant with the plan state.
+     * Returns false for a stale event.
      */
-    private async advance(tx: Tx, billing: Billing, event: Stripe.Event, data: Prisma.BillingUpdateManyMutationInput): Promise<boolean> {
+    private async advance(
+        tx: Tx,
+        billing: Billing,
+        event: Stripe.Event,
+        data: Prisma.BillingUpdateManyMutationInput,
+        card: Pick<TenantPlanChange, 'cardOnFileAt'> = {}
+    ): Promise<boolean> {
         const at = new Date(event.created * 1000);
         const { count } = await tx.billing.updateMany({
             where: { id: billing.id, OR: [{ lastStripeEventAt: null }, { lastStripeEventAt: { lte: at } }] },
@@ -424,8 +441,9 @@ export class StripeWebhookService {
         if (count === 0) {
             this.logger.warn('Ignoring a Stripe event older than the state already applied', { stripeEventId: event.id, type: event.type });
         }
-        if (count === 1) {
-            await mirrorBillingOnTenant(tx, billing.tenantId, data);
+        const tenantChange = { ...tenantMirrorOf(data), ...card };
+        if (count === 1 && Object.keys(tenantChange).length > 0) {
+            await this.planState.apply(tx, billing.tenantId, tenantChange);
         }
         return count === 1;
     }

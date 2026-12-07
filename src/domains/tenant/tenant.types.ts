@@ -17,6 +17,15 @@ export enum PlanState {
     CAP_REACHED = 'cap_reached'
 }
 
+/** v5.3 Event Model `tenant.plan_state_changed.reason`: what moved the plan or its state. */
+export enum PlanStateChangeReason {
+    TRIAL_EXPIRED = 'trial_expired',
+    CARD_ON_FILE = 'card_on_file',
+    CAP_REACHED = 'cap_reached',
+    CAP_CLEARED = 'cap_cleared',
+    PLAN_CHANGED = 'plan_changed'
+}
+
 /** v5.3 DB Model §3 `tenants.signup_source`: `POST /v1/signup` or `POST /platform/v1/tenants`. */
 export enum SignupSource {
     SELF_SERVICE = 'self_service',

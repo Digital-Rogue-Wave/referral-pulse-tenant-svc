@@ -50,6 +50,10 @@ Then('the plan state is {string}', function (this: BddWorldInterface, planState:
     assert.strictEqual(body(this)['plan_state'], planState);
 });
 
+Then('a card is on file', function (this: BddWorldInterface) {
+    assert.strictEqual(body(this)['card_on_file'], true);
+});
+
 Then(
     /^a member of that company with the role "(owner|operator|viewer|support)" gets (\d{3}) from "([^"]+)"$/,
     async function (this: BddWorldInterface, role: RoleEnum, status: string, path: string) {
