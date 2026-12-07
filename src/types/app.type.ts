@@ -315,6 +315,7 @@ export type ErrorCode =
     | 'tenant_locked'
     | 'tenant_context_required'
     | 'payment_required'
+    | 'trial_expired'
     | 'plan_limit_exceeded'
     | 'file_not_found'
     | 'file_upload_failed'

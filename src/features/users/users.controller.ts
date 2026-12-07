@@ -5,6 +5,7 @@ import { AllowNoTenant } from '@common/auth/allow-no-tenant.decorator';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import type { IAuthenticatedUser } from '@app/types';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 
 import { AddUserDto, UpdateUserRoleDto, UserResponse } from '@domains/user';
@@ -23,6 +24,7 @@ export class UsersController {
 
     /** v5.2 API §3.17: any JWT — a token with no tenant (invitee, removed or disabled member) gets its email only. */
     @AllowNoTenant()
+    @AllowTrialLockedTenant()
     @Get('me')
     @ApiOperation({ summary: 'The caller: id, email, role, perms snapshot and tenant' })
     @ApiOkResponse({ description: 'The authenticated user profile' })

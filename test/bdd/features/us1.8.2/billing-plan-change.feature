@@ -40,6 +40,18 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
 @extension
   Scenario: A trial that expired without a card is locked, and the card taken at checkout lifts the lock (v5.3 R-ACT-09)
     Given that company's trial expired without a card
+    When I send a GET request to "/api/v1/users" with that token
+    Then the response status should be 402
+    And the error code is "trial_expired"
+    When I send a POST request to "/api/v1/api-keys" with body:
+      """
+      { "name": "locked", "type": "secret" }
+      """
+    Then the response status should be 402
+    When I send a GET request to "/api/v1/users/me" with that token
+    Then the response status should be 200
+    When I send a GET request to "/api/v1/tenant" with that token
+    Then the response status should be 200
     When I send a GET request to "/api/v1/billing/plan" with that token
     Then the response status should be 200
     And the plan state is "trial_locked"
@@ -47,6 +59,8 @@ Feature: The Owner changes the plan through a Stripe subscription (US1.8.2)
     And I send a GET request to "/api/v1/billing/plan" with that token
     Then the plan state is "ok"
     And a card is on file
+    When I send a GET request to "/api/v1/users" with that token
+    Then the response status should be 200
     And that company's plan-state changes in the outbox are:
       | plan  | plan_state   | previous_state | reason        |
       | trial | trial_locked | ok             | trial_expired |

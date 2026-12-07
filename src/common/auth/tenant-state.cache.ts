@@ -13,6 +13,8 @@ export interface TenantAccessState {
     deletedAt: string | null;
     lockedAt: string | null;
     lockUntil: string | null;
+    /** v5.3 `tenants.plan_state`: `trial_locked` closes the tenant API (R-ACT-09). */
+    planState: string;
 }
 
 /** Short enough that a change made by another pod (which cannot evict this pod's view) is seen quickly. */
@@ -22,7 +24,7 @@ const key = (tenantId: string): string => `${tenantId}:access`;
 
 /**
  * Cache of the tenant state read on every request by `TenantAccessGuard`. Entries live 15 s and are
- * dropped as soon as a state change commits (suspend, lock, deletion, payment status). Redis being down
+ * dropped as soon as a state change commits (suspend, lock, deletion, payment status, plan state). Redis being down
  * degrades to a database read, never to an open door.
  */
 @Injectable()
@@ -42,7 +44,7 @@ export class TenantStateCache {
         }
         const tenant = await this.prisma.tenant.findUnique({
             where: { id: tenantId },
-            select: { status: true, paymentStatus: true, deletedAt: true, lockedAt: true, lockUntil: true }
+            select: { status: true, paymentStatus: true, deletedAt: true, lockedAt: true, lockUntil: true, planState: true }
         });
         if (!tenant) {
             return null;
@@ -52,7 +54,8 @@ export class TenantStateCache {
             paymentStatus: tenant.paymentStatus,
             deletedAt: tenant.deletedAt?.toISOString() ?? null,
             lockedAt: tenant.lockedAt?.toISOString() ?? null,
-            lockUntil: tenant.lockUntil?.toISOString() ?? null
+            lockUntil: tenant.lockUntil?.toISOString() ?? null,
+            planState: tenant.planState
         };
         await this.quietly(() => this.redis.set(key(tenantId), state, { tenantScoped: false, ttl: TTL_SECONDS }));
         return state;
@@ -64,6 +67,7 @@ export class TenantStateCache {
     @OnEvent('tenant.unlocked', { async: true })
     @OnEvent('tenant.deleted', { async: true })
     @OnEvent('tenant.payment-status-changed', { async: true })
+    @OnEvent('tenant.plan_state_changed', { async: true })
     async evict(event: BaseDomainEvent): Promise<void> {
         await this.quietly(() => this.redis.del(key(event.tenantId), false));
     }

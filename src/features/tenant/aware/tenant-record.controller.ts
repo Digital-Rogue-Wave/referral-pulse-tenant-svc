@@ -4,6 +4,7 @@ import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swa
 import type { IAuthenticatedUser } from '@app/types';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
 import { TenantRecordResponse, WidgetSigningSecretsResponse } from '@domains/tenant';
 
 import { TenantService } from '../tenant.service';
@@ -25,6 +26,7 @@ export class TenantRecordController {
     @ApiOperation({ summary: 'The tenant record: name, slug, plan, verification status, billing country, retention, data region' })
     @ApiOkResponse({ type: TenantRecordResponse })
     @RequirePermission('tenant:read')
+    @AllowTrialLockedTenant()
     @HttpCode(HttpStatus.OK)
     @Get()
     async get(): Promise<TenantRecordResponse> {
