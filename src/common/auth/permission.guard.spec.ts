@@ -11,7 +11,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { AuthorizationService } from './authz/authorization.service';
 import { ServiceCapability } from './authz/keto-tuples';
 import { PermissionGuard } from './permission.guard';
-import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+import { DASHBOARD_ONLY_KEY, LIVE_CHECK_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
 
 type RouteMetadata = Partial<Record<string, unknown>>;
 
@@ -175,6 +175,16 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('then an authenticated route with no permission metadata is allowed (e.g. /users/me)', async () => {
             expect(await run(human(), {})).toBe(true);
+        });
+
+        it('then a @LiveCheck route re-checks even a coarse permission against Keto (v5.3 API §3.17 audit log)', async () => {
+            authorization.userHas.mockResolvedValue(false);
+            expectDenied(await run(human(['tenant:read']), { [PERMISSIONS_KEY]: ['tenant:read'], [LIVE_CHECK_KEY]: true }));
+            expect(authorization.userHas).toHaveBeenCalledWith('user-1', 'tenant-1', 'tenant:read');
+
+            authorization.userHas.mockResolvedValue(true);
+            expect(await run(human(['tenant:read']), { [PERMISSIONS_KEY]: ['tenant:read'], [LIVE_CHECK_KEY]: true })).toBe(true);
+            expect(request.liveChecked).toBe(true);
         });
     });
 

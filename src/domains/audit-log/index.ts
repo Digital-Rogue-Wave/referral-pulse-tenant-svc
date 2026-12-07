@@ -49,15 +49,17 @@ export class AuditLogQueryDto extends ListQueryDto {
     @Length(1, 80)
     actor?: string;
 
+    /** v5.3 API §3.17 `from`: entries at or after this time. */
     @ApiPropertyOptional({ format: 'date-time' })
     @IsOptional()
     @IsDateString()
-    occurredAfter?: string;
+    from?: string;
 
+    /** v5.3 API §3.17 `to`: entries before this time. */
     @ApiPropertyOptional({ format: 'date-time' })
     @IsOptional()
     @IsDateString()
-    occurredBefore?: string;
+    to?: string;
 }
 
 /** One operator action. The client IP is kept only as a hash and is not returned. */

@@ -14,6 +14,7 @@ import { RetentionSweeperWorker } from '../../../../src/features/retention/reten
 import { getTestApp } from '../../support/app.bootstrap';
 import { cleanupTenant, createActiveTenant, fixturesPrisma, purgeAuditRows } from '../../support/db.fixtures';
 import { makeActiveUserToken, makeApiKeyToken, makeServiceToken } from '../../support/jwt.helper';
+import { setKetoTuples } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 import { theCompany } from '../common/billing-plan.steps';
 
@@ -86,8 +87,11 @@ Given('another company has an audit entry {string}', async function (action: str
 });
 
 Given('I am a member of that billing company without tenant:read', function (this: BddWorldInterface) {
+    // The route checks tenant:read live (v5.3 API §3.17), so Keto, not the token, must lack it. Fresh subject: decisions are cached.
     const perms = ALL_PERMISSIONS.filter((p) => p !== 'tenant:read');
-    this.currentToken = makeActiveUserToken(theCompany().tenantId, 'user-bdd-no-audit-read', [...perms]);
+    const userId = `user-bdd-no-audit-read-${ulid()}`;
+    setKetoTuples(`user:${userId}`, theCompany().tenantId, perms);
+    this.currentToken = makeActiveUserToken(theCompany().tenantId, userId, [...perms]);
 });
 
 Given(
@@ -123,12 +127,12 @@ When('I read the audit log filtered by target {string} {string}', async function
 });
 
 When('I read the audit log for the period from {int} to {int} days ago', async function (this: BddWorldInterface, from: number, to: number) {
-    await readTrail(this, { occurred_after: daysAgo(from).toISOString(), occurred_before: daysAgo(to).toISOString() });
+    await readTrail(this, { from: daysAgo(from).toISOString(), to: daysAgo(to).toISOString() });
 });
 
 When('I read the audit log for the period from {int} day(s) ago to now', async function (this: BddWorldInterface, from: number) {
     period = { from: daysAgo(from), to: new Date(Date.now() + 60_000) };
-    await readTrail(this, { occurred_after: period.from.toISOString(), occurred_before: period.to.toISOString() });
+    await readTrail(this, { from: period.from.toISOString(), to: period.to.toISOString() });
 });
 
 When("that company's secret API key calls {string}", async function (this: BddWorldInterface, path: string) {
@@ -178,10 +182,23 @@ Then('the page holds every entry of that company in that period, and none from b
     assert.ok(!entries.some((entry) => entry.action === 'program.updated'), 'the 40-day-old entry is in the page');
 });
 
-Then('the refusal says the endpoint is available in the dashboard only', function (this: BddWorldInterface) {
-    const error = (this.response?.body as { error?: { code?: string; message?: string } }).error;
-    assert.strictEqual(error?.code, 'authorization_error');
-    assert.match(error?.message ?? '', /dashboard only/);
+Then(
+    'the trail holds an {string} entry by the Owner, with the filter action {string}',
+    async function (this: BddWorldInterface, action: string, filtered: string) {
+        const reads = await fixturesPrisma.auditLog.findMany({
+            where: { tenantId: theCompany().tenantId, action, actor: `user:${theCompany().ownerUserId}` }
+        });
+        assert.ok(
+            reads.some((read) => (read.after as Record<string, unknown> | null)?.action === filtered),
+            `no ${action} entry with the filter: ${JSON.stringify(reads)}`
+        );
+    }
+);
+
+Then('the first audit entry is this very read, by the Owner', function (this: BddWorldInterface) {
+    const [first] = page(this).data;
+    assert.strictEqual(first!.action, 'audit_log.read');
+    assert.strictEqual(first!.actor, `user:${theCompany().ownerUserId}`);
 });
 
 Then("the active tenant's audit entry is kept", async function () {
@@ -197,9 +214,9 @@ Then('the tenant closed 13 months ago has no audit entry left', async function (
 });
 
 Then(
-    'the first audit entry is {string} by the Owner, from {string} to {string}',
-    function (this: BddWorldInterface, action: string, from: string, to: string) {
-        const [first] = page(this).data;
+    /^the (first|next) audit entry is "([^"]+)" by the Owner, from "([^"]+)" to "([^"]+)"$/,
+    function (this: BddWorldInterface, which: string, action: string, from: string, to: string) {
+        const first = page(this).data[which === 'first' ? 0 : 1];
         assert.strictEqual(first!.action, action);
         assert.strictEqual(first!.actor, `user:${theCompany().ownerUserId}`);
         assert.deepStrictEqual(first!.before, { currency_code: from });

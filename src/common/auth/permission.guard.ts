@@ -12,7 +12,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { AuthorizationService } from './authz/authorization.service';
 import type { ServiceCapability } from './authz/keto-tuples';
 import { LIVE_CHECK_PERMISSIONS, Permission } from './authz/permission-catalog';
-import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+import { DASHBOARD_ONLY_KEY, LIVE_CHECK_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
 
 /** The principals a `@DashboardOnly` route accepts: a dashboard session, or a Super Admin in the platform console. */
 const CONSOLE_SOURCES: ReadonlySet<string> = new Set(['dashboard', 'super_admin']);
@@ -85,10 +85,11 @@ export class PermissionGuard implements CanActivate {
         if (capabilities.length > 0 && permissions.length === 0) {
             throw this.denied('This endpoint is reserved for internal services');
         }
+        const liveRoute = this.reflector.getAllAndOverride<boolean>(LIVE_CHECK_KEY, targets) === true;
         for (const permission of permissions) {
-            await this.authorizePermission(user, permission);
+            await this.authorizePermission(user, permission, liveRoute);
         }
-        request.liveChecked = permissions.some((permission) => LIVE_CHECK_PERMISSIONS.has(permission));
+        request.liveChecked = permissions.some((permission) => liveRoute || LIVE_CHECK_PERMISSIONS.has(permission));
         return true;
     }
 
@@ -129,13 +130,13 @@ export class PermissionGuard implements CanActivate {
      * subject. The gateway issued it only after a live check of the platform admin grant, so it passes the live-checked
      * permissions too ("permanent full access", R-ACT-02) — from its token, like every other one.
      */
-    private async authorizePermission(user: IAuthenticatedUser, permission: Permission): Promise<void> {
+    private async authorizePermission(user: IAuthenticatedUser, permission: Permission, liveRoute = false): Promise<void> {
         const isSuperAdmin = user.source === 'super_admin';
         if (!user.tenantId || (!user.userId && !isSuperAdmin)) {
             throw this.denied(`Missing permission: ${permission}`);
         }
         const allowed =
-            LIVE_CHECK_PERMISSIONS.has(permission) && !isSuperAdmin
+            (liveRoute || LIVE_CHECK_PERMISSIONS.has(permission)) && !isSuperAdmin
                 ? await this.authorization.userHas(user.userId, user.tenantId, permission)
                 : (user.perms ?? []).includes(permission);
         if (!allowed) {
