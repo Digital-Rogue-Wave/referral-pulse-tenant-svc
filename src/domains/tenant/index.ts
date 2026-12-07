@@ -14,10 +14,12 @@ import {
     ValidateNested,
     IsIn,
     IsUrl,
+    IsEnum,
     Matches
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
+import { BillingPlanEnum } from '@common/enums/billing.enum';
 import { BaseResponseMapper } from '@common/helper';
 import { InvitationResponse } from '@domains/invitation';
 
@@ -314,15 +316,19 @@ export class AdminLockTenantDto {
     lockUntil?: string;
 }
 
-/** Platform-admin tenant creation (US1.1.1): the client's Owner joins through the invitation sent to `owner_email`. */
+/**
+ * Platform-admin tenant creation (v5.3 API §3.17 `POST /platform/v1/tenants`: `{company_name, owner_email, website_url?,
+ * plan?}`): the client's Owner joins through the invitation sent to `owner_email`. `slug` and `billing_country` are kept
+ * as optional extras (continuation rule).
+ */
 export class AdminCreateTenantDto {
     @ApiProperty()
     @IsString()
     @IsNotEmpty()
     @MaxLength(255)
-    name!: string;
+    companyName!: string;
 
-    @ApiPropertyOptional({ description: 'Derived from the name when omitted' })
+    @ApiPropertyOptional({ description: 'Derived from the company name when omitted' })
     @IsOptional()
     @IsString()
     @IsNotEmpty()
@@ -333,9 +339,18 @@ export class AdminCreateTenantDto {
     @IsEmail()
     ownerEmail!: string;
 
-    @ApiProperty({ description: 'ISO 3166-1 alpha-2 billing country (v5.2 DB Model §3: required)', example: 'DE' })
+    @ApiPropertyOptional({ enum: BillingPlanEnum, description: 'v5.3: the plan the tenant starts on; trial when omitted' })
+    @IsOptional()
+    @IsEnum(BillingPlanEnum)
+    plan?: BillingPlanEnum;
+
+    @ApiPropertyOptional({
+        description: 'ISO 3166-1 alpha-2 billing country (v5.3 DB Model §3: nullable, set later from Stripe or Settings)',
+        example: 'DE'
+    })
+    @IsOptional()
     @IsISO31661Alpha2()
-    billingCountry!: string;
+    billingCountry?: string;
 
     @ApiPropertyOptional({ example: 'https://acme.com', description: 'v5.3 API §3.17: optional on the platform create' })
     @IsOptional()

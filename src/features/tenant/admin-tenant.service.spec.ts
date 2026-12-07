@@ -7,6 +7,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { RoleEnum } from '@common/enums/role.enum';
+import { BillingPlanEnum } from '@common/enums/billing.enum';
 
 import { InvitationService } from '../invitation/invitation.service';
 import { AdminTenantService } from './admin-tenant.service';
@@ -49,7 +50,7 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
 
     it('creates the tenant from the platform with an OWNER invitation in one transaction, the invited Owner keeping the announced user id', async () => {
         const result = await service.create(
-            { name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE', websiteUrl: 'https://acme.com' },
+            { companyName: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE', websiteUrl: 'https://acme.com' },
             'admin-1'
         );
 
@@ -73,11 +74,18 @@ describe('AdminTenantService.create — tenant provisioning by a platform admin'
         expect(result.ownerInvitation).toMatchObject({ email: 'owner@acme.com', role: RoleEnum.OWNER, status: 'pending' });
     });
 
+    it('takes the v5.3 body: the plan is passed on, and no billing country is left for Stripe or Settings', async () => {
+        await service.create({ companyName: 'Acme', ownerEmail: 'owner@acme.com', plan: BillingPlanEnum.GROW }, 'admin-1');
+
+        const [, inserted] = tenants.insertTenant.mock.calls[0]!;
+        expect(inserted).toMatchObject({ name: 'Acme', plan: 'grow', billingCountry: null });
+    });
+
     it('writes nothing when the slug is taken', async () => {
         tenants.freeSlug.mockRejectedValue(new BaseException('duplicate_resource', 'Slug "acme" is already in use', HttpStatus.CONFLICT, 'slug'));
 
         await expect(
-            service.create({ name: 'Acme', slug: 'acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1')
+            service.create({ companyName: 'Acme', slug: 'acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1')
         ).rejects.toMatchObject({
             status: HttpStatus.CONFLICT
         });

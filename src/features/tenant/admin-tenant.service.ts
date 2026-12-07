@@ -35,15 +35,16 @@ export class AdminTenantService {
     async create(dto: AdminCreateTenantDto, adminUserId: string): Promise<AdminTenantCreatedResponse> {
         const id = ulid();
         const ownerUserId = ulid();
-        const slug = await this.tenants.freeSlug(dto.name, id, dto.slug);
+        const slug = await this.tenants.freeSlug(dto.companyName, id, dto.slug);
 
         const { tenant, invitation } = await this.prisma.$transaction(async (tx) => {
             const inserted = await this.tenants.insertTenant(tx, {
                 id,
-                name: dto.name,
+                name: dto.companyName,
                 slug,
-                billingCountry: dto.billingCountry,
+                billingCountry: dto.billingCountry ?? null,
                 websiteUrl: dto.websiteUrl,
+                plan: dto.plan,
                 ownerUserId,
                 signupSource: SignupSource.PLATFORM,
                 actingUserId: adminUserId

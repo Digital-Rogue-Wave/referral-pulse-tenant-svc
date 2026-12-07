@@ -51,14 +51,22 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     And that tenant.created names the invited Owner and the platform source
 
 @extension
-  Scenario: A tenant without a billing country is refused and nothing is created
+  Scenario: The v5.3 body takes the company name, the owner email and a plan; the billing country comes later
+    Given I am signed in as a Super Admin
+    When I create the tenant "bdd-prov Grow Client" on plan "grow" for the owner "owner-grow@acme.com", with neither country nor slug
+    Then the response status should be 201
+    And the new tenant is on plan "grow" with no billing country, and tenant.created says so
+    And the new tenant has exactly one pending "owner" invitation for "owner-grow@acme.com"
+
+@extension
+  Scenario: An unknown plan is refused and nothing is created
     Given I am signed in as a Super Admin
     When I send a POST request to "/api/platform/v1/tenants" with body:
       """
-      { "name": "Acme No Country", "owner_email": "owner-nocountry@acme.com" }
+      { "company_name": "Acme Unknown Plan", "owner_email": "owner-noplan@acme.com", "plan": "platinum" }
       """
     Then the response status should be 400
-    And no invitation exists for "owner-nocountry@acme.com"
+    And no invitation exists for "owner-noplan@acme.com"
 
 @extension
   Scenario: A taken slug is refused and nothing is created
@@ -86,7 +94,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Given I am signed in as a Super Admin
     When I send a POST request to "/api/platform/v1/tenants" with body:
       """
-      { "name": "Acme Invalid", "owner_email": "not-an-email", "billing_country": "DE" }
+      { "company_name": "Acme Invalid", "owner_email": "not-an-email", "billing_country": "DE" }
       """
     Then the response status should be 400
 

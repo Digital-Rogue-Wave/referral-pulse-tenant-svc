@@ -139,7 +139,7 @@ describe('Controllers delegate to their services', () => {
             [() => platform.list({}), adminTenants.list],
             [() => platform.findOne('t2'), adminTenants.findOne],
             [() => platform.close('t2', USER), service.closeAsAdmin],
-            [() => platform.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
+            [() => platform.create({ companyName: 'Acme', ownerEmail: 'owner@acme.com' }, USER), adminTenants.create]
         ]);
     });
 

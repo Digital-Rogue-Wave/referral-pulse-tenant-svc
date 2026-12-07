@@ -282,6 +282,8 @@ export class TenantService {
             /** v5.3 DB Model §3: not asked at signup; set later from Stripe or Settings → Billing. */
             billingCountry: string | null;
             websiteUrl?: string;
+            /** v5.3 platform create: the plan the tenant starts on (the column's default, trial, when omitted). */
+            plan?: BillingPlanEnum;
             imageId?: string;
             /** Chosen by the caller, which writes the Owner (or the Owner's invitation) with it next: `tenant.created` names it and is queued first. */
             ownerUserId: string;
@@ -298,6 +300,7 @@ export class TenantService {
                 slug: params.slug,
                 billingCountry: params.billingCountry?.toUpperCase() ?? null,
                 websiteUrl: params.websiteUrl ?? null,
+                ...(params.plan ? { plan: params.plan } : {}),
                 signupSource: params.signupSource,
                 imageId: params.imageId ?? null,
                 status: TenantStatus.ACTIVE,

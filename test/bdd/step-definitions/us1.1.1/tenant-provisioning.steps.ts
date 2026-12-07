@@ -95,13 +95,35 @@ Given('{string} is signed in with the Ory identity {string}', function (this: Bd
 When(
     /^I create the tenant "([^"]+)" in "([A-Z]{2})" for the owner "([^"]+)"$/,
     async function (this: BddWorldInterface, name: string, country: string, ownerEmail: string) {
-        await postTenant(this, { name, slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`, owner_email: ownerEmail, billing_country: country });
+        await postTenant(this, {
+            company_name: name,
+            slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`,
+            owner_email: ownerEmail,
+            billing_country: country
+        });
     }
 );
 
 When('I create another tenant with the same slug for the owner {string}', async function (this: BddWorldInterface, ownerEmail: string) {
     const taken = newTenant().slug;
-    await postTenant(this, { name: 'Acme Again', slug: taken, owner_email: ownerEmail, billing_country: 'DE' });
+    await postTenant(this, { company_name: 'Acme Again', slug: taken, owner_email: ownerEmail, billing_country: 'DE' });
+});
+
+When(
+    'I create the tenant {string} on plan {string} for the owner {string}, with neither country nor slug',
+    async function (this: BddWorldInterface, name: string, plan: string, ownerEmail: string) {
+        // The slug is derived from the name: a "bdd-prov" name keeps it under the feature's clean-up prefix.
+        await postTenant(this, { company_name: `${name} ${RUN_ID}`, owner_email: ownerEmail, plan });
+    }
+);
+
+Then('the new tenant is on plan {string} with no billing country, and tenant.created says so', async function (plan: string) {
+    const row = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id } });
+    assert.ok(row.slug.startsWith(SLUG_PREFIX), `slug ${row.slug}`);
+    assert.deepStrictEqual([row.plan, row.billingCountry], [plan, null]);
+    const [created] = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
+    const properties = (created!.payload as { properties: Record<string, unknown> }).properties;
+    assert.deepStrictEqual([properties['plan'], properties['billing_country']], [plan, null]);
 });
 
 When(
