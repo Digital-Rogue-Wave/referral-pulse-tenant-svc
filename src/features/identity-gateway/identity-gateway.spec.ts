@@ -178,6 +178,19 @@ describe('CredentialResolverService', () => {
             expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(60);
         });
 
+        it('then a publishable key carries its allowed origins for the gateway check (v5.3)', async () => {
+            apiKeys.validateKey.mockResolvedValue({
+                id: 'key-1',
+                tenantId: 't1',
+                keyType: ApiKeyType.PUBLISHABLE,
+                allowedOrigins: ['https://shop.example.com']
+            } as never);
+
+            const payload = verify((await resolver.resolve('rai_pub_abc')).token);
+
+            expect(payload).toMatchObject({ allowed_origins: ['https://shop.example.com'] });
+        });
+
         it('then an unknown key is unauthenticated', async () => {
             apiKeys.validateKey.mockResolvedValue(null);
             const error = await resolver.resolve('rai_live_nope').catch((e: BaseException) => e);

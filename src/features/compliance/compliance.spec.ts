@@ -18,6 +18,7 @@ import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
 import { ComplianceEvents, DsrReceiptStatus, DsrRequestType, DsrStatus, DSR_DEADLINE_DAYS } from '@domains/compliance';
 import { OperatorErasureService } from '@app/features/users/operator-erasure.service';
 import { ReferralArrService } from '@app/features/billing/referral-arr.service';
+import { ApiKeyService } from '@app/features/api-key/api-key.service';
 
 import { ConsentConsumer } from './consent.consumer';
 import { ConsentService } from './consent.service';
@@ -499,6 +500,7 @@ describe('ConsentService — the consent registry', () => {
 describe('ConsentConsumer — reading consent off the bus', () => {
     let consent: MockProxy<ConsentService>;
     let referralArr: MockProxy<ReferralArrService>;
+    let apiKeys: MockProxy<ApiKeyService>;
     let consumer: ConsentConsumer;
 
     beforeEach(() => {
@@ -506,9 +508,12 @@ describe('ConsentConsumer — reading consent off the bus', () => {
         consent.record.mockResolvedValue('recorded');
         referralArr = mock<ReferralArrService>();
         referralArr.record.mockResolvedValue('applied');
+        apiKeys = mock<ApiKeyService>();
+        apiKeys.recordScriptLoaded.mockResolvedValue(true);
         consumer = new ConsentConsumer(
             consent,
             referralArr,
+            apiKeys,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
             logger()
@@ -592,6 +597,41 @@ describe('ConsentConsumer — reading consent off the bus', () => {
         ])('passes over an event with %s without failing the message', async (_case, fields) => {
             await expect(deliver({ event_type: 'analytics.referral_arr_computed', ...fields })).resolves.toBeUndefined();
             expect(referralArr.record).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('v5.3 sdk.script_loaded, on the same queue (R-SDK-09)', () => {
+        const event = {
+            event_type: 'sdk.script_loaded',
+            tenant: { tenant_id: TENANT },
+            properties: {
+                tenant_id: TENANT,
+                publishable_key_id: 'key-pub-1',
+                origins: ['https://www.acme.com'],
+                first_loaded_at: NOW.toISOString()
+            }
+        };
+
+        it("records the key's first load and origins from Event Ingestion's system envelope, and reads no consent", async () => {
+            await deliver({ messageId: 'm1', eventType: 'sdk.script_loaded', tenantId: TENANT, payload: event });
+
+            expect(apiKeys.recordScriptLoaded).toHaveBeenCalledWith({
+                tenantId: TENANT,
+                publishableKeyId: 'key-pub-1',
+                origins: ['https://www.acme.com'],
+                firstLoadedAt: NOW
+            });
+            expect(consent.record).not.toHaveBeenCalled();
+        });
+
+        it('reads the bare event too', async () => {
+            await deliver(event);
+            expect(apiKeys.recordScriptLoaded).toHaveBeenCalledWith(expect.objectContaining({ publishableKeyId: 'key-pub-1' }));
+        });
+
+        it('passes over an event without a key without failing the message', async () => {
+            await expect(deliver({ ...event, properties: { ...event.properties, publishable_key_id: undefined } })).resolves.toBeUndefined();
+            expect(apiKeys.recordScriptLoaded).not.toHaveBeenCalled();
         });
     });
 });

@@ -390,6 +390,11 @@ export interface IInternalTokenClaims {
     key_type: 'secret' | 'publishable' | null;
     key_id: string | null;
     perms: string[];
+    /**
+     * v5.3 Architecture §8: for an API key, the origins its browser calls are accepted from — Event Ingestion checks
+     * `Origin` against it on `/v1/sdk/*` and touches. Null when none is set (and always for a secret key).
+     */
+    allowed_origins?: string[] | null;
 }
 
 export interface IAuthenticatedUser {

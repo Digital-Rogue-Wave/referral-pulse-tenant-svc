@@ -12,6 +12,12 @@ model ApiKey {
   createdBy  String    @map("created_by") @db.VarChar(26)
   lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
   expiresAt  DateTime? @map("expires_at") @db.Timestamptz
+  /// v5.3 DB Model §3: the SDK has called under this publishable key (from sdk.script_loaded) — a status, never a gate.
+  firstLoadedAt  DateTime? @map("first_loaded_at") @db.Timestamptz
+  /// v5.3: the origins the SDK was observed on (sdk.script_loaded `origins[]`).
+  origins        Json?     @map("origins")
+  /// v5.3 Architecture §8: a publishable key accepts browser calls only from these origins (set in Settings).
+  allowedOrigins Json?     @map("allowed_origins")
   // Revocation is the soft delete for keys (E1 decision D5/D6): the row stays listable with who and why.
   revokedAt        DateTime? @map("revoked_at") @db.Timestamptz
   revokedBy        String?   @map("revoked_by") @db.VarChar(26)

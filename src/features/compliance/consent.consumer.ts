@@ -10,6 +10,8 @@ import { TenantContextService } from '@common/tenant-aware/tenant-context.servic
 import { AppLoggerService } from '@common/logging/app-logger.service';
 
 import { ReferralArrService, type ReferralArrSignal } from '@app/features/billing/referral-arr.service';
+import { ApiKeyService } from '@app/features/api-key/api-key.service';
+import { originList } from '@domains/api-key';
 
 import { ConsentService, type ConsentSignal } from './consent.service';
 
@@ -31,10 +33,22 @@ interface IngestionEvent {
     tenant_id?: string;
     referral_arr_12m?: number;
     computed_at?: string;
-    properties?: { tenant_id?: string; referral_arr_12m?: number; computed_at?: string };
+    properties?: {
+        tenant_id?: string;
+        referral_arr_12m?: number;
+        computed_at?: string;
+        /** `sdk.script_loaded` (v5.3 Event Model). */
+        publishable_key_id?: string;
+        origins?: unknown;
+        first_loaded_at?: string;
+    };
+    /** Event Ingestion's system envelope (`publishSystem`): the event travels under `payload`. */
+    eventType?: string;
+    payload?: IngestionEvent;
 }
 
 const REFERRAL_ARR_COMPUTED = 'analytics.referral_arr_computed';
+const SDK_SCRIPT_LOADED = 'sdk.script_loaded';
 
 /**
  * Keeps the consent registry current from the bus.
@@ -52,6 +66,7 @@ export class ConsentConsumer {
     constructor(
         private readonly consent: ConsentService,
         private readonly referralArr: ReferralArrService,
+        private readonly apiKeys: ApiKeyService,
         private readonly tenantContext: TenantContextService,
         private readonly json: JsonService,
         private readonly logger: AppLoggerService
@@ -65,6 +80,10 @@ export class ConsentConsumer {
         const event = message.Body ? this.json.safeParse<IngestionEvent>(message.Body) : undefined;
         if (event?.event_type === REFERRAL_ARR_COMPUTED) {
             await this.recordReferralArr(event);
+            return;
+        }
+        if (event?.eventType === SDK_SCRIPT_LOADED || event?.event_type === SDK_SCRIPT_LOADED) {
+            await this.recordScriptLoaded(event.payload ?? event);
             return;
         }
         const signal = this.toSignal(message);
@@ -111,6 +130,26 @@ export class ConsentConsumer {
         const outcome = await this.tenantContext.runWithContext({ tenantId: signal.tenantId }, () => this.referralArr.record(signal));
         if (outcome !== 'applied') {
             this.logger.debug(`${REFERRAL_ARR_COMPUTED} not applied: ${outcome}`, { tenantId: signal.tenantId });
+        }
+    }
+
+    /** v5.3: the key keeps when the SDK first called under it and from which origins (the widget status). */
+    private async recordScriptLoaded(event: IngestionEvent): Promise<void> {
+        const p = event.properties;
+        const tenantId = p?.tenant_id ?? event.tenant?.tenant_id;
+        const firstLoadedAt = p?.first_loaded_at ? new Date(p.first_loaded_at) : undefined;
+        if (!tenantId || !p?.publishable_key_id || !firstLoadedAt || Number.isNaN(firstLoadedAt.getTime())) {
+            this.logger.warn(`An ${SDK_SCRIPT_LOADED} event without a tenant, a key or a first load was ignored`);
+            return;
+        }
+        const recorded = await this.apiKeys.recordScriptLoaded({
+            tenantId,
+            publishableKeyId: p.publishable_key_id,
+            origins: originList(p.origins) ?? [],
+            firstLoadedAt
+        });
+        if (!recorded) {
+            this.logger.debug(`${SDK_SCRIPT_LOADED} names no live publishable key of the tenant`, { tenantId });
         }
     }
 

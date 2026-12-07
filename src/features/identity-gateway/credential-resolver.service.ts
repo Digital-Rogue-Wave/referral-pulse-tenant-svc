@@ -282,7 +282,8 @@ export class CredentialResolverService {
             source: 'api_key',
             key_type: apiKey.keyType === ApiKeyType.PUBLISHABLE ? 'publishable' : 'secret',
             key_id: apiKey.id,
-            perms: []
+            perms: [],
+            allowed_origins: apiKey.keyType === ApiKeyType.PUBLISHABLE ? apiKey.allowedOrigins : null
         };
         const notAfter = new Date(Date.now() + API_KEY_EXCHANGE_TTL_SECONDS * 1000);
         return { ...this.internalTokens.issue(`api_key:${apiKey.id}`, claims, notAfter), claims };

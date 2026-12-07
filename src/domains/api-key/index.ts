@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsDateString, IsEnum, IsIn } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsString, IsOptional, IsDateString, IsEnum, IsIn, Matches } from 'class-validator';
 
 import { ListQueryDto } from '@common/http-contract/cursor-page';
 
@@ -33,10 +33,16 @@ export interface ApiKeyProps {
     revokedAt?: Date | null;
     revokedBy?: string | null;
     revocationReason?: string | null;
+    firstLoadedAt?: Date | null;
+    origins?: unknown;
+    allowedOrigins?: unknown;
     createdAt: Date;
     updatedAt: Date;
     deletedAt?: Date | null;
 }
+
+/** A browser origin as the `Origin` header sends it: scheme, host and optional port — no path, query or fragment. */
+export const ORIGIN_PATTERN = /^https?:\/\/[^/\s?#]+$/;
 
 // ============================================================
 // DTOs
@@ -63,6 +69,17 @@ export class UpdateApiKeyDto {
     @IsOptional()
     @IsString()
     label?: string;
+
+    /**
+     * v5.3 Architecture §8 / DB Model §3: a publishable key accepts browser calls only from these origins (the CORS
+     * allowlist set in Settings). `null` clears it; a secret key takes none — it is refused from any browser origin.
+     */
+    @ApiPropertyOptional({ type: [String], nullable: true, example: ['https://www.acme.com'] })
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(50)
+    @Matches(ORIGIN_PATTERN, { each: true, message: 'each allowed origin is a scheme and host, e.g. https://www.acme.com' })
+    allowedOrigins?: string[] | null;
 }
 
 /** Optional reason recorded on revocation and carried on `api_key.revoked`. */
@@ -122,6 +139,15 @@ export class ApiKeyResponse {
     @ApiPropertyOptional({ description: 'Why the key was revoked, as given at revocation' })
     revocationReason?: string | null;
 
+    @ApiPropertyOptional({ description: 'v5.3: when the SDK first called under this publishable key (the widget status)' })
+    firstLoadedAt?: Date | null;
+
+    @ApiPropertyOptional({ type: [String], nullable: true, description: 'v5.3: the origins the SDK was observed on' })
+    origins?: string[] | null;
+
+    @ApiPropertyOptional({ type: [String], nullable: true, description: 'v5.3: the origins browser calls are accepted from' })
+    allowedOrigins?: string[] | null;
+
     @ApiProperty()
     createdAt!: Date;
 
@@ -160,6 +186,9 @@ class ApiKeyResponseMapper extends BaseResponseMapper<ApiKeyProps, ApiKeyRespons
             revokedAt: entity.revokedAt ?? null,
             revokedBy: entity.revokedBy ?? null,
             revocationReason: entity.revocationReason ?? null,
+            firstLoadedAt: entity.firstLoadedAt ?? null,
+            origins: originList(entity.origins),
+            allowedOrigins: originList(entity.allowedOrigins),
             createdAt: entity.createdAt,
             updatedAt: entity.updatedAt,
             deletedAt: entity.deletedAt ?? null
@@ -173,6 +202,11 @@ class ApiKeyResponseMapper extends BaseResponseMapper<ApiKeyProps, ApiKeyRespons
 }
 
 export const apiKeyResponseMapper = new ApiKeyResponseMapper();
+
+/** A jsonb origin list as stored; anything else (null, a malformed value) reads as none. */
+export function originList(value: unknown): string[] | null {
+    return Array.isArray(value) ? value.filter((origin): origin is string => typeof origin === 'string') : null;
+}
 
 // ============================================================
 // Domain Events

@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma-gen/generated/client';
 import { createHash, createHmac, randomBytes } from 'crypto';
+import { isDeepStrictEqual } from 'util';
 
 import { DatabaseService } from '@app/database/database.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
@@ -26,7 +27,8 @@ import {
     ApiKeyDeletedEvent,
     ApiKeyRotatedEvent,
     ApiKeyType,
-    ApiKeyListQueryDto
+    ApiKeyListQueryDto,
+    originList
 } from '@domains/api-key';
 
 /** v5.2 DB Model §3 Redis `apikey:{key_hash}` — 300 s, dropped on revoke and rotate. */
@@ -41,6 +43,16 @@ export interface ResolvedApiKey {
     id: string;
     tenantId: string;
     keyType: string;
+    /** v5.3 Architecture §8: the origins a publishable key accepts browser calls from (null: none set). */
+    allowedOrigins: string[] | null;
+}
+
+/** v5.3 Event Model `sdk.script_loaded`: the SDK called under a publishable key, from these origins. */
+export interface ScriptLoadedSignal {
+    tenantId: string;
+    publishableKeyId: string;
+    origins: string[];
+    firstLoadedAt: Date;
 }
 
 /**
@@ -128,31 +140,59 @@ export class ApiKeyService {
     /** Renames a key. */
     async update(id: string, userId: string, dto: UpdateApiKeyDto): Promise<ApiKeyResponse> {
         const existing = await this.findActive(id);
-        // In a transaction, so the audit row commits with the rename (US1.9.1 F8).
-        return this.prisma.$transaction(async (tx) => {
-            const updated = (await tx.apiKey.update({ where: { id }, data: { label: dto.label } })) as ApiKeyProps;
-            this.emitRenamed(existing, updated, userId, dto);
+        if (dto.allowedOrigins && existing.keyType !== ApiKeyType.PUBLISHABLE) {
+            throw new BaseException(
+                'invalid_request',
+                'A secret key is refused from any browser origin; only a publishable key takes allowed origins',
+                HttpStatus.BAD_REQUEST,
+                'allowed_origins'
+            );
+        }
+        const changes = keyChanges(existing, dto);
+        // In a transaction, so the audit row commits with the change (US1.9.1 F8).
+        const response = await this.prisma.$transaction(async (tx) => {
+            const updated = (await tx.apiKey.update({ where: { id }, data: keyUpdate(dto) })) as ApiKeyProps;
+            this.emitUpdated(updated, userId, changes);
             return apiKeyResponseMapper.toResponse(updated);
         });
+        if (changes.allowedOrigins) {
+            // The gateway reads allowed origins from the cached resolution: drop it so the next call sees the new list.
+            await this.forget(existing);
+        }
+        return response;
     }
 
-    private emitRenamed(existing: ApiKeyProps, updated: ApiKeyProps, userId: string, dto: UpdateApiKeyDto): void {
-        const id = existing.id;
-        if (dto.label && dto.label !== existing.label) {
-            const event = new ApiKeyUpdatedEvent(
-                id,
-                updated.tenantId,
-                {
-                    apiKeyId: id,
-                    tenantId: updated.tenantId,
-                    changes: { label: { from: existing.label, to: dto.label } },
-                    updatedBy: userId,
-                    updatedAt: updated.updatedAt
-                },
-                userId
-            );
-            this.txEventEmitter.emitAfterCommit('api-key.updated', event);
+    /**
+     * v5.3 Event Model `sdk.script_loaded`: the first time the SDK calls under a publishable key (and whenever its
+     * origins change) Event Ingestion says so. The key keeps its first load and the origins seen — the widget status,
+     * never a gate. A signal for an unknown, revoked or secret key changes nothing.
+     */
+    async recordScriptLoaded(signal: ScriptLoadedSignal): Promise<boolean> {
+        const key = await this.privileged.apiKey.findFirst({
+            where: { id: signal.publishableKeyId, tenantId: signal.tenantId, keyType: ApiKeyType.PUBLISHABLE, revokedAt: null, deletedAt: null },
+            select: { id: true, firstLoadedAt: true }
+        });
+        if (!key) {
+            return false;
         }
+        await this.privileged.apiKey.update({
+            where: { id: key.id },
+            data: { firstLoadedAt: key.firstLoadedAt ?? signal.firstLoadedAt, origins: signal.origins }
+        });
+        return true;
+    }
+
+    private emitUpdated(updated: ApiKeyProps, userId: string, changes: Record<string, { from: unknown; to: unknown }>): void {
+        if (Object.keys(changes).length === 0) {
+            return;
+        }
+        const event = new ApiKeyUpdatedEvent(
+            updated.id,
+            updated.tenantId,
+            { apiKeyId: updated.id, tenantId: updated.tenantId, changes, updatedBy: userId, updatedAt: updated.updatedAt },
+            userId
+        );
+        this.txEventEmitter.emitAfterCommit('api-key.updated', event);
     }
 
     /**
@@ -234,7 +274,7 @@ export class ApiKeyService {
         }
 
         await this.touch(resolved.id);
-        return { id: resolved.id, tenantId: resolved.tenantId, keyType: resolved.keyType };
+        return { id: resolved.id, tenantId: resolved.tenantId, keyType: resolved.keyType, allowedOrigins: resolved.allowedOrigins ?? null };
     }
 
     private async loadActive(rawKey: string, keyHash: string, cacheKey: string): Promise<(ResolvedApiKey & { expiresAt: string | null }) | null> {
@@ -242,7 +282,13 @@ export class ApiKeyService {
         if (!row || row.revokedAt || row.deletedAt) {
             return null;
         }
-        const resolved = { id: row.id, tenantId: row.tenantId, keyType: row.keyType, expiresAt: row.expiresAt?.toISOString() ?? null };
+        const resolved = {
+            id: row.id,
+            tenantId: row.tenantId,
+            keyType: row.keyType,
+            allowedOrigins: originList(row.allowedOrigins),
+            expiresAt: row.expiresAt?.toISOString() ?? null
+        };
         await this.redis.set(cacheKey, resolved, { tenantScoped: false, ttl: KEY_CACHE_TTL_SECONDS });
         return resolved;
     }
@@ -251,7 +297,7 @@ export class ApiKeyService {
         // Privileged read: the key is what tells us the tenant (v5.2 DB Model §0.8).
         return this.privileged.apiKey.findUnique({
             where: { keyHash },
-            select: { id: true, tenantId: true, keyType: true, expiresAt: true, revokedAt: true, deletedAt: true }
+            select: { id: true, tenantId: true, keyType: true, allowedOrigins: true, expiresAt: true, revokedAt: true, deletedAt: true }
         });
     }
 
@@ -327,4 +373,24 @@ export class ApiKeyService {
     private cacheKey(keyHash: string): string {
         return `apikey:${keyHash}`;
     }
+}
+
+/** What the update changes, for the audit trail: a new label, and (v5.3) a new allowed-origins list. */
+function keyChanges(existing: ApiKeyProps, dto: UpdateApiKeyDto): Record<string, { from: unknown; to: unknown }> {
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    if (dto.label && dto.label !== existing.label) {
+        changes.label = { from: existing.label, to: dto.label };
+    }
+    const before = originList(existing.allowedOrigins);
+    if (dto.allowedOrigins !== undefined && !isDeepStrictEqual(before, dto.allowedOrigins)) {
+        changes.allowedOrigins = { from: before, to: dto.allowedOrigins };
+    }
+    return changes;
+}
+
+function keyUpdate(dto: UpdateApiKeyDto): Prisma.ApiKeyUpdateInput {
+    return {
+        ...(dto.label !== undefined ? { label: dto.label } : {}),
+        ...(dto.allowedOrigins !== undefined ? { allowedOrigins: dto.allowedOrigins ?? Prisma.DbNull } : {})
+    };
 }
