@@ -15,7 +15,15 @@ import type { IAuthenticatedUser } from '@app/types';
 
 import { UsersService } from './users.service';
 
-type Row = { id: string; tenantId: string; role: RoleEnum; kratosIdentityId: string; email: string; deletedAt: Date | null };
+type Row = {
+    id: string;
+    tenantId: string;
+    role: RoleEnum;
+    kratosIdentityId: string;
+    email: string;
+    deletedAt: Date | null;
+    disabledAt?: Date | null;
+};
 
 const TENANT = 'tenant-1';
 const actorAs = (userId: string): IAuthenticatedUser => ({ userId, tenantId: TENANT, source: 'dashboard' });
@@ -38,6 +46,16 @@ const expectStatus = async (action: Promise<unknown>, status: HttpStatus): Promi
     expect((error as BaseException).getStatus()).toBe(status);
 };
 
+const expectCode = async (action: Promise<unknown>, code: string): Promise<void> => {
+    const error = await action.then(
+        () => undefined,
+        (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(BaseException);
+    expect((error as BaseException).getStatus()).toBe(HttpStatus.CONFLICT);
+    expect((error as BaseException).getCode()).toBe(code);
+};
+
 describe('UsersService — tenant membership', () => {
     let service: UsersService;
     let prisma: MockProxy<DatabaseService>;
@@ -47,7 +65,8 @@ describe('UsersService — tenant membership', () => {
     let sessions: MockProxy<SessionIndexService>;
     let rows: Map<string, Row>;
     let tx: {
-        user: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
+        $executeRaw: jest.Mock;
+        user: { findUnique: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock; count: jest.Mock };
         role: { findUnique: jest.Mock };
         userRole: { deleteMany: jest.Mock; create: jest.Mock };
     };
@@ -60,7 +79,13 @@ describe('UsersService — tenant membership', () => {
         events = mock<TransactionEventEmitterService>();
 
         tx = {
+            $executeRaw: jest.fn().mockResolvedValue(1),
             user: {
+                // Active Owners other than `id.not` (the advisory-locked last-Owner check).
+                count: jest.fn(
+                    async ({ where }: { where: { id: { not: string } } }) =>
+                        [...rows.values()].filter((r) => !r.deletedAt && !r.disabledAt && r.role === RoleEnum.OWNER && r.id !== where.id.not).length
+                ),
                 findUnique: jest.fn(
                     async ({ where }: { where: { kratosIdentityId: string } }) =>
                         [...rows.values()].find((r) => r.kratosIdentityId === where.kratosIdentityId) ?? null
@@ -79,8 +104,7 @@ describe('UsersService — tenant membership', () => {
             findFirst: jest.fn(async ({ where }: { where: { id: string } }) => {
                 const row = rows.get(where.id);
                 return row && !row.deletedAt ? row : null;
-            }),
-            count: jest.fn(async () => [...rows.values()].filter((r) => !r.deletedAt && r.role === RoleEnum.OWNER).length)
+            })
         };
         tenantAware.forModel.mockReturnValue(prisma.user as never);
         kratos.revokeSessions.mockResolvedValue(undefined);
@@ -218,9 +242,16 @@ describe('UsersService — tenant membership', () => {
             await expectStatus(service.updateRole(actorAs('o1'), 'o2', { role: RoleEnum.VIEWER }), HttpStatus.FORBIDDEN);
         });
 
-        it('then the last Owner cannot step down (409, US1.3.1 AC3)', async () => {
+        it('then the last Owner cannot step down (409 last_owner, under the tenant advisory lock)', async () => {
             seed(member('owner', RoleEnum.OWNER));
-            await expectStatus(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), HttpStatus.CONFLICT);
+            await expectCode(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), 'last_owner');
+            expect(tx.$executeRaw).toHaveBeenCalled();
+            expect(tx.user.update).not.toHaveBeenCalled();
+        });
+
+        it('then an Owner whose only co-Owner is disabled is the last one (409 last_owner)', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('co', RoleEnum.OWNER, { disabledAt: new Date() }));
+            await expectCode(service.updateRole(actorAs('owner'), 'owner', { role: RoleEnum.OPERATOR }), 'last_owner');
         });
 
         it('then an Owner can step down while another Owner remains', async () => {
@@ -285,30 +316,50 @@ describe('UsersService — tenant membership', () => {
         });
     });
 
-    describe('when removing a member', () => {
-        it('then the member is disabled, their role projection cleared, sessions revoked and user.removed emitted', async () => {
+    /** v5.3 API §3.17: `DELETE /v1/users/{id}` disables — the row is kept for the audit trail. */
+    describe('when disabling a member', () => {
+        it('then the row is kept, disabled, sessions revoked and user.disabled emitted', async () => {
             seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
 
-            await service.remove(actorAs('owner'), 'op');
+            await service.disable(actorAs('owner'), 'op');
 
-            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { status: 'disabled', deletedAt: expect.any(Date) } });
-            expect(tx.userRole.deleteMany).toHaveBeenCalledWith({ where: { userId: 'op' } });
+            expect(tx.user.update).toHaveBeenCalledWith({ where: { id: 'op' }, data: { status: 'disabled', disabledAt: expect.any(Date) } });
+            expect(tx.user.delete).not.toHaveBeenCalled();
             expect(kratos.revokeSessions).toHaveBeenCalledWith('kratos-op');
             expect(sessions.revokeUser).toHaveBeenCalledWith('op');
-            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.removed', expect.objectContaining({ aggregateId: 'op', tenantId: TENANT }));
+            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.disabled', expect.objectContaining({ aggregateId: 'op', tenantId: TENANT }));
+            expect(tx.$executeRaw).not.toHaveBeenCalled();
         });
 
-        /**
-         * Owner is the only privileged role since R-ACT-01, so "the last privileged member" and "the
-         * Owner" are now the same person — and RoleGrantPolicy already puts them out of reach, from
-         * both directions. `remove()`'s `state_conflict` branch is defensive and unreachable through
-         * the policy; it predates this change and is left alone.
-         */
-        it('then the Owner cannot be removed, by themselves or by anyone else', async () => {
+        it('then nobody disables themselves, and nobody below Owner disables an Owner', async () => {
             seed(member('owner', RoleEnum.OWNER), member('op', RoleEnum.OPERATOR));
 
-            await expectStatus(service.remove(actorAs('owner'), 'owner'), HttpStatus.FORBIDDEN);
-            await expectStatus(service.remove(actorAs('op'), 'owner'), HttpStatus.FORBIDDEN);
+            await expectStatus(service.disable(actorAs('owner'), 'owner'), HttpStatus.FORBIDDEN);
+            await expectStatus(service.disable(actorAs('op'), 'owner'), HttpStatus.FORBIDDEN);
+        });
+
+        it('then an Owner disables a co-Owner while they themselves remain', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('co', RoleEnum.OWNER));
+
+            await service.disable(actorAs('owner'), 'co');
+
+            expect(tx.$executeRaw).toHaveBeenCalled();
+            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.disabled', expect.objectContaining({ aggregateId: 'co' }));
+        });
+
+        it('then the last active Owner is never disabled (409 last_owner), e.g. when the acting Owner was disabled meanwhile', async () => {
+            seed(member('owner', RoleEnum.OWNER, { disabledAt: new Date() }), member('co', RoleEnum.OWNER));
+            // The acting Owner's membership still reads as Owner (the race the advisory lock closes).
+            await expectCode(service.disable(actorAs('owner'), 'co'), 'last_owner');
+            expect(tx.user.update).not.toHaveBeenCalled();
+        });
+
+        it('then a disabled Owner can be enabled again', async () => {
+            seed(member('owner', RoleEnum.OWNER), member('co', RoleEnum.OWNER, { disabledAt: new Date() }));
+
+            await service.enable(actorAs('owner'), 'co');
+
+            expect(events.emitAfterCommit).toHaveBeenCalledWith('user.enabled', expect.objectContaining({ aggregateId: 'co' }));
         });
     });
 

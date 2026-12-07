@@ -42,6 +42,7 @@ Feature: The Owner assigns one of the four tenant roles (US1.3.1)
     Given a tenant with an Owner, a Campaign Manager and an Analyst
     When the Owner sets their own role to "operator"
     Then the response status should be 409
+    And the error code is "last_owner"
     And the Owner's role is still "owner"
     When the Owner sets the Analyst's role to "owner"
     And the Owner sets their own role to "operator"

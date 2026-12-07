@@ -208,13 +208,13 @@ Then("the new user's Ory sessions were revoked", function () {
     assert.ok(sessionRevocation?.isDone(), 'Kratos was not asked to end the sessions');
 });
 
-Then('user.removed is queued for the new user', async function () {
+Then('user.disabled is queued for the new user', async function () {
     const user = theNewUser();
-    // Published events are written to event_outbox in the removal's own transaction (the relay publishes them).
+    // Published events are written to event_outbox in the disable's own transaction (the relay publishes them).
     const rows = await fixturesPrisma.eventOutbox.findMany({
-        where: { tenantId: user.tenantId, eventType: 'user.removed', aggregateId: user.userId! }
+        where: { tenantId: user.tenantId, eventType: 'user.disabled', aggregateId: user.userId! }
     });
-    assert.strictEqual(rows.length, 1, `Expected one user.removed outbox row, found ${rows.length}`);
+    assert.strictEqual(rows.length, 1, `Expected one user.disabled outbox row, found ${rows.length}`);
 });
 
 Then("the new user's next token exchange carries no tenant and no perms", async function (this: BddWorldInterface) {
@@ -231,17 +231,20 @@ Then("the new user's next token exchange carries no tenant and no perms", async 
     );
 });
 
-Then(/^the audit log holds "(user\.invited|user\.removed)"( of the new user)? by the Owner$/, async function (action: string, ofTheNewUser?: string) {
-    const user = theNewUser();
-    const rows = await fixturesPrisma.auditLog.findMany({
-        where: {
-            tenantId: user.tenantId,
-            action,
-            actor: `user:${BDD_OWNER.userId}`,
-            occurredAt: { gte: startedAt },
-            ...(ofTheNewUser ? { targetId: user.userId } : { targetId: user.invitationId })
-        }
-    });
-    auditIds.push(...rows.map((r) => r.id));
-    assert.strictEqual(rows.length, 1, `Expected one ${action} audit row, found ${rows.length}`);
-});
+Then(
+    /^the audit log holds "(user\.invited|user\.disabled)"( of the new user)? by the Owner$/,
+    async function (action: string, ofTheNewUser?: string) {
+        const user = theNewUser();
+        const rows = await fixturesPrisma.auditLog.findMany({
+            where: {
+                tenantId: user.tenantId,
+                action,
+                actor: `user:${BDD_OWNER.userId}`,
+                occurredAt: { gte: startedAt },
+                ...(ofTheNewUser ? { targetId: user.userId } : { targetId: user.invitationId })
+            }
+        });
+        auditIds.push(...rows.map((r) => r.id));
+        assert.strictEqual(rows.length, 1, `Expected one ${action} audit row, found ${rows.length}`);
+    }
+);

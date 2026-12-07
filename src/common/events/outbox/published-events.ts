@@ -40,6 +40,7 @@ import type {
 } from '@domains/tenant/events/tenant.events';
 import type {
     UserAnonymisedEvent,
+    UserDisabledEvent,
     UserInvitedEvent,
     UserLoggedInEvent,
     UserRegisteredEvent,
@@ -266,6 +267,21 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 tenant_id: e.tenantId,
                 role: e.newRole.toLowerCase(),
                 previous_role: e.oldRole.toLowerCase(),
+                actor: toAuditActor(e.userId)
+            }
+        }
+    ],
+    /** v5.3 Event Model: `user.disabled` replaces removal (`DELETE /v1/users/{id}` disables, the row kept). */
+    'user.disabled': (e: UserDisabledEvent) => [
+        {
+            eventType: 'user.disabled',
+            externalId: `user.disabled:${e.eventId}`,
+            object: { type: 'user', id: e.aggregateId },
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
                 actor: toAuditActor(e.userId)
             }
         }

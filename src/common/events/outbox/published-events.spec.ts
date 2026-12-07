@@ -39,6 +39,7 @@ import {
 import { PlanState, PlanStateChangeReason, SignupSource } from '@domains/tenant/tenant.types';
 import {
     UserAnonymisedEvent,
+    UserDisabledEvent,
     UserInvitedEvent,
     UserLoggedInEvent,
     UserRegisteredEvent,
@@ -90,6 +91,7 @@ const EVENTS: BaseDomainEvent[] = [
     new UserRegisteredEvent('u1', T, 'owner'),
     new UserRoleChangedEvent('u2', T, 'viewer', 'admin', 'u1'),
     new UserRemovedEvent('u2', T, 'operator', 'u1'),
+    new UserDisabledEvent('u3', T, 'viewer', 'u1'),
     new UserInvitedEvent('inv1', T, 'operator', 'u1'),
     new UserLoggedInEvent('u1', T, 'password', 'owner', 'u1'),
     new UserSigninReminderRequestedEvent('u1', T, NOW),
@@ -279,6 +281,7 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(props('user.registered')).toEqual({ user_id: 'u1', tenant_id: T, role: 'owner', previous_role: null, actor: 'service:tenant-svc' });
         expect(props('user.role_changed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'admin', previous_role: 'viewer', actor: 'user:u1' });
         expect(props('user.removed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'operator', previous_role: null, actor: 'user:u1' });
+        expect(props('user.disabled')).toEqual({ user_id: 'u3', tenant_id: T, role: 'viewer', previous_role: null, actor: 'user:u1' });
         expect(props('user.logged_in')).toEqual({
             user_id: 'u1',
             tenant_id: T,

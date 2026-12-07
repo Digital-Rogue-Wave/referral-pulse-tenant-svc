@@ -19,7 +19,6 @@ import {
     UserEnabledEvent,
     UserProps,
     UserRegisteredEvent,
-    UserRemovedEvent,
     UserResponse,
     userResponseMapper,
     UserRoleChangedEvent
@@ -49,12 +48,6 @@ export interface MemberIdentity {
     email: string;
     name?: string | null;
 }
-
-/**
- * Roles whose last holder a tenant cannot be left without. Only the Owner, since R-ACT-01 retired
- * `ADMIN` — `remove()` refuses an Owner outright, so this now bites only on a demotion.
- */
-const PRIVILEGED_ROLES: RoleEnum[] = [RoleEnum.OWNER];
 
 /**
  * Tenant membership: who belongs to which tenant, with which role.
@@ -162,11 +155,11 @@ export class UsersService {
         if (target.role === dto.role) {
             return userResponseMapper.toResponse(target);
         }
-        if (PRIVILEGED_ROLES.includes(target.role as RoleEnum) && !PRIVILEGED_ROLES.includes(dto.role)) {
-            await this.assertNotLastPrivilegedUser(target.tenantId);
-        }
 
         const updated = await this.prisma.$transaction(async (tx) => {
+            if (target.role === RoleEnum.OWNER) {
+                await this.assertAnotherOwnerRemains(tx, target);
+            }
             const saved = (await tx.user.update({ where: { id }, data: { role: dto.role } })) as UserProps;
             await this.replaceRoleProjection(tx, saved, dto.role, actor.userId);
             this.txEventEmitter.emitAfterCommit(
@@ -181,41 +174,20 @@ export class UsersService {
     }
 
     /**
-     * Removes a member: the row is soft-deleted, the role projection cleared, the Keto membership revoked
-     * (via the event) and every Ory session of the identity ended, so access stops now rather than at the
-     * next token refresh.
-     */
-    async remove(actor: IAuthenticatedUser, id: string): Promise<void> {
-        const actorRole = await this.roleOf(actor);
-        const target = await this.findMember(id);
-        RoleGrantPolicy.assertCanManage(actorRole, actor.userId, { id: target.id, role: target.role as RoleEnum });
-        // Owner is the only privileged role since R-ACT-01, so this refusal subsumes the
-        // last-privileged-member check that used to follow it.
-        if (target.role === RoleEnum.OWNER) {
-            throw new BaseException('state_conflict', 'Transfer ownership before removing the Owner', HttpStatus.CONFLICT);
-        }
-
-        await this.prisma.$transaction(async (tx) => {
-            await tx.user.update({ where: { id }, data: { status: 'disabled', deletedAt: new Date() } });
-            await tx.userRole.deleteMany({ where: { userId: id } });
-            this.txEventEmitter.emitAfterCommit('user.removed', new UserRemovedEvent(id, target.tenantId, target.role, actor.userId));
-        });
-
-        await this.endSessions(target, 'removed');
-        this.logger.log('User removed', { userId: id, removedBy: actor.userId });
-    }
-
-    /**
-     * Disables a member, reversibly (E1 decision D5): the row stays, `status = disabled` and `disabled_at`
-     * are set, and the event revokes the Keto membership and drops cached exchanges; Ory sessions end now.
-     * Disabling a member already disabled answers with them unchanged.
+     * Disables a member, reversibly (E1 decision D5; v5.3 `DELETE /v1/users/{id}` and `POST :id/disable`): the row
+     * stays for the audit trail, `status = disabled` and `disabled_at` are set, and the event revokes the Keto
+     * membership and drops cached exchanges; Ory sessions end now. An Owner may be disabled while another active Owner
+     * remains (409 `last_owner` otherwise). Disabling a member already disabled answers with them unchanged.
      */
     async disable(actor: IAuthenticatedUser, id: string): Promise<UserResponse> {
-        const target = await this.assertManageable(actor, id, 'Transfer ownership before disabling the Owner');
+        const target = await this.assertManageable(actor, id);
         if (target.disabledAt) {
             return userResponseMapper.toResponse(target);
         }
         const updated = await this.prisma.$transaction(async (tx) => {
+            if (target.role === RoleEnum.OWNER) {
+                await this.assertAnotherOwnerRemains(tx, target);
+            }
             const saved = (await tx.user.update({ where: { id }, data: { status: 'disabled', disabledAt: new Date() } })) as UserProps;
             this.txEventEmitter.emitAfterCommit('user.disabled', new UserDisabledEvent(id, saved.tenantId, saved.role, actor.userId));
             return saved;
@@ -227,7 +199,7 @@ export class UsersService {
 
     /** Enables a disabled member: their stored role's Keto membership is restored. An active member is answered unchanged. */
     async enable(actor: IAuthenticatedUser, id: string): Promise<UserResponse> {
-        const target = await this.assertManageable(actor, id, 'The Owner is never disabled');
+        const target = await this.assertManageable(actor, id);
         if (!target.disabledAt) {
             return userResponseMapper.toResponse(target);
         }
@@ -363,14 +335,11 @@ export class UsersService {
         return saved;
     }
 
-    /** The same rules as a removal: never yourself, never a rank at or above your own, never the Owner. */
-    private async assertManageable(actor: IAuthenticatedUser, id: string, ownerMessage: string): Promise<UserProps> {
+    /** Never yourself, never a rank at or above your own (an Owner outranks everyone). */
+    private async assertManageable(actor: IAuthenticatedUser, id: string): Promise<UserProps> {
         const actorRole = await this.roleOf(actor);
         const target = await this.findMember(id);
         RoleGrantPolicy.assertCanManage(actorRole, actor.userId, { id: target.id, role: target.role as RoleEnum });
-        if (target.role === RoleEnum.OWNER) {
-            throw new BaseException('state_conflict', ownerMessage, HttpStatus.CONFLICT);
-        }
         return target;
     }
 
@@ -405,11 +374,21 @@ export class UsersService {
         return user;
     }
 
-    /** Prevent removing/downgrading the last Owner/Admin in a tenant. */
-    private async assertNotLastPrivilegedUser(tenantId: string): Promise<void> {
-        const privilegedCount = await this.prisma.user.count({ where: { tenantId, role: { in: PRIVILEGED_ROLES }, deletedAt: null } });
-        if (privilegedCount <= 1) {
-            throw new BaseException('state_conflict', 'Cannot downgrade the last Owner in the tenant', HttpStatus.CONFLICT);
+    /**
+     * v5.3 DB Model §3 / API §3.17: the last active Owner can be neither demoted nor disabled (409 `last_owner`).
+     * Checked under the tenant's advisory lock, so two Owners cannot demote or disable each other at the same time.
+     */
+    private async assertAnotherOwnerRemains(tx: Prisma.TransactionClient, owner: UserProps): Promise<void> {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`tenant:${owner.tenantId}`}, 0))`;
+        const others = await tx.user.count({
+            where: { tenantId: owner.tenantId, role: RoleEnum.OWNER, deletedAt: null, disabledAt: null, id: { not: owner.id } }
+        });
+        if (others === 0) {
+            throw new BaseException(
+                'last_owner',
+                'The last Owner can be neither demoted nor disabled: make another member Owner first',
+                HttpStatus.CONFLICT
+            );
         }
     }
 

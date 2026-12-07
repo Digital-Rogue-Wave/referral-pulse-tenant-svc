@@ -66,7 +66,7 @@ export class UsersController {
         return this.usersService.updateRole(user, id, dto);
     }
 
-    @ApiOperation({ summary: 'Disable a member, reversibly: no sign-in to the tenant until enabled (Owner cannot be disabled)' })
+    @ApiOperation({ summary: 'Disable a member, reversibly: no sign-in to the tenant until enabled (the last Owner cannot be: 409 last_owner)' })
     @ApiOkResponse({ description: 'The member, now disabled', type: UserResponse })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.OK)
@@ -84,11 +84,13 @@ export class UsersController {
         return this.usersService.enable(user, id);
     }
 
-    @ApiOkResponse({ description: 'User removed from the tenant' })
+    /** v5.3 API §3.17: a disable, not a removal — the row is kept for the audit trail. */
+    @ApiOperation({ summary: 'Disable a member (sessions revoked, the row kept); the last Owner cannot be: 409 last_owner' })
+    @ApiOkResponse({ description: 'User disabled' })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.NO_CONTENT)
     @Delete(':id')
     async remove(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<void> {
-        await this.usersService.remove(user, id);
+        await this.usersService.disable(user, id);
     }
 }
