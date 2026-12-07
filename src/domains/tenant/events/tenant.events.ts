@@ -254,7 +254,55 @@ export class TenantWidgetSecretRotatedEvent extends BaseDomainEvent {
     }
 }
 
+/**
+ * v5.3 Event Model `tenant.closing` / `tenant.closed` (R-ACT-12): `{tenant_id, requested_by, export_window_ends_at,
+ * closed_at}`. `requestedBy` is the actor form (`user:{id}` or `super_admin:{id}`); `closedAt` is null while closing.
+ */
+export class TenantClosingEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closing' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly requestedBy: string,
+        public readonly exportWindowEndsAt: Date,
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
+export class TenantClosedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closed' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly requestedBy: string,
+        public readonly exportWindowEndsAt: Date | null,
+        public readonly closedAt: Date
+    ) {
+        super();
+    }
+}
+
+/** `POST /v1/tenant/close/cancel` during the export window. In-process only: v5.3 names no event, the trail records it. */
+export class TenantClosureCancelledEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closure_cancelled' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
 export const TenantEvents = {
+    CLOSING: 'tenant.closing',
+    CLOSED: 'tenant.closed',
+    CLOSURE_CANCELLED: 'tenant.closure_cancelled',
     CREATED: 'tenant.created',
     UPDATED: 'tenant.updated',
     SETTINGS_UPDATED: 'tenant.settings_updated',

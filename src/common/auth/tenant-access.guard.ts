@@ -26,6 +26,11 @@ export const ALLOW_TRIAL_LOCKED_KEY = 'authz:allow_trial_locked';
  */
 export const AllowTrialLockedTenant = (): CustomDecorator<string> => SetMetadata(ALLOW_TRIAL_LOCKED_KEY, true);
 
+export const ALLOW_CLOSING_TENANT_KEY = 'authz:allow_closing_tenant';
+
+/** v5.3 R-ACT-12: the write a closing account still makes during its export window — cancelling the closure. */
+export const AllowClosingTenant = (): CustomDecorator<string> => SetMetadata(ALLOW_CLOSING_TENANT_KEY, true);
+
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
@@ -35,6 +40,8 @@ const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  * |-------------------------------|-----------------------------------------------------------------|
  * | status `suspended`            | 403 everywhere — a platform action; the tenant contacts support |
  * | status `locked` (self-lock)   | 403 except `@AllowLockedTenant` (unlocking itself)              |
+ * | status `closing`              | read and export only: mutations 403 `tenant_closing` except     |
+ * |                               | `@AllowClosingTenant` (cancelling the closure, v5.3 R-ACT-12)   |
  * | plan state `trial_locked`     | 402 `trial_expired` except billing and `@AllowTrialLockedTenant` |
  * |                               | (v5.3 R-ACT-09); a Super Admin is never locked                  |
  * | payment `locked`              | 402 except `@AllowUnpaidTenant` (billing, so they can pay)      |
@@ -74,6 +81,17 @@ export class TenantAccessGuard implements CanActivate {
                 lockedAt: tenant.lockedAt,
                 lockUntil: tenant.lockUntil
             });
+        }
+        if (
+            tenant.status === TenantStatus.CLOSING &&
+            !READ_ONLY_METHODS.has(request.method.toUpperCase()) &&
+            !this.reflector.getAllAndOverride<boolean>(ALLOW_CLOSING_TENANT_KEY, targets)
+        ) {
+            throw new BaseException(
+                'tenant_closing',
+                'This account is closing: it can be read and exported until the window ends, or the closure cancelled.',
+                HttpStatus.FORBIDDEN
+            );
         }
 
         if (this.reflector.getAllAndOverride<boolean>(ALLOW_UNPAID_TENANT_KEY, targets)) {

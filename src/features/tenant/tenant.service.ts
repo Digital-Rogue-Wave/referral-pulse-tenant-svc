@@ -42,8 +42,12 @@ import {
     TenantSettingsResponse,
     TenantRecordResponse,
     PayoutSchedule,
-    SignupSource
+    SignupSource,
+    CloseTenantDto,
+    TenantClosureResponse,
+    CLOSURE_EXPORT_WINDOW_DAYS
 } from '@domains/tenant';
+import { toAuditActor } from '@common/events/actor';
 
 import {
     TenantCreatedEvent,
@@ -58,6 +62,8 @@ import {
     TenantDeletionCancelledEvent,
     TenantOwnershipTransferredEvent,
     TenantDomainVerifiedEvent,
+    TenantClosingEvent,
+    TenantClosureCancelledEvent,
     TenantEvents
 } from '@domains/tenant/events/tenant.events';
 
@@ -536,6 +542,56 @@ export class TenantService {
     }
 
     // =========================================================
+    // Account closure (v5.3 Product Spec R-ACT-12)
+    // =========================================================
+
+    /**
+     * `POST /v1/tenant/close`: the Owner closes the account, password asked again. The status becomes `closing` and a
+     * 30-day read-and-export window opens; when it ends the deletion sweep removes the data and emits `tenant.closed`.
+     */
+    async close(dto: CloseTenantDto, user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        const tenantId = this.tenantContext.getTenantId()!;
+        await this.assertPasswordConfirmed(user, tenantId, dto.password);
+        return this.startClosure(tenantId, user);
+    }
+
+    /** `POST /platform/v1/tenants/{id}/close`: a Super Admin closes an account on the client's request — the same flow. */
+    async closeAsAdmin(tenantId: string, user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        return this.startClosure(tenantId, user);
+    }
+
+    /** `POST /v1/tenant/close/cancel`: during the export window the account goes back to `active`. */
+    async cancelClosure(user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        const tenantId = this.tenantContext.getTenantId()!;
+        const tenant = await this.findOneOrFail(tenantId);
+        if (tenant.status !== TenantStatus.CLOSING) {
+            throw new BaseException('state_conflict', 'This account is not closing', HttpStatus.CONFLICT);
+        }
+        const updated = await this.applyChange(tenantId, { status: TenantStatus.ACTIVE, closingAt: null, exportWindowEndsAt: null }, () => [
+            TenantEvents.CLOSURE_CANCELLED,
+            new TenantClosureCancelledEvent(tenantId, tenantId, user.userId || undefined)
+        ]);
+        this.logger.log(`Tenant closure cancelled: ${tenantId}`, { tenantId });
+        return closureOf(updated);
+    }
+
+    private async startClosure(tenantId: string, user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        const tenant = await this.findOneOrFail(tenantId);
+        if (tenant.status !== TenantStatus.ACTIVE) {
+            throw new BaseException('state_conflict', `The account cannot be closed while ${tenant.status}`, HttpStatus.CONFLICT);
+        }
+        const actor = user.userId || (user.identityId ? `staff:${user.identityId}` : undefined);
+        const closingAt = this.dateService.nowMoment().toDate();
+        const exportWindowEndsAt = this.dateService.nowMoment().add(CLOSURE_EXPORT_WINDOW_DAYS, 'days').toDate();
+        const updated = await this.applyChange(tenantId, { status: TenantStatus.CLOSING, closingAt, exportWindowEndsAt }, () => [
+            TenantEvents.CLOSING,
+            new TenantClosingEvent(tenantId, tenantId, toAuditActor(actor), exportWindowEndsAt, actor)
+        ]);
+        this.logger.log(`Tenant closing: ${tenantId}`, { tenantId, exportWindowEndsAt });
+        return closureOf(updated);
+    }
+
+    // =========================================================
     // Lock / Unlock
     // =========================================================
 
@@ -740,6 +796,15 @@ export class TenantService {
 
         return base.length >= 3 ? base : fallback.toLowerCase().slice(0, 32);
     }
+}
+
+function closureOf(tenant: Tenant): TenantClosureResponse {
+    return Object.assign(new TenantClosureResponse(), {
+        tenantId: tenant.id,
+        status: tenant.status,
+        closingAt: tenant.closingAt,
+        exportWindowEndsAt: tenant.exportWindowEndsAt
+    });
 }
 
 function toTenantSettings(tenant: Tenant): TenantSettingsResponse {

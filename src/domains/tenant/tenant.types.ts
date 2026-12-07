@@ -7,8 +7,13 @@ export enum TenantStatus {
     ACTIVE = 'active',
     SUSPENDED = 'suspended',
     LOCKED = 'locked',
+    /** v5.3 R-ACT-12: the 30-day read-and-export window of an account being closed. */
+    CLOSING = 'closing',
     CLOSED = 'closed'
 }
+
+/** v5.3 Product Spec R-ACT-12: the read-and-export window a closing account keeps before its data is deleted. */
+export const CLOSURE_EXPORT_WINDOW_DAYS = 30;
 
 /** v5.3 DB Model §3 `tenants.plan_state` (Product Spec R-ACT-09/10). */
 export enum PlanState {

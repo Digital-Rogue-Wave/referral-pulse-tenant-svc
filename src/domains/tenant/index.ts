@@ -27,6 +27,7 @@ import { InvitationResponse } from '@domains/invitation';
 
 import { SignupSource, TenantStatus } from './tenant.types';
 export { SignupSource, TenantStatus };
+export { CLOSURE_EXPORT_WINDOW_DAYS } from './tenant.types';
 export { SignupDto } from './signup.dto';
 
 // ============================================================
@@ -472,6 +473,29 @@ export class DeletionScheduledResponse {
 
     @ApiPropertyOptional()
     deletionReason?: string | null;
+}
+
+/** v5.3 API §3.17 `POST /v1/tenant/close`: the Owner's password is asked again (R-ACT-12). */
+export class CloseTenantDto {
+    @ApiProperty({ description: "The acting user's password, re-confirmed before closing the account" })
+    @IsString()
+    @IsNotEmpty()
+    password!: string;
+}
+
+/** A closing account: read and export only until `exportWindowEndsAt`, then its data is deleted (`tenant.closed`). */
+export class TenantClosureResponse {
+    @ApiProperty()
+    tenantId!: string;
+
+    @ApiProperty({ enum: ['active', 'closing'] })
+    status!: string;
+
+    @ApiPropertyOptional({ type: Date, nullable: true })
+    closingAt!: Date | null;
+
+    @ApiPropertyOptional({ type: Date, nullable: true })
+    exportWindowEndsAt!: Date | null;
 }
 
 export class TenantStatsDto {

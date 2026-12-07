@@ -26,6 +26,8 @@ import type {
 } from '@domains/billing';
 import type {
     TenantCreatedEvent,
+    TenantClosedEvent,
+    TenantClosingEvent,
     TenantDeletedEvent,
     TenantDeletionScheduledEvent,
     TenantDomainVerifiedEvent,
@@ -211,6 +213,27 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `tenant.deletion_cancelled:${e.eventId}`,
             object: tenantObject(e),
             properties: { tenant_id: e.tenantId }
+        }
+    ],
+    'tenant.closing': (e: TenantClosingEvent) => [
+        {
+            eventType: 'tenant.closing',
+            externalId: `tenant.closing:${e.eventId}`,
+            object: tenantObject(e),
+            properties: { tenant_id: e.tenantId, requested_by: e.requestedBy, export_window_ends_at: iso(e.exportWindowEndsAt), closed_at: null }
+        }
+    ],
+    'tenant.closed': (e: TenantClosedEvent) => [
+        {
+            eventType: 'tenant.closed',
+            externalId: `tenant.closed:${e.tenantId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                requested_by: e.requestedBy,
+                export_window_ends_at: iso(e.exportWindowEndsAt),
+                closed_at: iso(e.closedAt)
+            }
         }
     ],
     'tenant.deleted': (e: TenantDeletedEvent) => [

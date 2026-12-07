@@ -22,6 +22,8 @@ import {
 } from '@domains/connection';
 import {
     TenantCreatedEvent,
+    TenantClosedEvent,
+    TenantClosingEvent,
     TenantDeletedEvent,
     TenantDeletionCancelledEvent,
     TenantDeletionScheduledEvent,
@@ -85,6 +87,8 @@ const EVENTS: BaseDomainEvent[] = [
     new TenantDeletionScheduledEvent(T, T, NOW, NOW, 'closing', 'u1'),
     new TenantDeletionCancelledEvent(T, T, NOW, 'u1'),
     new TenantDeletedEvent(T, T, 'Acme', 'acme'),
+    new TenantClosingEvent(T, T, 'user:u1', new Date('2027-01-06T00:00:00.000Z'), 'u1'),
+    new TenantClosedEvent(T, T, 'user:u1', new Date('2027-01-06T00:00:00.000Z'), new Date('2027-01-06T01:00:00.000Z')),
     new TenantOwnershipTransferredEvent(T, T, 'u1', 'u2', NOW, 'u1'),
     new TenantDomainVerifiedEvent(T, T, 'refer.acme.io', NOW),
     new TenantWidgetSecretRotatedEvent(T, T, 'kid-2', new Date('2026-11-09T11:00:00Z'), 'u1'),
@@ -281,6 +285,18 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(props('user.registered')).toEqual({ user_id: 'u1', tenant_id: T, role: 'owner', previous_role: null, actor: 'service:tenant-svc' });
         expect(props('user.role_changed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'admin', previous_role: 'viewer', actor: 'user:u1' });
         expect(props('user.removed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'operator', previous_role: null, actor: 'user:u1' });
+        expect(props('tenant.closing')).toEqual({
+            tenant_id: T,
+            requested_by: 'user:u1',
+            export_window_ends_at: '2027-01-06T00:00:00.000Z',
+            closed_at: null
+        });
+        expect(props('tenant.closed')).toEqual({
+            tenant_id: T,
+            requested_by: 'user:u1',
+            export_window_ends_at: '2027-01-06T00:00:00.000Z',
+            closed_at: '2027-01-06T01:00:00.000Z'
+        });
         expect(props('user.disabled')).toEqual({ user_id: 'u3', tenant_id: T, role: 'viewer', previous_role: null, actor: 'user:u1' });
         expect(props('user.logged_in')).toEqual({
             user_id: 'u1',

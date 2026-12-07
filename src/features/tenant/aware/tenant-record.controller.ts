@@ -1,11 +1,11 @@
-import { Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import type { IAuthenticatedUser } from '@app/types';
 import { CurrentUser } from '@common/auth/current-user.decorator';
-import { RequirePermission } from '@common/auth/require-permission.decorator';
-import { AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
-import { TenantRecordResponse, WidgetSigningSecretsResponse } from '@domains/tenant';
+import { LiveCheck, RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowClosingTenant, AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
+import { CloseTenantDto, TenantClosureResponse, TenantRecordResponse, WidgetSigningSecretsResponse } from '@domains/tenant';
 
 import { TenantService } from '../tenant.service';
 import { WidgetSecretService } from '../widget-secret.service';
@@ -31,6 +31,30 @@ export class TenantRecordController {
     @Get()
     async get(): Promise<TenantRecordResponse> {
         return this.tenantService.getRecord();
+    }
+
+    /**
+     * v5.3 API §3.17 / R-ACT-12: the Owner closes the account (live Keto, password asked again). `closing` opens a
+     * 30-day read-and-export window; then every service deletes the tenant's data (`tenant.closed`).
+     */
+    @ApiOperation({ summary: 'Close the account: a 30-day read-and-export window, then the data is deleted' })
+    @ApiOkResponse({ type: TenantClosureResponse })
+    @RequirePermission('tenant:settings')
+    @LiveCheck()
+    @HttpCode(HttpStatus.OK)
+    @Post('close')
+    async close(@Body() dto: CloseTenantDto, @CurrentUser() user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        return this.tenantService.close(dto, user);
+    }
+
+    @ApiOperation({ summary: 'Cancel the closure during the export window' })
+    @ApiOkResponse({ type: TenantClosureResponse })
+    @RequirePermission('tenant:settings')
+    @AllowClosingTenant()
+    @HttpCode(HttpStatus.OK)
+    @Post('close/cancel')
+    async cancelClosure(@CurrentUser() user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        return this.tenantService.cancelClosure(user);
     }
 
     /** US1.5.5: the one or two active secrets with their `kid`, in full. Owner only, checked live; every read is audited. */

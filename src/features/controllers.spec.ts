@@ -120,7 +120,7 @@ describe('Controllers delegate to their services', () => {
         const aware = new AwareTenantController(service, stats);
         const adminTenants = mock<AdminTenantService>();
         const admin = new AdminTenantController(service);
-        const platform = new PlatformTenantController(adminTenants);
+        const platform = new PlatformTenantController(adminTenants, service);
         expectDelegation([
             [() => aware.checkSubdomain('acme'), service.checkSubdomainAvailability],
             [() => aware.getStats(), stats.getStats],
@@ -138,6 +138,7 @@ describe('Controllers delegate to their services', () => {
             [() => admin.unlock('t2', USER), service.unlockAsAdmin],
             [() => platform.list({}), adminTenants.list],
             [() => platform.findOne('t2'), adminTenants.findOne],
+            [() => platform.close('t2', USER), service.closeAsAdmin],
             [() => platform.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
         ]);
     });

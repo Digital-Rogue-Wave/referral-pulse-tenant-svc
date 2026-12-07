@@ -116,12 +116,55 @@ describe('TenantDeletionService — the deletion saga', () => {
         expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('sweeps only open tenants past their due date, oldest first', async () => {
+    it('sweeps only open tenants past their due date or their closure export window, oldest first', async () => {
         (prisma.tenant.findMany as jest.Mock).mockResolvedValue([{ id: 't1' }, { id: 't2' }]);
 
         await expect(service.findDue(NOW)).resolves.toEqual(['t1', 't2']);
         expect(prisma.tenant.findMany).toHaveBeenCalledWith(
-            expect.objectContaining({ where: { deletionDueAt: { lte: NOW }, status: { not: 'closed' } }, orderBy: { deletionDueAt: 'asc' } })
+            expect.objectContaining({
+                where: {
+                    status: { not: 'closed' },
+                    OR: [{ deletionDueAt: { lte: NOW } }, { status: 'closing', exportWindowEndsAt: { lte: NOW } }]
+                }
+            })
         );
+    });
+
+    describe('an account closure (v5.3 R-ACT-12)', () => {
+        const windowEnd = new Date('2026-09-22T09:30:00Z');
+
+        beforeEach(() => {
+            tx.auditLog = { findFirst: jest.fn().mockResolvedValue({ actor: 'user:U1' }) };
+        });
+
+        it('runs the saga once the export window has ended and announces tenant.closed with who asked for it', async () => {
+            (prisma.tenant.findUnique as jest.Mock).mockResolvedValue(
+                tenantRow({ status: 'closing', deletionDueAt: null, exportWindowEndsAt: windowEnd })
+            );
+
+            await expect(service.execute('t1', NOW)).resolves.toBe(true);
+
+            expect(billing.closeForDeletion).toHaveBeenCalledWith('t1');
+            expect(txEvents.emitAfterCommit.mock.calls.map(([name]) => name)).toEqual(['tenant.deleted', 'tenant.closed']);
+            expect(txEvents.emitAfterCommit.mock.calls[1]![1]).toMatchObject({
+                requestedBy: 'user:U1',
+                exportWindowEndsAt: windowEnd,
+                closedAt: NOW
+            });
+        });
+
+        it('leaves a closing account alone while its export window is open', async () => {
+            (prisma.tenant.findUnique as jest.Mock).mockResolvedValue(
+                tenantRow({ status: 'closing', deletionDueAt: null, exportWindowEndsAt: new Date('2026-10-01T00:00:00Z') })
+            );
+
+            await expect(service.execute('t1', NOW)).resolves.toBe(false);
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it('a scheduled deletion of an open account emits no tenant.closed', async () => {
+            await service.execute('t1', NOW);
+            expect(txEvents.emitAfterCommit.mock.calls.map(([name]) => name)).toEqual(['tenant.deleted']);
+        });
     });
 });

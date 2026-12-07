@@ -68,6 +68,9 @@ export class TenantStateCache {
     @OnEvent('tenant.deleted', { async: true })
     @OnEvent('tenant.payment-status-changed', { async: true })
     @OnEvent('tenant.plan_state_changed', { async: true })
+    @OnEvent('tenant.closing', { async: true })
+    @OnEvent('tenant.closure_cancelled', { async: true })
+    @OnEvent('tenant.closed', { async: true })
     async evict(event: BaseDomainEvent): Promise<void> {
         await this.quietly(() => this.redis.del(key(event.tenantId), false));
     }

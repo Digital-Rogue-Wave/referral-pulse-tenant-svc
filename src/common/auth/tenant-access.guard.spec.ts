@@ -11,7 +11,7 @@ import { DatabaseService } from '@app/database/database.service';
 import { PlanState, TenantStatus } from '@domains/tenant/tenant.types';
 
 import { ALLOW_LOCKED_TENANT_KEY } from './require-permission.decorator';
-import { ALLOW_TRIAL_LOCKED_KEY, ALLOW_UNPAID_TENANT_KEY, TenantAccessGuard } from './tenant-access.guard';
+import { ALLOW_CLOSING_TENANT_KEY, ALLOW_TRIAL_LOCKED_KEY, ALLOW_UNPAID_TENANT_KEY, TenantAccessGuard } from './tenant-access.guard';
 import { TenantStateCache } from './tenant-state.cache';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisService } from '@common/redis/redis.service';
@@ -106,6 +106,20 @@ describe('TenantAccessGuard — tenant access tiers', () => {
 
         it('then the unlock route (@AllowLockedTenant) is reachable', async () => {
             expect(await run({ tenant: { status: TenantStatus.LOCKED }, method: 'PUT', metadata: { [ALLOW_LOCKED_TENANT_KEY]: true } })).toBe(true);
+        });
+    });
+
+    describe('given a closing tenant in its export window (v5.3 R-ACT-12)', () => {
+        const closing = { status: TenantStatus.CLOSING };
+
+        it('then reads (and exports) pass, and every write is refused with 403 tenant_closing', async () => {
+            expect(await run({ tenant: closing })).toBe(true);
+            expectRefused(await run({ tenant: closing, method: 'POST' }), HttpStatus.FORBIDDEN, 'tenant_closing');
+            expectRefused(await run({ tenant: closing, method: 'PATCH' }), HttpStatus.FORBIDDEN, 'tenant_closing');
+        });
+
+        it('then cancelling the closure (@AllowClosingTenant) is reachable', async () => {
+            expect(await run({ tenant: closing, method: 'POST', metadata: { [ALLOW_CLOSING_TENANT_KEY]: true } })).toBe(true);
         });
     });
 
