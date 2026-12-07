@@ -45,19 +45,17 @@ const TEST_TENANT_ID = 'AZP-772-OMEGA';
 const DEFAULT_TENANT_ID = 'default-tenant';
 
 /** Stripe Price IDs — read from env so the seed works in all environments. */
-const STRIPE_PRICE: Record<BillingPlanEnum, string> = {
-    [BillingPlanEnum.FREE]: process.env.STRIPE_FREE_PRICE_ID ?? '',
-    [BillingPlanEnum.STARTER]: process.env.STRIPE_STARTER_PRICE_ID ?? '',
-    [BillingPlanEnum.GROWTH]: process.env.STRIPE_GROWTH_PRICE_ID ?? '',
+type SoldPlan = Exclude<BillingPlanEnum, BillingPlanEnum.TRIAL>;
+
+const STRIPE_PRICE: Record<SoldPlan, string> = {
+    [BillingPlanEnum.GROW]: process.env.STRIPE_GROW_PRICE_ID ?? '',
     [BillingPlanEnum.SCALE]: process.env.STRIPE_SCALE_PRICE_ID ?? '',
     [BillingPlanEnum.ENTERPRISE]: process.env.STRIPE_ENTERPRISE_PRICE_ID ?? ''
 };
 
 /** Stripe Product IDs — optional, used for matching during sync. */
-const STRIPE_PRODUCT: Record<BillingPlanEnum, string> = {
-    [BillingPlanEnum.FREE]: process.env.STRIPE_FREE_PRODUCT_ID ?? '',
-    [BillingPlanEnum.STARTER]: process.env.STRIPE_STARTER_PRODUCT_ID ?? '',
-    [BillingPlanEnum.GROWTH]: process.env.STRIPE_GROWTH_PRODUCT_ID ?? '',
+const STRIPE_PRODUCT: Record<SoldPlan, string> = {
+    [BillingPlanEnum.GROW]: process.env.STRIPE_GROW_PRODUCT_ID ?? '',
     [BillingPlanEnum.SCALE]: process.env.STRIPE_SCALE_PRODUCT_ID ?? '',
     [BillingPlanEnum.ENTERPRISE]: process.env.STRIPE_ENTERPRISE_PRODUCT_ID ?? ''
 };
@@ -92,91 +90,21 @@ async function seedCurrencies() {
 }
 
 async function seedPlans() {
-    const plans = [
-        {
-            name: BillingPlanEnum.FREE,
-            stripePriceId: STRIPE_PRICE[BillingPlanEnum.FREE] || null,
-            stripeProductId: STRIPE_PRODUCT[BillingPlanEnum.FREE] || null,
-            interval: null,
-            isActive: true,
-            manualInvoicing: false,
-            limits: {
-                campaigns: 3,
-                referred_users: 100,
-                seats: 2,
-                leaderboard_entries: 100,
-                email_sends: 500,
-                sdk_requests_per_minute: 20
-            }
-        },
-        {
-            name: BillingPlanEnum.STARTER,
-            stripePriceId: STRIPE_PRICE[BillingPlanEnum.STARTER] || null,
-            stripeProductId: STRIPE_PRODUCT[BillingPlanEnum.STARTER] || null,
-            interval: 'month',
-            isActive: true,
-            manualInvoicing: false,
-            limits: {
-                campaigns: 10,
-                referred_users: 1_000,
-                seats: 5,
-                leaderboard_entries: 1_000,
-                email_sends: 5_000,
-                sdk_requests_per_minute: 2_000
-            }
-        },
-        {
-            name: BillingPlanEnum.GROWTH,
-            stripePriceId: STRIPE_PRICE[BillingPlanEnum.GROWTH] || null,
-            stripeProductId: STRIPE_PRODUCT[BillingPlanEnum.GROWTH] || null,
-            interval: 'month',
-            isActive: true,
-            manualInvoicing: false,
-            limits: {
-                campaigns: 50,
-                referred_users: 10_000,
-                seats: 15,
-                leaderboard_entries: 10_000,
-                email_sends: 50_000,
-                sdk_requests_per_minute: 10_000
-            }
-        },
-        {
-            // DB Model section 3 names a fifth tier between Growth and Enterprise. No document gives its
-            // price or limits: these limits are interpolated on the progression and its Stripe price is a
-            // TEST price (US1.8.1, 2026-11-09), so it can be bought and tested. Replace both before launch.
-            name: BillingPlanEnum.SCALE,
-            stripePriceId: STRIPE_PRICE[BillingPlanEnum.SCALE] || null,
-            stripeProductId: STRIPE_PRODUCT[BillingPlanEnum.SCALE] || null,
-            interval: 'month',
-            isActive: true,
-            manualInvoicing: false,
-            limits: {
-                campaigns: 150,
-                referred_users: 35_000,
-                seats: 40,
-                leaderboard_entries: 35_000,
-                email_sends: 150_000,
-                sdk_requests_per_minute: 50_000
-            }
-        },
-        {
-            name: BillingPlanEnum.ENTERPRISE,
-            stripePriceId: STRIPE_PRICE[BillingPlanEnum.ENTERPRISE] || null,
-            stripeProductId: STRIPE_PRODUCT[BillingPlanEnum.ENTERPRISE] || null,
-            interval: 'year',
-            isActive: true,
-            manualInvoicing: false,
-            limits: {
-                campaigns: 500,
-                referred_users: 100_000,
-                seats: 100,
-                leaderboard_entries: 100_000,
-                email_sends: 500_000,
-                sdk_requests_per_minute: 50_000
-            }
-        }
+    // v5.3 Product Spec R-ACT-10: the sold plans, each capped by referral ARR (the cap follows from the name,
+    // `referralArrCapOf`); nothing is counted. The trial is not a catalogue plan.
+    const sold: { name: SoldPlan; interval: string }[] = [
+        { name: BillingPlanEnum.GROW, interval: 'month' },
+        { name: BillingPlanEnum.SCALE, interval: 'month' },
+        { name: BillingPlanEnum.ENTERPRISE, interval: 'year' }
     ];
+    const plans = sold.map(({ name, interval }) => ({
+        name,
+        stripePriceId: STRIPE_PRICE[name] || null,
+        stripeProductId: STRIPE_PRODUCT[name] || null,
+        interval,
+        isActive: true,
+        manualInvoicing: false
+    }));
 
     for (const plan of plans) {
         // Match on name + no tenantId (public plans only)
@@ -191,8 +119,7 @@ async function seedPlans() {
                     stripePriceId: plan.stripePriceId,
                     stripeProductId: plan.stripeProductId,
                     interval: plan.interval,
-                    isActive: plan.isActive,
-                    limits: plan.limits
+                    isActive: plan.isActive
                 }
             });
             console.log(`✅ Plan updated:  ${plan.name} (id: ${existing.id})`);
@@ -232,7 +159,7 @@ async function seedTestBilling() {
         update: {}, // Don't overwrite if already modified during testing
         create: {
             tenantId: TEST_TENANT_ID,
-            plan: BillingPlanEnum.FREE,
+            plan: BillingPlanEnum.TRIAL,
             status: 'none'
         }
     });
@@ -267,7 +194,7 @@ async function seedDefaultTenant() {
         update: {},
         create: {
             tenantId: DEFAULT_TENANT_ID,
-            plan: BillingPlanEnum.FREE,
+            plan: BillingPlanEnum.TRIAL,
             status: 'none'
         }
     });

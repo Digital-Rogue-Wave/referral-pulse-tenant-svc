@@ -9,8 +9,6 @@ import { RedisService } from '@common/redis/redis.service';
 import { DatabaseService } from '@app/database/database.service';
 import { WorkerHealthServer } from '@app/health/worker-health.server';
 
-import { DailyUsageCalculator } from './billing/daily-usage-calculator.service';
-import { MonthlyUsageResetService } from './billing/monthly-usage-reset.service';
 import { PaymentStatusEscalationService } from './billing/payment-status-escalation.service';
 import { PlanStripeSyncService } from './billing/plan-stripe-sync.service';
 import { BillingUsageProcessor } from './billing/processors/billing-usage.processor';
@@ -179,21 +177,17 @@ describe('Scheduled workers', () => {
 
     it('the billing processor dispatches each scheduled billing job', async () => {
         const deps = {
-            dailyUsageCalculator: mock<DailyUsageCalculator>(),
-            monthlyUsageResetService: mock<MonthlyUsageResetService>(),
             paymentStatusEscalationService: mock<PaymentStatusEscalationService>(),
             trialLifecycleService: mock<TrialLifecycleService>(),
             planStripeSyncService: mock<PlanStripeSyncService>()
         };
         const run = workerOf(BillingUsageProcessor, deps);
 
-        for (const name of ['monthly-usage-reset', 'daily-usage-snapshot', 'payment-status-escalation', 'trial-lifecycle', 'plan-stripe-sync']) {
+        for (const name of ['payment-status-escalation', 'trial-lifecycle', 'plan-stripe-sync']) {
             await run(name);
         }
         await expect(run('unknown')).resolves.toMatchObject({ success: false });
 
-        expect(deps.monthlyUsageResetService.runMonthlyReset).toHaveBeenCalled();
-        expect(deps.dailyUsageCalculator.runDailySnapshot).toHaveBeenCalled();
         expect(deps.paymentStatusEscalationService.runEscalation).toHaveBeenCalled();
         expect(deps.trialLifecycleService.runDailyLifecycle).toHaveBeenCalled();
         expect(deps.planStripeSyncService.syncFromStripe).toHaveBeenCalled();

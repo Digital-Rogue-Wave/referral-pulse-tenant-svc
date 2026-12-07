@@ -36,8 +36,8 @@ model Tenant {
   /// ISO 3166-1 alpha-2 of the tenant's billing country. v5.3 DB Model §3: nullable — not asked at signup, set from
   /// the Stripe customer address when the card is added, or in Settings → Billing.
   billingCountry           String?   @map("billing_country") @db.Char(2)
-  /// v5.2 DB Model §3: free · starter · growth · scale · enterprise, kept in step with the billing row by the Stripe webhook.
-  plan                     String    @default("free") @db.VarChar(20)
+  /// v5.3 DB Model §3: trial · grow · scale · enterprise (CHECK in the migration), kept in step with the billing row by the Stripe webhook.
+  plan                     String    @default("trial") @db.VarChar(20)
   /// DB Model v5.2 §3: the secrets the tenant's backend signs widget tokens with and Event Ingestion verifies
   /// them with (API §4.1). One or two entries `{kid, secret_encrypted, created_at}`, newest first, each secret
   /// AES-256-GCM sealed (`WidgetSecretVault`; a 64-hex value is a legacy plain row, sealed on first read).
@@ -77,7 +77,6 @@ model Tenant {
   users                       User[]
   billing                     Billing?
   billingEvents               BillingEvent[]
-  tenantUsages                TenantUsage[]
   apiKeys                     ApiKey[]
   userNotificationPreferences UserNotificationPreference[]
   consents                    Consent[]

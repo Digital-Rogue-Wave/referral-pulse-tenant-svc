@@ -108,8 +108,8 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
     describe('given a service (client-credentials) principal', () => {
         it('then a route granting its capability admits it once Keto confirms the grant', async () => {
             authorization.serviceHas.mockResolvedValue(true);
-            expect(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] })).toBe(true);
-            expect(authorization.serviceHas).toHaveBeenCalledWith('workflow-svc', ServiceCapability.USAGE_WRITE);
+            expect(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] })).toBe(true);
+            expect(authorization.serviceHas).toHaveBeenCalledWith('workflow-svc', ServiceCapability.DSR_ERASE);
         });
 
         /** API §2: "variants:tenant_acme#write@service:ai-optimizer" — a narrow relation on the tenant it acts for (E1 D18). */
@@ -129,7 +129,7 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('then it is refused when Keto has no grant for its client', async () => {
             authorization.serviceHas.mockResolvedValue(false);
-            expectDenied(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] }));
+            expectDenied(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] }));
         });
 
         it('then it is refused on any route that does not list service capabilities', async () => {
@@ -166,7 +166,7 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
         });
 
         it('then a route that lists only service capabilities is refused — it is service-to-service', async () => {
-            expectDenied(await run(human(['tenant:settings']), { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] }));
+            expectDenied(await run(human(['tenant:settings']), { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] }));
         });
 
         it('then a principal without a tenant cannot pass a tenant-scoped permission', async () => {
@@ -190,7 +190,7 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('a service authorized by Keto marks it', async () => {
             authorization.serviceHas.mockResolvedValue(true);
-            await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] });
+            await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] });
             expect(request.liveChecked).toBe(true);
         });
     });

@@ -22,9 +22,7 @@ import type {
     PaymentRefundedEvent,
     TenantPaymentStatusChangedEvent,
     TrialExpiredEvent,
-    TrialReminderEvent,
-    UsageMonthlySummaryEvent,
-    UsageThresholdCrossedEvent
+    TrialReminderEvent
 } from '@domains/billing';
 import type {
     TenantCreatedEvent,
@@ -398,22 +396,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
     'tenant.payment-status-changed': (e: TenantPaymentStatusChangedEvent) => paymentStatusDrafts(e),
-    'usage.threshold_crossed': (e: UsageThresholdCrossedEvent) => [
-        {
-            eventType: 'usage.threshold_crossed',
-            externalId: `usage.threshold_crossed:${e.tenantId}:${e.metric}:${e.threshold}:${e.periodDate}`,
-            object: tenantObject(e),
-            properties: {
-                tenant_id: e.tenantId,
-                metric: e.metric,
-                threshold: e.threshold,
-                usage: e.usage,
-                limit: e.limit,
-                percentage: e.percentage,
-                period_date: String(e.periodDate)
-            }
-        }
-    ],
     'payment.action_required': (e: PaymentActionRequiredEvent) => [
         {
             eventType: 'payment.action_required',
@@ -456,14 +438,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 currency: e.currency,
                 fully_refunded: e.fullyRefunded
             }
-        }
-    ],
-    'usage.monthly_summary': (e: UsageMonthlySummaryEvent) => [
-        {
-            eventType: 'usage.monthly_summary',
-            externalId: `usage.monthly_summary:${e.tenantId}:${e.metric}:${e.month}`,
-            object: tenantObject(e),
-            properties: { tenant_id: e.tenantId, metric: e.metric, month: e.month, usage: e.usage, limit: e.limit }
         }
     ],
 

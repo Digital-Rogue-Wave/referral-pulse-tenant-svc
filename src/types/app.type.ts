@@ -417,9 +417,6 @@ export type SubscriptionEventType =
 // Trial domain events
 export type TrialEventType = 'trial.reminder' | 'trial.expired';
 
-// Usage domain events
-export type UsageEventType = 'usage.threshold_crossed' | 'usage.monthly_summary';
-
 // Payment domain events
 export type PaymentEventType = 'payment.failed' | 'payment.restored';
 
@@ -441,7 +438,6 @@ export type DomainEventType =
     | BillingEventType
     | SubscriptionEventType
     | TrialEventType
-    | UsageEventType
     | PaymentEventType
     | EmailEventType;
 
@@ -581,8 +577,6 @@ export const DSR_FANOUT_QUEUE = 'dsr-fanout-queue';
 /**
  * BullMQ job names for billing jobs
  */
-export const MONTHLY_USAGE_RESET_JOB = 'monthly-usage-reset';
-export const DAILY_USAGE_SNAPSHOT_JOB = 'daily-usage-snapshot';
 export const PAYMENT_STATUS_ESCALATION_JOB = 'payment-status-escalation';
 export const TRIAL_LIFECYCLE_JOB = 'trial-lifecycle';
 export const PLAN_STRIPE_SYNC_JOB = 'plan-stripe-sync';

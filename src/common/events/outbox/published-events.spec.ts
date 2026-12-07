@@ -8,9 +8,7 @@ import {
     SubscriptionCreatedEvent,
     TenantPaymentStatusChangedEvent,
     TrialExpiredEvent,
-    TrialReminderEvent,
-    UsageMonthlySummaryEvent,
-    UsageThresholdCrossedEvent
+    TrialReminderEvent
 } from '@domains/billing';
 import { AuditLoggedEvent } from '@domains/audit-log';
 import { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
@@ -106,8 +104,6 @@ const EVENTS: BaseDomainEvent[] = [
     new PaymentActionRequiredEvent('b1', T, 'evt3', 'in1', 'https://invoice.stripe.com/i/x', 4900, 'eur'),
     new PaymentDisputedEvent('b1', T, 'evt4', 'closed', 'dp1', 'ch1', 4900, 'eur', 'fraudulent', 'lost'),
     new PaymentRefundedEvent('b1', T, 'evt5', 'ch1', 4900, 'eur', true),
-    new UsageThresholdCrossedEvent(T, T, 'email_sends', 80, 80, 100, 80, '2026-09', ISO),
-    new UsageMonthlySummaryEvent(T, T, 'email_sends', '2026-08', 90, 100, '2026-08-31', ISO),
     new ConnectionCreatedEvent(
         'c1',
         T,

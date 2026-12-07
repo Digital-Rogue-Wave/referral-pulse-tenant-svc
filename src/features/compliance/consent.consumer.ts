@@ -9,6 +9,8 @@ import { JsonService } from '@common/helper/json.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 
+import { ReferralArrService, type ReferralArrSignal } from '@app/features/billing/referral-arr.service';
+
 import { ConsentService, type ConsentSignal } from './consent.service';
 
 /**
@@ -25,7 +27,14 @@ interface IngestionEvent {
     consent_status?: string;
     invitee_email?: string;
     invitee_external_id?: string;
+    /** `analytics.referral_arr_computed` (v5.3 Event Model): flat, or under `properties` in the canonical envelope. */
+    tenant_id?: string;
+    referral_arr_12m?: number;
+    computed_at?: string;
+    properties?: { tenant_id?: string; referral_arr_12m?: number; computed_at?: string };
 }
+
+const REFERRAL_ARR_COMPUTED = 'analytics.referral_arr_computed';
 
 /**
  * Keeps the consent registry current from the bus.
@@ -42,6 +51,7 @@ interface IngestionEvent {
 export class ConsentConsumer {
     constructor(
         private readonly consent: ConsentService,
+        private readonly referralArr: ReferralArrService,
         private readonly tenantContext: TenantContextService,
         private readonly json: JsonService,
         private readonly logger: AppLoggerService
@@ -51,6 +61,12 @@ export class ConsentConsumer {
 
     @SqsMessageHandler(TENANT_SVC_FIFO, false)
     async handle(message: Message): Promise<void> {
+        // nestjs-sqs binds one handler per queue, so the queue's other inbound event (v5.3 Architecture §2) is routed here.
+        const event = message.Body ? this.json.safeParse<IngestionEvent>(message.Body) : undefined;
+        if (event?.event_type === REFERRAL_ARR_COMPUTED) {
+            await this.recordReferralArr(event);
+            return;
+        }
         const signal = this.toSignal(message);
         if (!signal) {
             return;
@@ -86,6 +102,18 @@ export class ConsentConsumer {
         };
     }
 
+    private async recordReferralArr(event: IngestionEvent): Promise<void> {
+        const signal = toReferralArrSignal(event);
+        if (!signal) {
+            this.logger.warn(`An ${REFERRAL_ARR_COMPUTED} event without a tenant, an ARR or a computation time was ignored`);
+            return;
+        }
+        const outcome = await this.tenantContext.runWithContext({ tenantId: signal.tenantId }, () => this.referralArr.record(signal));
+        if (outcome !== 'applied') {
+            this.logger.debug(`${REFERRAL_ARR_COMPUTED} not applied: ${outcome}`, { tenantId: signal.tenantId });
+        }
+    }
+
     @SqsConsumerEventHandler(TENANT_SVC_FIFO, 'error')
     onError(error: Error): void {
         this.logger.error(`SQS consumer error on ${TENANT_SVC_FIFO}: ${error.message}`, error.stack);
@@ -95,6 +123,16 @@ export class ConsentConsumer {
     onProcessingError(error: Error): void {
         this.logger.error(`Could not process a message from ${TENANT_SVC_FIFO}: ${error.message}`, error.stack);
     }
+}
+
+function toReferralArrSignal(event: IngestionEvent): ReferralArrSignal | null {
+    const tenantId = event.tenant?.tenant_id ?? event.properties?.tenant_id ?? event.tenant_id;
+    const referralArr12m = event.properties?.referral_arr_12m ?? event.referral_arr_12m;
+    const computedAt = new Date(event.properties?.computed_at ?? event.computed_at ?? '');
+    if (!tenantId || !Number.isSafeInteger(referralArr12m) || referralArr12m! < 0 || Number.isNaN(computedAt.getTime())) {
+        return null;
+    }
+    return { tenantId, referralArr12m: referralArr12m!, computedAt };
 }
 
 function toDate(value: string | undefined): Date {

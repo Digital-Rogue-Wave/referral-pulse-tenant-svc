@@ -15,7 +15,7 @@ const CONFIG: Record<string, unknown> = {
     'stripeConfig.cancelUrl': 'https://app.example/cancel',
     'stripeConfig.automaticTax': true,
     'stripeConfig.portalReturnUrl': 'https://app.example/billing',
-    stripeConfig: { starterPriceId: 'price_starter', growthPriceId: 'price_growth', scalePriceId: 'price_scale' }
+    stripeConfig: { growPriceId: 'price_grow', scalePriceId: 'price_scale' }
 };
 
 /** The account's default portal configuration, as Stripe returns it (the fields the derivation reads). */
@@ -88,7 +88,7 @@ describe('StripeService', () => {
 
         it('maps each configured price to its plan, Scale included', () => {
             expect(service.resolvePlanFromSubscription(subscription('price_scale'))).toBe(BillingPlanEnum.SCALE);
-            expect(service.resolvePlanFromSubscription(subscription('price_growth'))).toBe(BillingPlanEnum.GROWTH);
+            expect(service.resolvePlanFromSubscription(subscription('price_grow'))).toBe(BillingPlanEnum.GROW);
         });
 
         it('knows no plan for a price nobody configured', () => {
@@ -98,19 +98,19 @@ describe('StripeService', () => {
 
     describe('checkout', () => {
         it('reuses the tenant’s Stripe customer and tags the subscription with the tenant', async () => {
-            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.STARTER, customerId: 'cus_1' });
+            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.GROW, customerId: 'cus_1' });
 
             const [params] = stripe.checkout.sessions.create.mock.calls[0]!;
             expect(params).toMatchObject({
                 customer: 'cus_1',
                 client_reference_id: 't1',
                 subscription_data: { metadata: { tenantId: 't1' } },
-                line_items: [{ price: 'price_starter', quantity: 1 }]
+                line_items: [{ price: 'price_grow', quantity: 1 }]
             });
         });
 
         it('collects the billing address and tax ids and computes tax when Stripe Tax is on', async () => {
-            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.STARTER, customerId: 'cus_1' });
+            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.GROW, customerId: 'cus_1' });
 
             expect(stripe.checkout.sessions.create.mock.calls[0]![0]).toMatchObject({
                 automatic_tax: { enabled: true },
@@ -121,15 +121,15 @@ describe('StripeService', () => {
         });
 
         it('sends an idempotency key derived from the request’s own Idempotency-Key', async () => {
-            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.STARTER });
+            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.GROW });
 
-            expect(stripe.checkout.sessions.create.mock.calls[0]![1]).toEqual({ idempotencyKey: 'checkout:t1:Starter:req-key-1' });
+            expect(stripe.checkout.sessions.create.mock.calls[0]![1]).toEqual({ idempotencyKey: 'checkout:t1:grow:req-key-1' });
         });
 
         it('sends no key outside a request, leaving retries to the SDK', async () => {
             context.getIdempotencyKey.mockReturnValue(undefined);
 
-            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.STARTER });
+            await service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.GROW });
 
             expect(stripe.checkout.sessions.create.mock.calls[0]![1]).toBeUndefined();
         });
@@ -153,10 +153,10 @@ describe('StripeService', () => {
     describe('the Customer Portal (US1.8.2)', () => {
         const OFFER = {
             prices: [
-                { plan: 'Growth', product: 'prod_growth', price: 'price_growth' },
-                { plan: 'Scale', product: 'prod_scale', price: 'price_scale' }
+                { plan: 'grow', product: 'prod_grow', price: 'price_grow' },
+                { plan: 'scale', product: 'prod_scale', price: 'price_scale' }
             ],
-            headline: 'Starter is below what you use now: seats'
+            headline: 'grow is below your referral ARR'
         };
 
         it('opens a session on the default configuration narrowed to the offered plans, returning to the dashboard', async () => {
@@ -167,7 +167,7 @@ describe('StripeService', () => {
                 enabled: true,
                 default_allowed_updates: ['price'],
                 products: [
-                    { product: 'prod_growth', prices: ['price_growth'] },
+                    { product: 'prod_grow', prices: ['price_grow'] },
                     { product: 'prod_scale', prices: ['price_scale'] }
                 ],
                 proration_behavior: 'create_prorations'

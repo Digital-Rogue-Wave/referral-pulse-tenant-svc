@@ -178,10 +178,10 @@ export class StripeWebhookService {
         }
         const billing = await tx.billing.upsert({
             where: { tenantId },
-            create: { tenantId, plan: BillingPlanEnum.FREE, status: SubscriptionStatusEnum.NONE },
+            create: { tenantId, plan: BillingPlanEnum.TRIAL, status: SubscriptionStatusEnum.NONE },
             update: {}
         });
-        const paid = plan !== BillingPlanEnum.FREE;
+        const paid = plan !== BillingPlanEnum.TRIAL;
         const subscriptionId = paid ? (idOf(session.subscription) ?? null) : null;
         const customerId = idOf(session.customer) ?? null;
         const paymentIntentId = idOf(session.payment_intent);
@@ -281,7 +281,7 @@ export class StripeWebhookService {
         const endedAt = subscription.ended_at ? new Date(subscription.ended_at * 1000) : new Date();
         const effectiveAt = billing.cancellationEffectiveAt ?? endedAt;
         const applied = await this.advance(tx, billing, event, {
-            plan: BillingPlanEnum.FREE,
+            plan: BillingPlanEnum.TRIAL,
             status: SubscriptionStatusEnum.CANCELED,
             cancellationEffectiveAt: effectiveAt,
             stripeSubscriptionId: null
@@ -298,7 +298,7 @@ export class StripeWebhookService {
                 endedAt.toISOString(),
                 effectiveAt.toISOString(),
                 subscription.id,
-                BillingPlanEnum.FREE,
+                BillingPlanEnum.TRIAL,
                 'stripe_subscription_deleted'
             )
         );

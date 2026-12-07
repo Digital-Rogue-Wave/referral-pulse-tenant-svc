@@ -20,11 +20,9 @@ import { InternalTenantStatusController } from './billing/internal-tenant-status
 import { DsrController } from './compliance/dsr.controller';
 import { DsrService } from './compliance/dsr.service';
 import { PlanAdminController } from './billing/plan-admin.controller';
-import { PlanLimitService } from './billing/plan-limit.service';
 import { PlanPublicController } from './billing/plan-public.controller';
 import { PlanService } from './billing/plan.service';
 import { StripeWebhookService } from './billing/stripe-webhook.service';
-import { UsageInternalController } from './billing/usage-internal.controller';
 import { InvitationController, PublicInvitationController } from './invitation/invitation.controller';
 import { InvitationService } from './invitation/invitation.service';
 import { AdminTenantController } from './tenant/agnostic/admin-tenant.controller';
@@ -190,49 +188,20 @@ describe('Internal endpoints', () => {
         expect(metrics.erasure).toHaveBeenCalledWith('completed');
     });
 
-    it('usage metering is atomic against the plan (increment) and releases on decrement', async () => {
-        const planLimits = mock<PlanLimitService>();
-        planLimits.consume.mockResolvedValue(3);
-        planLimits.release.mockResolvedValue(2);
-        const controller = new UsageInternalController(planLimits, mock<TenantContextService>());
-
-        await expect(controller.incrementUsage('t1', { metric: 'email_sends', amount: 1 })).resolves.toMatchObject({
-            metric: 'email_sends',
-            currentUsage: 3
-        });
-        await expect(controller.decrementUsage('t1', { metric: 'email_sends' })).resolves.toMatchObject({ currentUsage: 2 });
-        expect(planLimits.consume).toHaveBeenCalledWith('t1', 'email_sends', 1);
-    });
-
-    it('tenant status and entitlements are 404 for an unknown tenant', async () => {
+    it('tenant status is 404 for an unknown tenant, and a tenant without billing reads as on the trial', async () => {
         const prisma = { tenant: { findUnique: jest.fn() }, billing: { findUnique: jest.fn().mockResolvedValue(null) } };
-        const planLimits = mock<PlanLimitService>();
-        const controller = new InternalTenantStatusController(prisma as never, planLimits, mock<TenantContextService>());
+        const controller = new InternalTenantStatusController(prisma as never);
 
         prisma.tenant.findUnique.mockResolvedValue({ status: 'active', paymentStatus: 'past_due', trialStartedAt: null, trialEndsAt: null });
         await expect(controller.getTenantStatus('t1')).resolves.toMatchObject({
             tenantStatus: 'active',
             paymentStatus: 'past_due',
-            plan: 'Free',
+            plan: 'trial',
             subscriptionStatus: 'none'
         });
 
         prisma.tenant.findUnique.mockResolvedValue(null);
         await expect(controller.getTenantStatus('nope')).rejects.toBeInstanceOf(NotFoundException);
-        planLimits.entitlementsOf.mockResolvedValue(null);
-        await expect(controller.getEntitlements('nope')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('reads the entitlements inside the tenant they are for, so row-level security shows its plan and counters', async () => {
-        const planLimits = mock<PlanLimitService>();
-        const context = mock<TenantContextService>();
-        planLimits.entitlementsOf.mockImplementation(async () => {
-            expect(context.set).toHaveBeenCalledWith('tenantId', 't1');
-            return { tenantId: 't1', plan: 'Growth' } as never;
-        });
-        const controller = new InternalTenantStatusController({} as never, planLimits, context);
-
-        await expect(controller.getEntitlements('t1')).resolves.toMatchObject({ plan: 'Growth' });
     });
 
     describe('operator contacts', () => {

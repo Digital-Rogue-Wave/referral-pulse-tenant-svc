@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import Stripe from 'stripe';
@@ -10,12 +10,6 @@ import { DatabaseService } from '@app/database/database.service';
 import { PlanStripeSyncService } from './plan-stripe-sync.service';
 import { BillingService } from './billing.service';
 import { PlanService } from './plan.service';
-import { PlanLimitService } from './plan-limit.service';
-import { BillingGuardConfig } from './decorators/billing-guard.decorator';
-import { BillingGuard } from './guards/billing.guard';
-import { DailyUsageCalculator } from './daily-usage-calculator.service';
-import { MonthlyUsageResetService } from './monthly-usage-reset.service';
-import { UsageTrackerService } from './usage-tracker.service';
 import { PaymentStatusEscalationService } from './payment-status-escalation.service';
 import { TrialLifecycleService } from './trial-lifecycle.service';
 
@@ -28,12 +22,8 @@ export class TestBillingController {
         private readonly planSyncService: PlanStripeSyncService,
         private readonly billingService: BillingService,
         private readonly planService: PlanService,
-        private readonly planLimitService: PlanLimitService,
-        private readonly dailyUsageCalculator: DailyUsageCalculator,
-        private readonly monthlyUsageResetService: MonthlyUsageResetService,
         private readonly paymentStatusEscalationService: PaymentStatusEscalationService,
         private readonly trialLifecycleService: TrialLifecycleService,
-        private readonly usageTracker: UsageTrackerService,
         private readonly tenantContext: TenantContextService
     ) {}
 
@@ -85,76 +75,11 @@ export class TestBillingController {
         };
     }
 
-    @Post('usage/increment')
-    @ApiBody({
-        schema: {
-            type: 'object',
-            required: ['metric'],
-            properties: {
-                metric: { type: 'string', example: 'campaigns' },
-                amount: { type: 'number', example: 1 }
-            },
-            additionalProperties: false
-        }
-    })
-    async incrementUsage(@Req() req: Request, @Body() body: { metric: string; amount?: number }) {
-        const tenantId = this.requireTenantId();
-        const bodyObj = this.ensureObjectBody(body);
-        this.ensureRequiredString(bodyObj.metric, 'metric');
-        const metric = bodyObj.metric as string;
-        const amount = Number.isFinite(bodyObj.amount) ? Number(bodyObj.amount) : 1;
-        await this.planLimitService.enforceLimit(tenantId, metric, amount);
-        const currentUsage = await this.usageTracker.increment(metric, amount);
-        const periodDate = new Date().toISOString().slice(0, 10);
-        return {
-            tenantId,
-            metric,
-            amount,
-            currentUsage,
-            periodDate
-        };
-    }
-
-    @Post('usage/decrement')
-    @ApiBody({
-        schema: {
-            type: 'object',
-            required: ['metric'],
-            properties: {
-                metric: { type: 'string', example: 'campaigns' },
-                amount: { type: 'number', example: 1 }
-            },
-            additionalProperties: false
-        }
-    })
-    async decrementUsage(@Req() req: Request, @Body() body: { metric: string; amount?: number }) {
-        const tenantId = this.requireTenantId();
-        const bodyObj = this.ensureObjectBody(body);
-        this.ensureRequiredString(bodyObj.metric, 'metric');
-        const metric = bodyObj.metric as string;
-        const amount = Number.isFinite(bodyObj.amount) ? Number(bodyObj.amount) : 1;
-        const currentUsage = await this.usageTracker.decrement(metric, amount);
-        const periodDate = new Date().toISOString().slice(0, 10);
-        return {
-            tenantId,
-            metric,
-            amount,
-            currentUsage,
-            periodDate
-        };
-    }
-
     private ensureObjectBody(body: unknown, errorMessage = 'Request body is required'): Record<string, unknown> {
         if (!body || typeof body !== 'object') {
             throw new BadRequestException(errorMessage);
         }
         return body as Record<string, unknown>;
-    }
-
-    private ensureRequiredString(value: unknown, fieldName: string): void {
-        if (typeof value !== 'string' || !value.trim()) {
-            throw new BadRequestException(`${fieldName} is required`);
-        }
     }
 
     private ensurePlanId(value: unknown): void {
@@ -290,23 +215,12 @@ export class TestBillingController {
         schema: {
             type: 'object',
             properties: {
-                name: { type: 'string', example: 'Manual Dev Plan' },
-                limits: {
-                    type: 'object',
-                    properties: {
-                        referred_users: { type: 'number', example: 1000 },
-                        campaigns: { type: 'number', example: 100 },
-                        seats: { type: 'number', example: 10 },
-                        leaderboard_entries: { type: 'number', example: 10000 },
-                        email_sends: { type: 'number', example: 50000 }
-                    },
-                    additionalProperties: false
-                }
+                name: { type: 'string', example: 'Manual Dev Plan' }
             },
             additionalProperties: false
         }
     })
-    async seedManualPlan(@Body() body: { name?: string; limits?: Record<string, number> }) {
+    async seedManualPlan(@Body() body: { name?: string }) {
         const tenantId = this.tenantContext.getTenantId();
 
         if (!tenantId) {
@@ -314,28 +228,20 @@ export class TestBillingController {
         }
 
         const bodyObj = (body ?? {}) as Record<string, unknown>;
-        const limits = (bodyObj.limits ?? {}) as Record<string, number>;
 
         const saved = await this.planService.create({
             name:
                 typeof bodyObj.name === 'string' && (bodyObj.name as string).trim().length > 0 ? (bodyObj.name as string).trim() : 'Manual Dev Plan',
             tenantId,
             manualInvoicing: true,
-            isActive: true,
-            limits: {
-                referred_users: Number.isFinite(limits.referred_users) ? limits.referred_users : 1000,
-                campaigns: Number.isFinite(limits.campaigns) ? limits.campaigns : 100,
-                seats: Number.isFinite(limits.seats) ? limits.seats : 10,
-                leaderboard_entries: Number.isFinite(limits.leaderboard_entries) ? limits.leaderboard_entries : 10000,
-                email_sends: Number.isFinite(limits.email_sends) ? limits.email_sends : 50000
-            }
+            isActive: true
         });
 
         return {
             ok: true,
             tenantId,
             planId: saved.id,
-            limits: saved.limits
+            cap: saved.cap
         };
     }
 
@@ -369,87 +275,6 @@ export class TestBillingController {
         return {
             ok: true,
             message: 'Trial lifecycle executed'
-        };
-    }
-
-    @Post('usage/run-daily-snapshot')
-    async runDailySnapshot() {
-        await this.dailyUsageCalculator.runDailySnapshot();
-        return {
-            ok: true,
-            message: 'Daily usage snapshot executed'
-        };
-    }
-
-    @Post('usage/run-monthly-reset')
-    async runMonthlyReset() {
-        await this.monthlyUsageResetService.runMonthlyReset();
-        return {
-            ok: true,
-            message: 'Monthly usage reset executed'
-        };
-    }
-
-    @Get('remaining-capacity/:metric')
-    async getRemainingCapacity(@Param('metric') metric: string) {
-        const tenantId = this.tenantContext.getTenantId();
-
-        if (!tenantId) {
-            throw new BadRequestException('tenant-id header is required');
-        }
-
-        const remaining = await this.planLimitService.getRemainingCapacity(tenantId, metric);
-
-        return {
-            tenantId,
-            metric,
-            remaining
-        };
-    }
-
-    @Post('limited-campaign')
-    @UseGuards(BillingGuard)
-    @BillingGuardConfig({
-        metrics: ['campaigns'],
-        amount: 1,
-        gracePercentage: 0
-    })
-    async limitedCampaignTest(@Req() req: Request) {
-        const tenantId = this.requireTenantId();
-
-        const metric = 'campaigns';
-        const amount = 1;
-        const gracePercentage = 0;
-
-        const plan = await this.planLimitService.getCurrentPlanForTenant(tenantId);
-
-        const limits = await this.planLimitService.getPlanLimits(tenantId);
-        const rawLimit = limits ? (limits as Record<string, number | undefined>)[metric] : undefined;
-        const limit = rawLimit ?? null;
-
-        const currentUsageBefore = await this.usageTracker.getUsage(metric);
-
-        const effectiveLimit = limit !== null && gracePercentage > 0 ? Math.floor(limit * (1 + gracePercentage / 100)) : limit;
-
-        const remainingBefore = effectiveLimit !== null ? Math.max(0, effectiveLimit - currentUsageBefore) : null;
-
-        const currentUsageAfter = await this.usageTracker.increment(metric, amount);
-        const remainingAfter = effectiveLimit !== null ? Math.max(0, effectiveLimit - currentUsageAfter) : null;
-
-        return {
-            tenantId,
-            plan,
-            message: 'BillingGuard allowed the request; returning resolved plan + usage values for verification.',
-            metric,
-            amount,
-            gracePercentage,
-            limits,
-            limit,
-            effectiveLimit,
-            currentUsageBefore,
-            remainingBefore,
-            currentUsageAfter,
-            remainingAfter
         };
     }
 }

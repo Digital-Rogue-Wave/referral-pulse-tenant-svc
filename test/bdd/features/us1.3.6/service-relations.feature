@@ -36,8 +36,6 @@ Feature: Service accounts hold only narrow service relations (US1.3.6)
     Then the response status should be 403
     When the service lists the tenant's users
     Then the response status should be 403
-    When the service reads the tenant's entitlements
-    Then the response status should be 403
 
 @us-1.3.6
 @ac-us-1.3.6-3

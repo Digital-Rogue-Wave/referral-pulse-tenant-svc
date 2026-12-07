@@ -105,41 +105,6 @@ export class TrialExpiredEvent extends BaseDomainEvent {
     }
 }
 
-export class UsageMonthlySummaryEvent extends BaseDomainEvent {
-    readonly eventType = 'usage.monthly_summary' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly metric: string,
-        public readonly month: string,
-        public readonly usage: number,
-        public readonly limit: number | null,
-        public readonly periodDate: string,
-        public readonly triggeredAt: string
-    ) {
-        super();
-    }
-}
-
-export class UsageThresholdCrossedEvent extends BaseDomainEvent {
-    readonly eventType = 'usage.threshold_crossed' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly metric: string,
-        public readonly threshold: number,
-        public readonly usage: number,
-        public readonly limit: number,
-        public readonly percentage: number,
-        public readonly periodDate: string,
-        public readonly triggeredAt: string
-    ) {
-        super();
-    }
-}
-
 /** Stripe needs the customer to authenticate a payment (SCA / 3-D Secure) before it can be collected. */
 export class PaymentActionRequiredEvent extends BaseDomainEvent {
     readonly eventType = 'payment.action_required' as const;
@@ -201,8 +166,6 @@ export const BillingEvents = {
     TENANT_PAYMENT_STATUS_CHANGED: 'tenant.payment-status-changed',
     TRIAL_REMINDER: 'trial.reminder',
     TRIAL_EXPIRED: 'trial.expired',
-    USAGE_THRESHOLD_CROSSED: 'usage.threshold_crossed',
-    USAGE_MONTHLY_SUMMARY: 'usage.monthly_summary',
     PAYMENT_ACTION_REQUIRED: 'payment.action_required',
     PAYMENT_DISPUTED: 'payment.disputed',
     PAYMENT_REFUNDED: 'payment.refunded'

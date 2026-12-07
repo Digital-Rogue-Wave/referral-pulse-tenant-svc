@@ -29,15 +29,7 @@ const NEW = 'new_';
  * the dashboard. `audit.logged` would audit the audit: every published event already becomes a row
  * here, so the event announcing that one exists must not produce a second one.
  */
-const NOT_OPERATOR_ACTIONS = new Set([
-    'user.logged_in',
-    'usage.threshold_crossed',
-    'usage.monthly_summary',
-    'trial.reminder',
-    'trial.expired',
-    'consent.recorded',
-    'audit.logged'
-]);
+const NOT_OPERATOR_ACTIONS = new Set(['user.logged_in', 'trial.reminder', 'trial.expired', 'consent.recorded', 'audit.logged']);
 
 /** Operator actions that are not published on the bus, keyed by in-process event type. */
 const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEntry, 'action' | 'targetType' | 'targetId'>> = {

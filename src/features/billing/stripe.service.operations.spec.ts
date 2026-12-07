@@ -12,7 +12,7 @@ import { RedisService } from '@common/redis/redis.service';
 import realInvoice from './__fixtures__/stripe-invoice.subscription-create.json';
 import { StripeService } from './stripe.service';
 
-const PRICES = { freePriceId: 'price_free', starterPriceId: 'price_starter', growthPriceId: 'price_growth', enterprisePriceId: 'price_ent' };
+const PRICES = { growPriceId: 'price_grow', scalePriceId: 'price_scale', enterprisePriceId: 'price_ent' };
 const PERIOD_END = 1_900_000_000;
 
 describe('StripeService — Stripe operations', () => {
@@ -25,7 +25,7 @@ describe('StripeService — Stripe operations', () => {
         customer: 'cus_1',
         created: 1_700_000_000,
         schedule: null,
-        items: { data: [{ id: 'si_1', quantity: 1, price: { id: 'price_growth' }, current_period_end: PERIOD_END }] },
+        items: { data: [{ id: 'si_1', quantity: 1, price: { id: 'price_grow' }, current_period_end: PERIOD_END }] },
         ...overrides
     });
 
@@ -58,9 +58,8 @@ describe('StripeService — Stripe operations', () => {
 
     it('maps a subscription’s price back to the plan', () => {
         const withPrice = (id: string) => ({ items: { data: [{ price: { id } }] } }) as never;
-        expect(service.resolvePlanFromSubscription(withPrice('price_free'))).toBe(BillingPlanEnum.FREE);
-        expect(service.resolvePlanFromSubscription(withPrice('price_starter'))).toBe(BillingPlanEnum.STARTER);
-        expect(service.resolvePlanFromSubscription(withPrice('price_growth'))).toBe(BillingPlanEnum.GROWTH);
+        expect(service.resolvePlanFromSubscription(withPrice('price_grow'))).toBe(BillingPlanEnum.GROW);
+        expect(service.resolvePlanFromSubscription(withPrice('price_scale'))).toBe(BillingPlanEnum.SCALE);
         expect(service.resolvePlanFromSubscription(withPrice('price_ent'))).toBe(BillingPlanEnum.ENTERPRISE);
         expect(service.resolvePlanFromSubscription(withPrice('price_other'))).toBeNull();
         expect(service.resolvePlanFromSubscription({ items: { data: [] } } as never)).toBeNull();
@@ -70,9 +69,7 @@ describe('StripeService — Stripe operations', () => {
         config['stripeConfig'] = {};
         config['stripeConfig.successUrl'] = 'https://app.example/billing/success';
         config['stripeConfig.cancelUrl'] = 'https://app.example/billing/cancel';
-        await expect(service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.STARTER })).rejects.toBeInstanceOf(
-            HttpException
-        );
+        await expect(service.createSubscriptionCheckoutSession({ tenantId: 't1', plan: BillingPlanEnum.GROW })).rejects.toBeInstanceOf(HttpException);
     });
 
     it('fails fast without a secret key', async () => {

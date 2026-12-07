@@ -4,7 +4,7 @@
  * configuration it derived. Stripe's webhooks are signed for real and posted to the public endpoint.
  */
 
-import { Before, Then, When, Given } from '@cucumber/cucumber';
+import { Before, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import { ulid } from 'ulid';
 
@@ -36,16 +36,6 @@ async function addMember(tenantId: string, role: RoleEnum): Promise<string> {
     setKetoTuples(`user:${userId}`, tenantId, ROLE_GRANTS[role]);
     return userId;
 }
-
-// ─── Given ───────────────────────────────────────────────────────────────────
-
-Given('that company has {int} seats in use', async function (seats: number) {
-    const { tenantId } = theCompany();
-    const used = await fixturesPrisma.user.count({ where: { tenantId, deletedAt: null } });
-    for (let i = used; i < seats; i++) {
-        await addMember(tenantId, 'viewer' as RoleEnum);
-    }
-});
 
 // ─── When ────────────────────────────────────────────────────────────────────
 

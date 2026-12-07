@@ -18,7 +18,7 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
   Scenario: Reading the record needs tenant:read; changing the settings needs tenant:settings checked live
     When I send a GET request to "/api/v1/tenant" with that token
     Then the response status should be 200
-    And the tenant record reads plan "free", retention 24 and region "eu-central-1"
+    And the tenant record reads plan "trial", retention 24 and region "eu-central-1"
     Given Keto holds the Owner role's tuples for me
     When I change the Owner settings to:
       """

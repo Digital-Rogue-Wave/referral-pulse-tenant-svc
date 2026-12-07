@@ -8,7 +8,6 @@ import { BillingController } from './billing.controller';
 import { PlanAdminController } from './plan-admin.controller';
 import { PlanPublicController } from './plan-public.controller';
 import { TestBillingController } from './test-billing.controller';
-import { UsageInternalController } from './usage-internal.controller';
 import { InternalTenantStatusController } from './internal-tenant-status.controller';
 import { StripeRedirectController } from './stripe-redirect.controller';
 
@@ -16,19 +15,12 @@ import { StripeRedirectController } from './stripe-redirect.controller';
 import { BillingService } from './billing.service';
 import { PortalOfferService } from './portal-offer.service';
 import { StripeService } from './stripe.service';
-import { PlanLimitModule } from './plan-limit.module';
 import { StripeWebhookService } from './stripe-webhook.service';
 import { PlanService } from './plan.service';
 import { PlanStripeSyncService } from './plan-stripe-sync.service';
 import { BillingUsageQueueService } from './billing-queue.service';
-import { DailyUsageCalculator } from './daily-usage-calculator.service';
-import { MonthlyUsageResetService } from './monthly-usage-reset.service';
 import { PaymentStatusEscalationService } from './payment-status-escalation.service';
 import { TrialLifecycleService } from './trial-lifecycle.service';
-
-// Guards
-import { UsageCheckGuard } from './guards/usage-check.guard';
-import { BillingGuard } from './guards/billing.guard';
 
 // Processors
 import { BillingUsageProcessor } from './processors/billing-usage.processor';
@@ -48,13 +40,12 @@ import { BillingUsageProcessor } from './processors/billing-usage.processor';
 const DEV_ONLY_CONTROLLERS = process.env.ENABLE_TEST_ROUTES === 'true' ? [TestBillingController] : [];
 
 @Module({
-    imports: [TenantModule, EventsModule, PlanLimitModule],
+    imports: [TenantModule, EventsModule],
     controllers: [
         BillingController,
         PlanAdminController,
         PlanPublicController,
         ...DEV_ONLY_CONTROLLERS,
-        UsageInternalController,
         InternalTenantStatusController,
         StripeRedirectController
     ],
@@ -65,26 +56,11 @@ const DEV_ONLY_CONTROLLERS = process.env.ENABLE_TEST_ROUTES === 'true' ? [TestBi
         StripeWebhookService,
         PlanService,
         PlanStripeSyncService,
-        UsageCheckGuard,
-        BillingGuard,
         BillingUsageQueueService,
         BillingUsageProcessor,
-        DailyUsageCalculator,
-        MonthlyUsageResetService,
         PaymentStatusEscalationService,
         TrialLifecycleService
     ],
-    exports: [
-        PlanLimitModule,
-        BillingService,
-        StripeWebhookService,
-        PlanService,
-        UsageCheckGuard,
-        BillingGuard,
-        DailyUsageCalculator,
-        MonthlyUsageResetService,
-        PaymentStatusEscalationService,
-        TrialLifecycleService
-    ]
+    exports: [BillingService, StripeWebhookService, PlanService, PaymentStatusEscalationService, TrialLifecycleService]
 })
 export class BillingModule {}

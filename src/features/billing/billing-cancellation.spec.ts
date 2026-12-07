@@ -3,7 +3,6 @@ import { mock, MockProxy } from 'jest-mock-extended';
 
 import { BillingService } from './billing.service';
 import { StripeService } from './stripe.service';
-import { PlanLimitService } from './plan-limit.service';
 import { PortalOfferService } from './portal-offer.service';
 import { DatabaseService } from '@app/database/database.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
@@ -27,7 +26,7 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
     const BILLING_ROW = {
         id: 'bil_1',
         tenantId: 'ten_1',
-        plan: BillingPlanEnum.GROWTH,
+        plan: BillingPlanEnum.GROW,
         status: SubscriptionStatusEnum.ACTIVE,
         stripeSubscriptionId: 'sub_123',
         cancellationRequestedAt: null,
@@ -56,7 +55,6 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
                 { provide: StripeService, useValue: stripe },
                 { provide: TenantService, useValue: mock<TenantService>() },
                 { provide: TenantStatsService, useValue: mock<TenantStatsService>() },
-                { provide: PlanLimitService, useValue: mock<PlanLimitService>() },
                 { provide: DateService, useValue: dateService },
                 { provide: PortalOfferService, useValue: mock<PortalOfferService>() }
             ]
@@ -65,13 +63,13 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
         service = module.get<BillingService>(BillingService);
     });
 
-    it('ends the Stripe subscription now and drops the record to a cancelled Free plan', async () => {
+    it('ends the Stripe subscription now and drops the record to a cancelled trial plan', async () => {
         await service.closeForDeletion('ten_1');
 
         expect(stripe.cancelSubscriptionNow).toHaveBeenCalledWith('sub_123');
         const [{ data }] = (prisma.billing.update as jest.Mock).mock.calls[0];
         expect(data).toMatchObject({
-            plan: BillingPlanEnum.FREE,
+            plan: BillingPlanEnum.TRIAL,
             status: SubscriptionStatusEnum.CANCELED,
             stripeSubscriptionId: null,
             cancellationReason: 'tenant_deleted'
@@ -80,7 +78,7 @@ describe('BillingService.closeForDeletion — billing of a deleted tenant', () =
         // v5.2 DB Model §3: the tenant row's plan and Stripe references follow.
         expect((prisma as unknown as { tenant: { update: jest.Mock } }).tenant.update).toHaveBeenCalledWith({
             where: { id: 'ten_1' },
-            data: { plan: 'free', stripeSubscriptionId: null }
+            data: { plan: 'trial', stripeSubscriptionId: null }
         });
     });
 

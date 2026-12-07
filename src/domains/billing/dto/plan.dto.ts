@@ -1,5 +1,4 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { PlanLimits } from '../billing.types';
 
 export class PlanDto {
     @ApiProperty()
@@ -17,8 +16,10 @@ export class PlanDto {
     @ApiPropertyOptional({ nullable: true })
     interval!: string | null;
 
-    @ApiPropertyOptional({ nullable: true })
-    limits!: PlanLimits | null;
+    @ApiProperty({
+        description: 'v5.3 Product Spec R-ACT-10: the trailing-12-month referral ARR cap in minor units (null: no cap); nothing is counted'
+    })
+    cap!: { referralArr: number | null; currency: string };
 
     @ApiPropertyOptional({ nullable: true })
     tenantId!: string | null;

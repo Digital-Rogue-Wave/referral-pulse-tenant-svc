@@ -12,7 +12,7 @@ Feature: The Owner views the invoice history (US1.8.3)
 @us-1.8.3
 @ac-us-1.8.3-1
   Scenario: Invoices show date, amount, status and Stripe-hosted links; tenant-service stores references only
-    Given that company has a live "Growth" subscription
+    Given that company has a live "grow" subscription
     And Stripe holds a paid invoice of 4950 cents in euros for that company
     When I send a GET request to "/api/v1/billing/invoices" with that token
     Then the response status should be 200
@@ -34,14 +34,14 @@ Feature: The Owner views the invoice history (US1.8.3)
     When I send a GET request to "/api/v1/billing/invoices" with that token
     Then the response status should be 200
     And the invoice page is empty
-    Given that company has a live "Growth" subscription
+    Given that company has a live "grow" subscription
     When I send a GET request to "/api/v1/billing/invoices" with that token
     Then the response status should be 200
     And the invoice page is empty
 
 @extension
   Scenario: The list is paged with Stripe's cursors
-    Given that company has a live "Growth" subscription
+    Given that company has a live "grow" subscription
     And Stripe holds 3 invoices for that company
     When I send a GET request to "/api/v1/billing/invoices?limit=2" with that token
     Then the response status should be 200

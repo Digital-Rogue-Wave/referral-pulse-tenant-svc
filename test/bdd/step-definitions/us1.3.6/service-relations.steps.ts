@@ -30,7 +30,7 @@ let scene: Scene | null = null;
 /** How many Keto checks the service had before the step under test. */
 let checksBefore = 0;
 
-const CAPABILITIES = [ServiceCapability.TENANT_STATUS_READ, ServiceCapability.TENANT_ENTITLEMENTS_READ];
+const CAPABILITIES = [ServiceCapability.TENANT_STATUS_READ];
 
 /** The capability decisions are cached 45 s (DB §3 keto:decision): each scenario starts from Keto's own answer. */
 async function forgetCapabilityDecisions(clientId: string): Promise<void> {
@@ -111,7 +111,7 @@ Given('Keto holds for service:ai-optimizer only variants:write on that tenant', 
     setKetoTuples(subject(), theScene().tenantId, ['variants:write']);
 });
 
-When(/^the service reads the tenant's (status|entitlements)$/, async function (this: BddWorldInterface, what: string) {
+When(/^the service reads the tenant's (status)$/, async function (this: BddWorldInterface, what: string) {
     checksBefore = ketoChecksFor(subject()).length;
     this.response = await this.agent()
         .get(`/api/v1/internal/tenants/${theScene().tenantId}/${what}`)

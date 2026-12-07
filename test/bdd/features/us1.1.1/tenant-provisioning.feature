@@ -16,7 +16,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Given I am signed in as a Super Admin
     When I create the tenant "Acme Provisioned" in "FR" for the owner "owner-prov@acme.com"
     Then the response status should be 201
-    And the new tenant row is on plan "free" in "FR", region "eu-central-1", retention 24 months
+    And the new tenant row is on plan "trial" in "FR", region "eu-central-1", retention 24 months
     And the response holds an active tenant "Acme Provisioned"
 
 @us-1.1.1
@@ -27,7 +27,7 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Then the response status should be 201
     And the new tenant has exactly one user: an invited "owner" "owner-inv@acme.com" with no Ory identity
     And the new tenant has exactly one pending "owner" invitation for "owner-inv@acme.com"
-    And "tenant.created" is queued exactly once for the new tenant, keyed on its id, with plan "free" and billing country "DE"
+    And "tenant.created" is queued exactly once for the new tenant, keyed on its id, with plan "trial" and billing country "DE"
     And that tenant.created names the invited Owner and the platform source
     And the response carries neither the widget token secret nor the invitation token hash
 

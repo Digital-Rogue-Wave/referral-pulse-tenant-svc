@@ -13,7 +13,7 @@ Feature: Subscription checkout extension
     Given the Stripe checkout API is mocked to return a checkout URL
     When I send a POST request to "/api/v1/billing/subscription/checkout" with body:
       """
-      { "plan": "Starter" }
+      { "plan": "grow" }
       """
     Then the response status should be 200
     And the response should contain a "checkout_url" field

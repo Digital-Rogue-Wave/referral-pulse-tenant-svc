@@ -1,8 +1,24 @@
-import { UsageMetricSummaryDto } from './usage-summary.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BillingPlanEnum, PaymentStatusEnum, SubscriptionStatusEnum } from '@common/enums/billing.enum';
+import { PlanState } from '@domains/tenant/tenant.types';
 
-/** The month (UTC) the usage counters cover. */
+export class PlanCapDto {
+    @ApiProperty({ nullable: true, example: 5000000, description: 'Minor units; null: no cap (trial, Enterprise)' })
+    referralArr!: number | null;
+
+    @ApiProperty({ example: 'EUR' })
+    currency!: string;
+}
+
+export class ReferralArrUsageDto {
+    @ApiProperty({ nullable: true, description: 'Minor units; null until Analytics has computed it once' })
+    referralArr12m!: number | null;
+
+    @ApiProperty({ nullable: true })
+    computedAt!: Date | null;
+}
+
+/** The current Stripe billing period, or the trial window while there is no subscription. */
 export class PlanPeriodDto {
     @ApiProperty({ example: '2026-12-01T00:00:00.000Z' })
     start!: string;
@@ -12,16 +28,22 @@ export class PlanPeriodDto {
 }
 
 export class SubscriptionStatusDto {
-    @ApiProperty({
-        enum: ['free', 'starter', 'growth', 'scale', 'enterprise'],
-        description: '`tenants.plan` (v5.2 DB Model §3), as `GET /v1/tenant` gives it'
-    })
+    @ApiProperty({ enum: BillingPlanEnum, description: '`tenants.plan` (v5.3 DB Model §3), as `GET /v1/tenant` gives it' })
     plan!: string;
 
-    @ApiProperty({
-        type: () => PlanPeriodDto,
-        description: 'The calendar month (UTC) the usage counters cover; the Stripe billing period end is `stripeCurrentPeriodEnd`'
-    })
+    @ApiProperty({ enum: PlanState, description: 'v5.3 R-ACT-09/10: `trial_locked` after an unpaid trial, `cap_reached` at the plan cap' })
+    planState!: PlanState;
+
+    @ApiProperty({ description: 'A card is on file in Stripe (`tenants.card_on_file_at`)' })
+    cardOnFile!: boolean;
+
+    @ApiProperty({ type: () => PlanCapDto, description: "The plan's trailing-12-month referral ARR cap (Product Spec R-ACT-10)" })
+    cap!: PlanCapDto;
+
+    @ApiProperty({ type: () => ReferralArrUsageDto, description: 'The last referral ARR computed by Analytics' })
+    usage!: ReferralArrUsageDto;
+
+    @ApiProperty({ type: () => PlanPeriodDto, description: 'The current Stripe billing period, else the trial window' })
     period!: PlanPeriodDto;
 
     @ApiProperty({ enum: SubscriptionStatusEnum })
@@ -50,9 +72,6 @@ export class SubscriptionStatusDto {
 
     @ApiPropertyOptional({ nullable: true })
     planUsagePercentage!: number | null;
-
-    @ApiProperty({ type: () => UsageMetricSummaryDto, isArray: true, description: 'Usage counters against the plan limits' })
-    usage!: UsageMetricSummaryDto[];
 
     @ApiPropertyOptional({ nullable: true })
     stripeSubscriptionStatus!: string | null;

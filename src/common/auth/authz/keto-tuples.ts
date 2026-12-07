@@ -32,10 +32,8 @@ export const RECONCILE_TENANT_DELAY_MS = 2 * 60 * 1000;
 /** Capabilities another service (client-credentials token) can be granted on tenant-service's internal API. */
 export enum ServiceCapability {
     TENANT_STATUS_READ = 'tenant_status.read',
-    TENANT_ENTITLEMENTS_READ = 'tenant_entitlements.read',
     TENANT_CONTACTS_READ = 'tenant_contacts.read',
     TENANT_SUSPEND = 'tenant.suspend',
-    USAGE_WRITE = 'usage.write',
     DSR_ERASE = 'dsr.erase',
     /** Event Ingestion reading a provider connection and its secret to verify a callback (Architecture §2.1/§2.4). */
     PROVIDER_CONNECTION_READ = 'provider_connection.read',

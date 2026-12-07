@@ -1,14 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import {
-    BILLING_USAGE_QUEUE,
-    MONTHLY_USAGE_RESET_JOB,
-    DAILY_USAGE_SNAPSHOT_JOB,
-    PAYMENT_STATUS_ESCALATION_JOB,
-    TRIAL_LIFECYCLE_JOB,
-    PLAN_STRIPE_SYNC_JOB
-} from '@app/types';
+import { BILLING_USAGE_QUEUE, PAYMENT_STATUS_ESCALATION_JOB, TRIAL_LIFECYCLE_JOB, PLAN_STRIPE_SYNC_JOB } from '@app/types';
 import type { ISystemJobData } from '@app/types';
 
 import { BullJobsService } from '@common/bulljobs';
@@ -50,16 +43,6 @@ export class BillingUsageQueueService implements OnModuleInit {
             this.configService.get('billingConfig.planStripeSyncCron', {
                 infer: true
             }) || '0 */6 * * *';
-
-        // Monthly usage reset: 1st of each month at midnight
-        await this.bullJobsService.addRepeatingJob(BILLING_USAGE_QUEUE, MONTHLY_USAGE_RESET_JOB, SYSTEM_JOB_DATA, {
-            pattern: '0 0 1 * *'
-        });
-
-        // Daily usage snapshot: every day at midnight
-        await this.bullJobsService.addRepeatingJob(BILLING_USAGE_QUEUE, DAILY_USAGE_SNAPSHOT_JOB, SYSTEM_JOB_DATA, {
-            pattern: '0 0 * * *'
-        });
 
         // Payment status escalation: every day at 9 AM
         await this.bullJobsService.addRepeatingJob(BILLING_USAGE_QUEUE, PAYMENT_STATUS_ESCALATION_JOB, SYSTEM_JOB_DATA, { pattern: '0 9 * * *' });

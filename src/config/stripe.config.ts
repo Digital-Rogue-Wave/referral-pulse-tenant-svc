@@ -7,9 +7,8 @@ export type StripeConfig = {
     secretKey?: MaybeType<string>;
     successUrl?: MaybeType<string>;
     cancelUrl?: MaybeType<string>;
-    freePriceId?: MaybeType<string>;
-    starterPriceId?: MaybeType<string>;
-    growthPriceId?: MaybeType<string>;
+    /** v5.3 plans (R-ACT-10): grow, scale, enterprise; the trial is not sold. */
+    growPriceId?: MaybeType<string>;
     scalePriceId?: MaybeType<string>;
     enterprisePriceId?: MaybeType<string>;
     webhookSecret?: MaybeType<string>;
@@ -34,15 +33,7 @@ class StripeEnvValidator {
 
     @IsString()
     @IsOptional()
-    STRIPE_FREE_PRICE_ID?: MaybeType<string>;
-
-    @IsString()
-    @IsOptional()
-    STRIPE_STARTER_PRICE_ID?: MaybeType<string>;
-
-    @IsString()
-    @IsOptional()
-    STRIPE_GROWTH_PRICE_ID?: MaybeType<string>;
+    STRIPE_GROW_PRICE_ID?: MaybeType<string>;
 
     @IsString()
     @IsOptional()
@@ -72,9 +63,7 @@ export default registerAs<StripeConfig>('stripeConfig', () => {
         secretKey: process.env.STRIPE_SECRET_KEY,
         successUrl: process.env.STRIPE_SUCCESS_URL,
         cancelUrl: process.env.STRIPE_CANCEL_URL,
-        freePriceId: process.env.STRIPE_FREE_PRICE_ID,
-        starterPriceId: process.env.STRIPE_STARTER_PRICE_ID,
-        growthPriceId: process.env.STRIPE_GROWTH_PRICE_ID,
+        growPriceId: process.env.STRIPE_GROW_PRICE_ID,
         scalePriceId: process.env.STRIPE_SCALE_PRICE_ID,
         enterprisePriceId: process.env.STRIPE_ENTERPRISE_PRICE_ID,
         webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,

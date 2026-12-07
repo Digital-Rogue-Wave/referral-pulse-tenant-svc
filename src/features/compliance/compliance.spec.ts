@@ -17,6 +17,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
 import { ComplianceEvents, DsrReceiptStatus, DsrRequestType, DsrStatus, DSR_DEADLINE_DAYS } from '@domains/compliance';
 import { OperatorErasureService } from '@app/features/users/operator-erasure.service';
+import { ReferralArrService } from '@app/features/billing/referral-arr.service';
 
 import { ConsentConsumer } from './consent.consumer';
 import { ConsentService } from './consent.service';
@@ -497,13 +498,17 @@ describe('ConsentService — the consent registry', () => {
 
 describe('ConsentConsumer — reading consent off the bus', () => {
     let consent: MockProxy<ConsentService>;
+    let referralArr: MockProxy<ReferralArrService>;
     let consumer: ConsentConsumer;
 
     beforeEach(() => {
         consent = mock<ConsentService>();
         consent.record.mockResolvedValue('recorded');
+        referralArr = mock<ReferralArrService>();
+        referralArr.record.mockResolvedValue('applied');
         consumer = new ConsentConsumer(
             consent,
+            referralArr,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
             logger()
@@ -558,5 +563,35 @@ describe('ConsentConsumer — reading consent off the bus', () => {
 
         expect(consent.record).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: NOW }));
         jest.useRealTimers();
+    });
+
+    describe('v5.3 analytics.referral_arr_computed, on the same queue (R-ACT-10)', () => {
+        it("records the canonical envelope for the event's tenant and reads no consent from it", async () => {
+            await deliver({
+                event_type: 'analytics.referral_arr_computed',
+                tenant: { tenant_id: TENANT },
+                properties: { tenant_id: TENANT, referral_arr_12m: 4_200_000, currency: 'EUR', computed_at: NOW.toISOString() }
+            });
+
+            expect(referralArr.record).toHaveBeenCalledWith({ tenantId: TENANT, referralArr12m: 4_200_000, computedAt: NOW });
+            expect(consent.record).not.toHaveBeenCalled();
+        });
+
+        it('reads the flat keys too', async () => {
+            await deliver({ event_type: 'analytics.referral_arr_computed', tenant_id: TENANT, referral_arr_12m: 0, computed_at: NOW.toISOString() });
+
+            expect(referralArr.record).toHaveBeenCalledWith({ tenantId: TENANT, referralArr12m: 0, computedAt: NOW });
+        });
+
+        it.each([
+            ['no tenant', { referral_arr_12m: 1, computed_at: NOW.toISOString() }],
+            ['no ARR', { tenant_id: TENANT, computed_at: NOW.toISOString() }],
+            ['a negative ARR', { tenant_id: TENANT, referral_arr_12m: -1, computed_at: NOW.toISOString() }],
+            ['a fractional ARR', { tenant_id: TENANT, referral_arr_12m: 1.5, computed_at: NOW.toISOString() }],
+            ['no computation time', { tenant_id: TENANT, referral_arr_12m: 1 }]
+        ])('passes over an event with %s without failing the message', async (_case, fields) => {
+            await expect(deliver({ event_type: 'analytics.referral_arr_computed', ...fields })).resolves.toBeUndefined();
+            expect(referralArr.record).not.toHaveBeenCalled();
+        });
     });
 });

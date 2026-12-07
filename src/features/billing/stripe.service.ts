@@ -74,9 +74,7 @@ export class StripeService {
 
         // One entry per plan (US1.8.1 F1): an `if` per plan had already lost Scale once.
         const planByPriceId: [string | undefined, BillingPlanEnum][] = [
-            [cfg.freePriceId, BillingPlanEnum.FREE],
-            [cfg.starterPriceId, BillingPlanEnum.STARTER],
-            [cfg.growthPriceId, BillingPlanEnum.GROWTH],
+            [cfg.growPriceId, BillingPlanEnum.GROW],
             [cfg.scalePriceId, BillingPlanEnum.SCALE],
             [cfg.enterprisePriceId, BillingPlanEnum.ENTERPRISE]
         ];
@@ -127,21 +125,11 @@ export class StripeService {
         const cfg = this.configService.get('stripeConfig', { infer: true });
 
         switch (plan) {
-            case BillingPlanEnum.FREE:
-                if (!cfg?.freePriceId) {
-                    throw new HttpException('Stripe Free price ID is not configured', HttpStatus.BAD_REQUEST);
+            case BillingPlanEnum.GROW:
+                if (!cfg?.growPriceId) {
+                    throw new HttpException('Stripe Grow price ID is not configured', HttpStatus.BAD_REQUEST);
                 }
-                return cfg.freePriceId;
-            case BillingPlanEnum.STARTER:
-                if (!cfg?.starterPriceId) {
-                    throw new HttpException('Stripe Starter price ID is not configured', HttpStatus.BAD_REQUEST);
-                }
-                return cfg.starterPriceId;
-            case BillingPlanEnum.GROWTH:
-                if (!cfg?.growthPriceId) {
-                    throw new HttpException('Stripe Growth price ID is not configured', HttpStatus.BAD_REQUEST);
-                }
-                return cfg.growthPriceId;
+                return cfg.growPriceId;
             case BillingPlanEnum.SCALE:
                 if (!cfg?.scalePriceId) {
                     throw new HttpException('Stripe Scale price ID is not configured', HttpStatus.BAD_REQUEST);

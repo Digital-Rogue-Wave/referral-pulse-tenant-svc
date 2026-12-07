@@ -89,7 +89,7 @@ export class TrialLifecycleService {
             return;
         }
 
-        const resetBilling = billing.plan !== BillingPlanEnum.FREE || billing.status !== SubscriptionStatusEnum.NONE;
+        const resetBilling = billing.plan !== BillingPlanEnum.TRIAL || billing.status !== SubscriptionStatusEnum.NONE;
         const oldTrialEndsAt = tenant.trialEndsAt;
         // Under the tenant, like every key of tenant data (US1.3.7 AC3): tenant:{tenant_id}:dedup:trial-expired-{day}.
         const dedupKey = `${tenantId}:dedup:trial-expired-${oldTrialEndsAt.toISOString().slice(0, 10)}`;
@@ -101,7 +101,7 @@ export class TrialLifecycleService {
                 await tx.billing.update({
                     where: { id: billing.id },
                     data: {
-                        plan: BillingPlanEnum.FREE,
+                        plan: BillingPlanEnum.TRIAL,
                         status: SubscriptionStatusEnum.NONE,
                         pendingDowngradePlan: null,
                         downgradeScheduledAt: null,
@@ -111,13 +111,13 @@ export class TrialLifecycleService {
                         stripeSubscriptionId: null
                     }
                 });
-                await mirrorBillingOnTenant(tx, billing.tenantId, { plan: BillingPlanEnum.FREE, stripeSubscriptionId: null });
+                await mirrorBillingOnTenant(tx, billing.tenantId, { plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null });
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CHANGED,
                     new SubscriptionChangedEvent(
                         billing.id,
                         billing.tenantId,
-                        BillingPlanEnum.FREE,
+                        BillingPlanEnum.TRIAL,
                         SubscriptionStatusEnum.NONE,
                         undefined,
                         billing.stripeCustomerId ?? undefined
@@ -145,7 +145,7 @@ export class TrialLifecycleService {
         return this.prisma.billing.create({
             data: {
                 tenantId,
-                plan: BillingPlanEnum.FREE,
+                plan: BillingPlanEnum.TRIAL,
                 status: SubscriptionStatusEnum.NONE
             }
         });

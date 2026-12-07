@@ -253,9 +253,7 @@ envVars:
 
   # STRIPE (client billing). Price IDs are public Stripe identifiers, not secrets.
   # Five tiers per DB Model v5 section 3: free, starter, growth, scale, enterprise.
-  STRIPE_FREE_PRICE_ID: "price_change_me"
-  STRIPE_STARTER_PRICE_ID: "price_change_me"
-  STRIPE_GROWTH_PRICE_ID: "price_change_me"
+  STRIPE_GROW_PRICE_ID: "price_change_me"
   STRIPE_SCALE_PRICE_ID: "price_change_me"
   STRIPE_ENTERPRISE_PRICE_ID: "price_change_me"
   STRIPE_SUCCESS_URL: "https://app.example.com/billing/success"

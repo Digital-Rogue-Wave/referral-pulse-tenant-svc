@@ -8,10 +8,6 @@ import { AlsAuthInterceptor } from '@common/interceptor/als-auth.interceptor';
 import { DateService } from '@common/helper/date.service';
 import { IS_PUBLIC_KEY, ALLOW_NO_TENANT_KEY } from '@app/types';
 import type { IAuthenticatedUser } from '@app/types';
-import { UsageCounterService } from '@app/features/billing/usage-counter.service';
-import { UsageTrackerService } from '@app/features/billing/usage-tracker.service';
-import { AppLoggerService } from '@common/logging/app-logger.service';
-import { DatabaseService } from '@app/database/database.service';
 
 import { JwtAuthGuard } from './jwt-auth.guard';
 
@@ -111,41 +107,5 @@ describe('AlsAuthInterceptor', () => {
         );
         expect(seen).toMatchObject({ tenantId: '', ip: '10.0.0.2', traceId: 'b3' });
         expect(seen.requestId).toEqual(expect.any(String));
-    });
-});
-
-describe('Usage metering without a plan check', () => {
-    const queryRaw = jest.fn();
-    const counters = new UsageCounterService({
-        $queryRaw: queryRaw,
-        usageCounter: {
-            findUnique: jest.fn().mockResolvedValue({ value: 7 }),
-            findMany: jest.fn().mockResolvedValue([{ metric: 'email_sends', value: 7 }])
-        }
-    } as unknown as DatabaseService);
-
-    it('reads counters and never queries for a request larger than the limit', async () => {
-        await expect(counters.consume('t1', 'email_sends', 11, 10)).resolves.toBeNull();
-        expect(queryRaw).not.toHaveBeenCalled();
-        await expect(counters.get('t1', 'email_sends')).resolves.toBe(7);
-        await expect(counters.current('t1')).resolves.toEqual({ email_sends: 7 });
-        await expect(counters.forMonth('t1', '2026-08')).resolves.toEqual({ email_sends: 7 });
-    });
-
-    it('meters for the tenant in context, and not at all without one', async () => {
-        const tenantContext = mock<TenantContextService>();
-        const counterMock = mock<UsageCounterService>();
-        counterMock.consume.mockResolvedValue(3);
-        counterMock.release.mockResolvedValue(2);
-        counterMock.get.mockResolvedValue(3);
-        const tracker = new UsageTrackerService(tenantContext, counterMock, mock<AppLoggerService>());
-
-        await expect(tracker.increment('email_sends')).resolves.toBe(0);
-        tenantContext.getTenantId.mockReturnValue('t1');
-        await expect(tracker.increment('email_sends', 1)).resolves.toBe(3);
-        await expect(tracker.increment('email_sends', 0)).resolves.toBe(3);
-        await expect(tracker.decrement('email_sends', 1)).resolves.toBe(2);
-        await expect(tracker.getUsage('email_sends')).resolves.toBe(3);
-        expect(counterMock.consume).toHaveBeenCalledWith('t1', 'email_sends', 1, null);
     });
 });

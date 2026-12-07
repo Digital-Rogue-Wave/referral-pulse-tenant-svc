@@ -52,7 +52,6 @@ describe('BillingModule controller registration', () => {
                 'BillingController',
                 'PlanAdminController',
                 'PlanPublicController',
-                'UsageInternalController',
                 'InternalTenantStatusController',
                 'StripeRedirectController'
             ])
