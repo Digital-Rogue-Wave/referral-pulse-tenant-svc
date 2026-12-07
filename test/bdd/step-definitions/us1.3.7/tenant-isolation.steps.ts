@@ -17,6 +17,7 @@ import { ALLOW_NO_TENANT_KEY } from '../../../../src/types/app.type';
 import { getTestApp } from '../../support/app.bootstrap';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeActiveUserToken, makeHydraUserToken, makeInviteeToken } from '../../support/jwt.helper';
+import { sendWithPasswordIfAsked } from '../../support/password';
 import { declares, registeredRoutes } from '../../support/routes';
 import type { BddWorldInterface } from '../../support/world';
 
@@ -124,11 +125,15 @@ When("the Owner of tenant B calls each of tenant A's resources by its id", async
     const token = makeActiveUserToken(scene.ownerB.tenantId, scene.ownerB.userId);
     for (const row of table.hashes()) {
         const url = row['path']!.replace(/:([A-Za-z]+)/g, (_match, name: string) => scene.resources[name as Resource] ?? 'missing');
-        const request = this.agent()
-            [row['method']!.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](url)
-            .set('Authorization', `Bearer ${token}`)
-            .set('Idempotency-Key', `us137-${ulid()}`);
-        const response = row['body'] ? await request.send(JSON.parse(row['body'])) : await request.send();
+        const given = row['body'] ? (JSON.parse(row['body']) as Record<string, unknown>) : undefined;
+        // On a route that asks for the password again, B's Owner gives theirs: the answer is still 404.
+        const response = await sendWithPasswordIfAsked(token, row['method']!, url, given, (body) =>
+            this.agent()
+                [row['method']!.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](url)
+                .set('Authorization', `Bearer ${token}`)
+                .set('Idempotency-Key', `us137-${ulid()}`)
+                .send(body)
+        );
         calls.push({ route: `${row['method']} ${row['path']}`, status: response.status });
     }
 });

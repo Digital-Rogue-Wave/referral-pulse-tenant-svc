@@ -13,6 +13,7 @@ import { ulid } from 'ulid';
 import { ConsentConsumer } from '../../../../src/features/compliance/consent.consumer';
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 import { createdKeys, idOf, rawKeyOf, theOwner } from '../us1.4.1/create-api-keys.steps';
@@ -26,11 +27,13 @@ const dataOf = (response: Response): Record<string, unknown> => {
 };
 
 When('the Owner sets the allowed origins of that key to {string}', async function (this: BddWorldInterface, origin: string) {
-    update = await this.agent()
-        .put(`${API_KEYS}/${idOf(theKey())}`)
-        .set('Authorization', `Bearer ${theOwner().token}`)
-        .set('Idempotency-Key', `origins-${ulid()}`)
-        .send({ allowed_origins: [origin] });
+    update = await withPassword(theOwner().token, (password) =>
+        this.agent()
+            .put(`${API_KEYS}/${idOf(theKey())}`)
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `origins-${ulid()}`)
+            .send({ allowed_origins: [origin], password })
+    );
 });
 
 When(

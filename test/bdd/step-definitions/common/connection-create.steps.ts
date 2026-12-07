@@ -9,6 +9,7 @@ import assert from 'assert';
 
 import { makeActiveUserToken } from '../../support/jwt.helper';
 import { denyKetoFor } from '../../support/nock.setup';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theCompany } from './billing-plan.steps';
 
@@ -26,12 +27,14 @@ export const CREDENTIALS_OF: Record<string, Record<string, string> | undefined> 
 };
 
 export async function postConnection(world: BddWorldInterface, body: Record<string, unknown>): Promise<void> {
-    world.response = await world
-        .agent()
-        .post('/api/v1/connections')
-        .set('Authorization', `Bearer ${world.currentToken}`)
-        .set('Idempotency-Key', `bdd-conn-${String(body.provider)}-${Date.now()}-${Math.random()}`)
-        .send(body);
+    world.response = await withPassword(world.currentToken, (password) =>
+        world
+            .agent()
+            .post('/api/v1/connections')
+            .set('Authorization', `Bearer ${world.currentToken}`)
+            .set('Idempotency-Key', `bdd-conn-${String(body.provider)}-${Date.now()}-${Math.random()}`)
+            .send({ ...body, password })
+    );
 }
 
 const connect = (world: BddWorldInterface, provider: string, extra: Record<string, unknown> = {}): Promise<void> =>

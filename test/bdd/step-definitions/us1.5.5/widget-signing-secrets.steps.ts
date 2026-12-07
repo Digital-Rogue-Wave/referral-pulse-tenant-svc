@@ -13,6 +13,7 @@ import { WidgetSecretVault } from '../../../../src/features/tenant/widget-secret
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
@@ -51,9 +52,14 @@ async function serviceRead(world: BddWorldInterface): Promise<Secret[]> {
 }
 
 function call(world: BddWorldInterface, method: 'get' | 'post', token: string | null): Promise<Response> {
-    const request =
-        method === 'get' ? world.agent().get(WIDGET_SECRET) : world.agent().post(`${WIDGET_SECRET}/rotate`).set('Idempotency-Key', `us155-${ulid()}`);
-    return token ? request.set('Authorization', `Bearer ${token}`) : request;
+    if (method === 'get') {
+        const read = world.agent().get(WIDGET_SECRET);
+        return token ? read.set('Authorization', `Bearer ${token}`) : read;
+    }
+    return withPassword(token, (password) => {
+        const rotate = world.agent().post(`${WIDGET_SECRET}/rotate`).set('Idempotency-Key', `us155-${ulid()}`);
+        return (token ? rotate.set('Authorization', `Bearer ${token}`) : rotate).send({ password });
+    });
 }
 
 function assertShownInFull(response: Response | undefined, count: number): void {

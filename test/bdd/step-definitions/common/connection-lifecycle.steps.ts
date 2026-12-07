@@ -10,6 +10,7 @@ import nock from 'nock';
 
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { CREDENTIALS_OF, postConnection } from './connection-create.steps';
 
@@ -37,7 +38,9 @@ Given("Wise accepts that connection's api key", function () {
 });
 
 When('I revoke that connection', async function (this: BddWorldInterface) {
-    this.response = await this.agent().delete(`/api/v1/connections/${connectionId}`).set('Authorization', `Bearer ${this.currentToken}`);
+    this.response = await withPassword(this.currentToken, (password) =>
+        this.agent().delete(`/api/v1/connections/${connectionId}`).set('Authorization', `Bearer ${this.currentToken}`).send({ password })
+    );
 });
 
 When('Event Ingestion reports a verified callback for that connection', async function (this: BddWorldInterface) {
@@ -47,11 +50,13 @@ When('Event Ingestion reports a verified callback for that connection', async fu
 });
 
 When("I rotate that connection's signing secret", async function (this: BddWorldInterface) {
-    this.response = await this.agent()
-        .post(`/api/v1/connections/${connectionId}/rotate`)
-        .set('Authorization', `Bearer ${this.currentToken}`)
-        .set('Idempotency-Key', `bdd-rotate-${Date.now()}`)
-        .send({ credentials: { signing_secret: ROTATED_SECRET } });
+    this.response = await withPassword(this.currentToken, (password) =>
+        this.agent()
+            .post(`/api/v1/connections/${connectionId}/rotate`)
+            .set('Authorization', `Bearer ${this.currentToken}`)
+            .set('Idempotency-Key', `bdd-rotate-${Date.now()}`)
+            .send({ credentials: { signing_secret: ROTATED_SECRET }, password })
+    );
 });
 
 When('I test that connection', async function (this: BddWorldInterface) {

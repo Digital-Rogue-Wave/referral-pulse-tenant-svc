@@ -9,6 +9,7 @@ import assert from 'assert';
 import { randomUUID } from 'crypto';
 
 import { theCompany } from '../common/billing-plan.steps';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 
 const API_KEYS = '/api/v1/api-keys';
@@ -27,11 +28,14 @@ async function listed(world: BddWorldInterface, query: string): Promise<ListedKe
 }
 
 When('I revoke that API key because {string}', async function (this: BddWorldInterface, reason: string) {
-    this.response = await this.agent()
-        .delete(`${API_KEYS}/${this.lastApiKeyId}`)
-        .query({ reason })
-        .set('Authorization', `Bearer ${this.currentToken}`)
-        .set('Idempotency-Key', `bdd-${randomUUID()}`);
+    this.response = await withPassword(this.currentToken, (password) =>
+        this.agent()
+            .delete(`${API_KEYS}/${this.lastApiKeyId}`)
+            .query({ reason })
+            .set('Authorization', `Bearer ${this.currentToken}`)
+            .set('Idempotency-Key', `bdd-${randomUUID()}`)
+            .send({ password })
+    );
 });
 
 When('I read that API key', async function (this: BddWorldInterface) {

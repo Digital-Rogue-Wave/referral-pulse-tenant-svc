@@ -4,6 +4,7 @@ import { ApiTags, ApiBearerAuth, ApiCreatedResponse, ApiBody, ApiOkResponse } fr
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import type { IAuthenticatedUser } from '@app/types';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AsksPasswordAgain } from '@common/auth/password-confirmation.guard';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 
 import {
@@ -30,6 +31,7 @@ export class ApiKeyController {
     })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.CREATED)
+    @AsksPasswordAgain()
     @Post()
     async create(@Body() dto: CreateApiKeyDto, @CurrentUser() user: IAuthenticatedUser): Promise<ApiKeyWithRawKeyResponse> {
         return this.apiKeyService.create(user.userId, dto);
@@ -61,6 +63,7 @@ export class ApiKeyController {
     })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.OK)
+    @AsksPasswordAgain()
     @Put(':id')
     async update(@Param('id') id: string, @Body() dto: UpdateApiKeyDto, @CurrentUser() user: IAuthenticatedUser): Promise<ApiKeyResponse> {
         return this.apiKeyService.update(id, user.userId, dto);
@@ -72,6 +75,7 @@ export class ApiKeyController {
     })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.OK)
+    @AsksPasswordAgain()
     @Post(':id/rotate')
     async rotate(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<ApiKeyWithRawKeyResponse> {
         return this.apiKeyService.rotate(id, user.userId);
@@ -80,6 +84,7 @@ export class ApiKeyController {
     @ApiOkResponse({ description: 'API key revoked successfully' })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.NO_CONTENT)
+    @AsksPasswordAgain()
     @Delete(':id')
     async delete(@Param('id') id: string, @Query() query: RevokeApiKeyQueryDto, @CurrentUser() user: IAuthenticatedUser): Promise<void> {
         await this.apiKeyService.delete(id, user.userId, query.reason);

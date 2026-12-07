@@ -5,6 +5,7 @@ import type { IAuthenticatedUser } from '@app/types';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { LiveCheck, RequirePermission } from '@common/auth/require-permission.decorator';
 import { AllowClosingTenant, AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
+import { AsksPasswordAgain } from '@common/auth/password-confirmation.guard';
 import { CloseTenantDto, TenantClosureResponse, TenantRecordResponse, WidgetSigningSecretsResponse } from '@domains/tenant';
 
 import { TenantService } from '../tenant.service';
@@ -72,6 +73,7 @@ export class TenantRecordController {
     @ApiOkResponse({ type: WidgetSigningSecretsResponse })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.OK)
+    @AsksPasswordAgain()
     @Post('widget-secret/rotate')
     async rotateWidgetSecret(@CurrentUser() user: IAuthenticatedUser): Promise<WidgetSigningSecretsResponse> {
         return this.widgetSecrets.rotate(user.tenantId, user.userId);

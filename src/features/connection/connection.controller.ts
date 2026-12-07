@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiTags } fr
 
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AsksPasswordAgain } from '@common/auth/password-confirmation.guard';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 import type { IAuthenticatedUser } from '@app/types';
 
@@ -24,6 +25,7 @@ export class ConnectionController {
     @ApiCreatedResponse({ description: 'Connection created, pending verification; inbound ones carry their `inbound_url`', type: ConnectionResponse })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.CREATED)
+    @AsksPasswordAgain()
     @Post()
     async create(@Body() dto: CreateConnectionDto, @CurrentUser() user: IAuthenticatedUser): Promise<ConnectionResponse> {
         return this.connections.create(user.userId, dto);
@@ -49,6 +51,7 @@ export class ConnectionController {
     @ApiOkResponse({ description: 'Credentials replaced; a replaced signing secret is honoured for 24 h', type: ConnectionResponse })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.OK)
+    @AsksPasswordAgain()
     @Post(':id/rotate')
     async rotate(@Param('id') id: string, @Body() dto: RotateConnectionDto, @CurrentUser() user: IAuthenticatedUser): Promise<ConnectionResponse> {
         return this.connections.rotate(id, user.userId, dto);
@@ -68,6 +71,7 @@ export class ConnectionController {
     @ApiOkResponse({ description: 'Connection revoked; its callbacks are refused from now on' })
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.NO_CONTENT)
+    @AsksPasswordAgain()
     @Delete(':id')
     async revoke(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<void> {
         await this.connections.revoke(id, user.userId);
