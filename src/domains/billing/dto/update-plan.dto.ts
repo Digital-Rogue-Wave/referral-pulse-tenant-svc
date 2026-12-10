@@ -1,6 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
-import type { PlanLimits } from '../billing.types';
 
 export class UpdatePlanDto {
     @ApiPropertyOptional()
@@ -8,10 +7,6 @@ export class UpdatePlanDto {
     @IsString()
     @MaxLength(255)
     name?: string;
-
-    @ApiPropertyOptional()
-    @IsOptional()
-    limits?: PlanLimits | null;
 
     @ApiPropertyOptional()
     @IsOptional()

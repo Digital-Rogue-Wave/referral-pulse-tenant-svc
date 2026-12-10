@@ -12,6 +12,9 @@ import { DnsModule } from '../dns/dns.module';
 import { AwareTenantController } from './aware/aware-tenant.controller';
 import { AgnosticTenantController } from './agnostic/agnostic-tenant.controller';
 import { AdminTenantController } from './agnostic/admin-tenant.controller';
+import { PlatformTenantController } from './agnostic/platform-tenant.controller';
+import { SignupController } from './agnostic/signup.controller';
+import { SignupService } from './signup.service';
 import { InternalWidgetSecretController } from './internal-widget-secret.controller';
 
 // Services
@@ -26,7 +29,6 @@ import { TenantStatsService } from './aware/tenant-stats.service';
 import { TenantListener } from './listeners/tenant.listener';
 import { UsersModule } from '../users/users.module';
 import { InvitationModule } from '../invitation/invitation.module';
-import { PlanLimitModule } from '../billing/plan-limit.module';
 
 // Processors
 import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
@@ -39,8 +41,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         TenantSettingModule,
         DnsModule,
         UsersModule,
-        InvitationModule,
-        PlanLimitModule
+        InvitationModule
 
         // BullJobsModule is @Global() - no need to import
     ],
@@ -48,6 +49,8 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         AwareTenantController,
         AgnosticTenantController,
         AdminTenantController,
+        PlatformTenantController,
+        SignupController,
         InternalWidgetSecretController,
         TenantSettingsController,
         TenantRecordController
@@ -56,6 +59,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         // Core Services
         TenantService,
         AdminTenantService,
+        SignupService,
         WidgetSecretService,
         WidgetSecretVault,
         ProviderSecretCipher,

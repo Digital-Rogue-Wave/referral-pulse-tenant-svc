@@ -5,6 +5,7 @@ import { AllowNoTenant } from '@common/auth/allow-no-tenant.decorator';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import type { IAuthenticatedUser } from '@app/types';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowTrialLockedTenant } from '@common/auth/tenant-access.guard';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 
 import { AddUserDto, UpdateUserRoleDto, UserResponse } from '@domains/user';
@@ -23,6 +24,7 @@ export class UsersController {
 
     /** v5.2 API §3.17: any JWT — a token with no tenant (invitee, removed or disabled member) gets its email only. */
     @AllowNoTenant()
+    @AllowTrialLockedTenant()
     @Get('me')
     @ApiOperation({ summary: 'The caller: id, email, role, perms snapshot and tenant' })
     @ApiOkResponse({ description: 'The authenticated user profile' })
@@ -64,7 +66,7 @@ export class UsersController {
         return this.usersService.updateRole(user, id, dto);
     }
 
-    @ApiOperation({ summary: 'Disable a member, reversibly: no sign-in to the tenant until enabled (Owner cannot be disabled)' })
+    @ApiOperation({ summary: 'Disable a member, reversibly: no sign-in to the tenant until enabled (the last Owner cannot be: 409 last_owner)' })
     @ApiOkResponse({ description: 'The member, now disabled', type: UserResponse })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.OK)
@@ -82,11 +84,13 @@ export class UsersController {
         return this.usersService.enable(user, id);
     }
 
-    @ApiOkResponse({ description: 'User removed from the tenant' })
+    /** v5.3 API §3.17: a disable, not a removal — the row is kept for the audit trail. */
+    @ApiOperation({ summary: 'Disable a member (sessions revoked, the row kept); the last Owner cannot be: 409 last_owner' })
+    @ApiOkResponse({ description: 'User disabled' })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.NO_CONTENT)
     @Delete(':id')
     async remove(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<void> {
-        await this.usersService.remove(user, id);
+        await this.usersService.disable(user, id);
     }
 }

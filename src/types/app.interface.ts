@@ -373,8 +373,8 @@ export interface IJwtPayload {
 }
 
 /** Where a principal's credential came from (API Contract §2 internal JWT `source`). */
-/** `platform`: ReferralAI staff from the platform console; `break_glass`: staff's time-boxed read access to one tenant (E1 D17). */
-export type PrincipalSource = 'dashboard' | 'api_key' | 'client_credentials' | 'platform' | 'break_glass';
+/** `platform`: ReferralAI staff from the platform console; `super_admin`: that staff member acting on one tenant (v5.3 API §3.17). */
+export type PrincipalSource = 'dashboard' | 'api_key' | 'client_credentials' | 'platform' | 'super_admin';
 
 /**
  * Claims of the internal JWT minted by /internal/validate-token (API §2 "OAuth2 JWT", Architecture §13.1).
@@ -390,6 +390,11 @@ export interface IInternalTokenClaims {
     key_type: 'secret' | 'publishable' | null;
     key_id: string | null;
     perms: string[];
+    /**
+     * v5.3 Architecture §8: for an API key, the origins its browser calls are accepted from — Event Ingestion checks
+     * `Origin` against it on `/v1/sdk/*` and touches. Null when none is set (and always for a secret key).
+     */
+    allowed_origins?: string[] | null;
 }
 
 export interface IAuthenticatedUser {

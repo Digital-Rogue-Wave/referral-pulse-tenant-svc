@@ -18,6 +18,7 @@ const HYDRA_BASE = 'http://localhost:4444';
 const INTERNAL_JWKS_BASE = 'http://localhost:5002';
 const KETO_READ_BASE = 'http://localhost:4466';
 const KRATOS_ADMIN_BASE = 'http://localhost:4434';
+const KRATOS_PUBLIC_BASE = 'http://localhost:4433';
 const KETO_CHECK_PATH = '/relation-tuples/check/openapi';
 
 let jwksScope: nock.Scope;
@@ -119,6 +120,27 @@ export function expectKratosSessionRevocation(identityId: string): nock.Scope {
 /** Make Kratos (the credential authority) know an identity with this email. */
 export function stubKratosIdentity(identityId: string, email: string): void {
     nock(KRATOS_ADMIN_BASE).persist().get(`/admin/identities/${identityId}`).reply(200, { id: identityId, schema_id: 'default', traits: { email } });
+}
+
+/** The password every BDD member confirms a money configuration change with (v5.3 R-ACT-08). */
+export const BDD_PASSWORD = 'bdd-password';
+let passwordFlows = 0;
+
+/**
+ * Kratos confirms `BDD_PASSWORD` once for this identity: its email, a login flow, the login. Returns what removes the
+ * interceptors the request did not use (a request refused before the check), so none is left for a later scenario.
+ */
+export function kratosConfirmsPassword(identityId: string): () => void {
+    const flow = `flow-bdd-password-${++passwordFlows}`;
+    const identity = nock(KRATOS_ADMIN_BASE).get(`/admin/identities/${identityId}`);
+    const start = nock(KRATOS_PUBLIC_BASE).get('/self-service/login/api');
+    const login = nock(KRATOS_PUBLIC_BASE).post('/self-service/login').query({ flow });
+    identity.reply(200, { id: identityId, schema_id: 'default', traits: { email: `${identityId}@bdd.test` } });
+    start.reply(200, { id: flow });
+    login.reply((_uri, body) =>
+        (body as { password?: string }).password === BDD_PASSWORD ? [200, {}] : [400, { error: { id: 'invalid_credentials' } }]
+    );
+    return () => [identity, start, login].forEach((interceptor) => nock.removeInterceptor(interceptor));
 }
 
 export { jwksScope, ketoScope };

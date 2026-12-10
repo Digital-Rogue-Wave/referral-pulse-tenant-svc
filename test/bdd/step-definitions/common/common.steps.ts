@@ -7,6 +7,7 @@
 import { Given, When, Then } from '@cucumber/cucumber';
 import assert from 'assert';
 import { randomUUID } from 'crypto';
+import { sendWithPasswordIfAsked } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 
 // ─── Application health ───────────────────────────────────────────────────────
@@ -30,20 +31,26 @@ const idempotencyHeaders = (method: string): Record<string, string> =>
 When('I send a {word} request to {string} with that token', async function (this: BddWorldInterface, method: string, path: string) {
     assert.ok(this.currentToken, 'No token set — use a "Given I have a ... token" step first');
 
-    this.response = await this.agent()
-        [method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](path)
-        .set('Authorization', `Bearer ${this.currentToken}`)
-        .set(idempotencyHeaders(method));
+    this.response = await sendWithPasswordIfAsked(this.currentToken, method, path, undefined, (body) => {
+        const request = this.agent()
+            [method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](path)
+            .set('Authorization', `Bearer ${this.currentToken}`)
+            .set(idempotencyHeaders(method));
+        return body ? request.send(body) : request;
+    });
 });
 
 When(
     'I send a {word} request to {string} with that token and Idempotency-Key {string}',
     async function (this: BddWorldInterface, method: string, path: string, key: string) {
         assert.ok(this.currentToken, 'No token set — use a "Given I have a ... token" step first');
-        this.response = await this.agent()
-            [method.toLowerCase() as 'post'](path)
-            .set('Authorization', `Bearer ${this.currentToken}`)
-            .set('Idempotency-Key', key);
+        this.response = await sendWithPasswordIfAsked(this.currentToken, method, path, undefined, (body) => {
+            const request = this.agent()
+                [method.toLowerCase() as 'post'](path)
+                .set('Authorization', `Bearer ${this.currentToken}`)
+                .set('Idempotency-Key', key);
+            return body ? request.send(body) : request;
+        });
     }
 );
 
@@ -51,21 +58,26 @@ When(
     'I send a {word} request to {string} with that token but no Idempotency-Key',
     async function (this: BddWorldInterface, method: string, path: string) {
         assert.ok(this.currentToken, 'No token set — use a "Given I have a ... token" step first');
-        this.response = await this.agent()[method.toLowerCase() as 'post'](path).set('Authorization', `Bearer ${this.currentToken}`);
+        this.response = await sendWithPasswordIfAsked(this.currentToken, method, path, undefined, (body) => {
+            const request = this.agent()[method.toLowerCase() as 'post'](path).set('Authorization', `Bearer ${this.currentToken}`);
+            return body ? request.send(body) : request;
+        });
     }
 );
 
 When('I send a {word} request to {string} with body:', async function (this: BddWorldInterface, method: string, path: string, docString: string) {
     assert.ok(this.currentToken, 'No token set — use a "Given I have a ... token" step first');
 
-    const body: unknown = JSON.parse(docString);
+    const parsed = JSON.parse(docString) as Record<string, unknown>;
 
-    this.response = await this.agent()
-        [method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](path)
-        .set('Authorization', `Bearer ${this.currentToken}`)
-        .set('Content-Type', 'application/json')
-        .set(idempotencyHeaders(method))
-        .send(body);
+    this.response = await sendWithPasswordIfAsked(this.currentToken, method, path, parsed, (body) =>
+        this.agent()
+            [method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](path)
+            .set('Authorization', `Bearer ${this.currentToken}`)
+            .set('Content-Type', 'application/json')
+            .set(idempotencyHeaders(method))
+            .send(body)
+    );
 });
 
 // ─── Status code assertions ───────────────────────────────────────────────────

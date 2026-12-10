@@ -17,6 +17,8 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
 import { ComplianceEvents, DsrReceiptStatus, DsrRequestType, DsrStatus, DSR_DEADLINE_DAYS } from '@domains/compliance';
 import { OperatorErasureService } from '@app/features/users/operator-erasure.service';
+import { ReferralArrService } from '@app/features/billing/referral-arr.service';
+import { ApiKeyService } from '@app/features/api-key/api-key.service';
 
 import { ConsentConsumer } from './consent.consumer';
 import { ConsentService } from './consent.service';
@@ -497,15 +499,21 @@ describe('ConsentService — the consent registry', () => {
 
 describe('ConsentConsumer — reading consent off the bus', () => {
     let consent: MockProxy<ConsentService>;
+    let referralArr: MockProxy<ReferralArrService>;
+    let apiKeys: MockProxy<ApiKeyService>;
     let consumer: ConsentConsumer;
 
     beforeEach(() => {
         consent = mock<ConsentService>();
         consent.record.mockResolvedValue('recorded');
-        // A message that is not a KYB result (E1 D15) falls through to the consent registry.
+        referralArr = mock<ReferralArrService>();
+        referralArr.record.mockResolvedValue('applied');
+        apiKeys = mock<ApiKeyService>();
+        apiKeys.recordScriptLoaded.mockResolvedValue(true);
         consumer = new ConsentConsumer(
             consent,
-            { handle: jest.fn().mockResolvedValue(false) } as never,
+            referralArr,
+            apiKeys,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
             logger()
@@ -560,5 +568,70 @@ describe('ConsentConsumer — reading consent off the bus', () => {
 
         expect(consent.record).toHaveBeenCalledWith(expect.objectContaining({ recordedAt: NOW }));
         jest.useRealTimers();
+    });
+
+    describe('v5.3 analytics.referral_arr_computed, on the same queue (R-ACT-10)', () => {
+        it("records the canonical envelope for the event's tenant and reads no consent from it", async () => {
+            await deliver({
+                event_type: 'analytics.referral_arr_computed',
+                tenant: { tenant_id: TENANT },
+                properties: { tenant_id: TENANT, referral_arr_12m: 4_200_000, currency: 'EUR', computed_at: NOW.toISOString() }
+            });
+
+            expect(referralArr.record).toHaveBeenCalledWith({ tenantId: TENANT, referralArr12m: 4_200_000, computedAt: NOW });
+            expect(consent.record).not.toHaveBeenCalled();
+        });
+
+        it('reads the flat keys too', async () => {
+            await deliver({ event_type: 'analytics.referral_arr_computed', tenant_id: TENANT, referral_arr_12m: 0, computed_at: NOW.toISOString() });
+
+            expect(referralArr.record).toHaveBeenCalledWith({ tenantId: TENANT, referralArr12m: 0, computedAt: NOW });
+        });
+
+        it.each([
+            ['no tenant', { referral_arr_12m: 1, computed_at: NOW.toISOString() }],
+            ['no ARR', { tenant_id: TENANT, computed_at: NOW.toISOString() }],
+            ['a negative ARR', { tenant_id: TENANT, referral_arr_12m: -1, computed_at: NOW.toISOString() }],
+            ['a fractional ARR', { tenant_id: TENANT, referral_arr_12m: 1.5, computed_at: NOW.toISOString() }],
+            ['no computation time', { tenant_id: TENANT, referral_arr_12m: 1 }]
+        ])('passes over an event with %s without failing the message', async (_case, fields) => {
+            await expect(deliver({ event_type: 'analytics.referral_arr_computed', ...fields })).resolves.toBeUndefined();
+            expect(referralArr.record).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('v5.3 sdk.script_loaded, on the same queue (R-SDK-09)', () => {
+        const event = {
+            event_type: 'sdk.script_loaded',
+            tenant: { tenant_id: TENANT },
+            properties: {
+                tenant_id: TENANT,
+                publishable_key_id: 'key-pub-1',
+                origins: ['https://www.acme.com'],
+                first_loaded_at: NOW.toISOString()
+            }
+        };
+
+        it("records the key's first load and origins from Event Ingestion's system envelope, and reads no consent", async () => {
+            await deliver({ messageId: 'm1', eventType: 'sdk.script_loaded', tenantId: TENANT, payload: event });
+
+            expect(apiKeys.recordScriptLoaded).toHaveBeenCalledWith({
+                tenantId: TENANT,
+                publishableKeyId: 'key-pub-1',
+                origins: ['https://www.acme.com'],
+                firstLoadedAt: NOW
+            });
+            expect(consent.record).not.toHaveBeenCalled();
+        });
+
+        it('reads the bare event too', async () => {
+            await deliver(event);
+            expect(apiKeys.recordScriptLoaded).toHaveBeenCalledWith(expect.objectContaining({ publishableKeyId: 'key-pub-1' }));
+        });
+
+        it('passes over an event without a key without failing the message', async () => {
+            await expect(deliver({ ...event, properties: { ...event.properties, publishable_key_id: undefined } })).resolves.toBeUndefined();
+            expect(apiKeys.recordScriptLoaded).not.toHaveBeenCalled();
+        });
     });
 });

@@ -1,0 +1,56 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, VERSION_NEUTRAL } from '@nestjs/common';
+import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+
+import { AdminCreateTenantDto, AdminTenantCreatedResponse, TenantClosureResponse, TenantResponse } from '@domains/tenant';
+import { CurrentUser } from '@common/auth/current-user.decorator';
+import { PlatformAdmin } from '@common/auth/require-permission.decorator';
+import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
+import type { IAuthenticatedUser } from '@app/types';
+
+import { AdminTenantService } from '../admin-tenant.service';
+import { TenantService } from '../tenant.service';
+
+/**
+ * Super Admin tenant management, `/platform/v1/tenants` (v5.3 API §3.17). Platform administrators only
+ * (`platform:referralai#admin`); no service capability reaches these routes.
+ */
+@ApiTags('Platform - Tenants')
+@ApiBearerAuth()
+@PlatformAdmin()
+@Controller({ path: 'platform/v1/tenants', version: VERSION_NEUTRAL })
+export class PlatformTenantController {
+    constructor(
+        private readonly adminTenantService: AdminTenantService,
+        private readonly tenantService: TenantService
+    ) {}
+
+    @Get()
+    @ApiOperation({ summary: 'List every tenant' })
+    async list(@Query() query: ListQueryDto): Promise<CursorPage<TenantResponse>> {
+        return await this.adminTenantService.list(query);
+    }
+
+    @Get(':id')
+    @ApiOperation({ summary: 'Read one tenant' })
+    @ApiOkResponse({ type: TenantResponse })
+    async findOne(@Param('id') id: string): Promise<TenantResponse> {
+        return await this.adminTenantService.findOne(id);
+    }
+
+    /** v5.3 API §3.17: close a tenant on the client's request — the same flow as `POST /v1/tenant/close`. */
+    @Post(':id/close')
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: "Close a tenant on the client's request" })
+    @ApiOkResponse({ type: TenantClosureResponse })
+    async close(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        return await this.tenantService.closeAsAdmin(id, user);
+    }
+
+    @Post()
+    @HttpCode(HttpStatus.CREATED)
+    @ApiOperation({ summary: 'Create a tenant and invite its Owner by email' })
+    @ApiCreatedResponse({ type: AdminTenantCreatedResponse })
+    async create(@Body() dto: AdminCreateTenantDto, @CurrentUser() user: IAuthenticatedUser): Promise<AdminTenantCreatedResponse> {
+        return await this.adminTenantService.create(dto, user.userId);
+    }
+}

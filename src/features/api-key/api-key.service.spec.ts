@@ -1,5 +1,3 @@
-import { PlanLimitService } from '@app/features/billing/plan-limit.service';
-import { LimitExceededException } from '@app/features/billing/exceptions/limit-exceeded.exception';
 import { HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { mock, MockProxy } from 'jest-mock-extended';
@@ -24,7 +22,6 @@ const hmac = (raw: string): string => createHmac('sha256', PEPPER).update(raw).d
 const sha256 = (raw: string): string => createHash('sha256').update(raw).digest('hex');
 
 describe('ApiKeyService', () => {
-    let planLimits: MockProxy<PlanLimitService>;
     let service: ApiKeyService;
     let prisma: MockProxy<DatabaseService>;
     let redis: MockProxy<RedisService>;
@@ -73,20 +70,11 @@ describe('ApiKeyService', () => {
         redis.setNx.mockResolvedValue(true);
         const config = { getOrThrow: () => PEPPER } as unknown as ConfigService;
 
-        planLimits = mock<PlanLimitService>();
         Object.assign(prisma, { apiKey: { ...(prisma as unknown as { apiKey?: object }).apiKey, count: jest.fn().mockResolvedValue(3) } });
-        service = new ApiKeyService(prisma, prisma as never, tenantAware, events, redis, mock<AppLoggerService>(), planLimits, config as never);
+        service = new ApiKeyService(prisma, prisma as never, tenantAware, events, redis, mock<AppLoggerService>(), config as never);
     });
 
     describe('when a key is created', () => {
-        it('then the plan’s api_keys limit counts the tenant’s live keys', async () => {
-            planLimits.assertCapacity.mockRejectedValue(new LimitExceededException({ metric: 'api_keys', currentUsage: 3, limit: 3 }));
-
-            await expect(service.create('user-1', { label: 'CI' })).rejects.toBeInstanceOf(LimitExceededException);
-            expect(planLimits.assertCapacity).toHaveBeenCalledWith(expect.any(String), 'api_keys', 3);
-            expect(delegate.create).not.toHaveBeenCalled();
-        });
-
         it('then it stores only the SHA-256 of the key and its last four characters, and returns the raw key once', async () => {
             const created = await service.create('user-1', { label: 'CI', keyType: ApiKeyType.PUBLISHABLE });
 
@@ -121,8 +109,8 @@ describe('ApiKeyService', () => {
                 deletedAt: null
             });
 
-            expect(await service.validateKey(raw)).toEqual({ id: 'key-1', tenantId, keyType: 'secret' });
-            expect(await service.validateKey(raw)).toEqual({ id: 'key-1', tenantId, keyType: 'secret' });
+            expect(await service.validateKey(raw)).toEqual({ id: 'key-1', tenantId, keyType: 'secret', allowedOrigins: null });
+            expect(await service.validateKey(raw)).toEqual({ id: 'key-1', tenantId, keyType: 'secret', allowedOrigins: null });
 
             expect(prisma.apiKey.findUnique).toHaveBeenCalledTimes(1);
             expect(prisma.apiKey.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { keyHash: sha256(raw) } }));
@@ -165,7 +153,7 @@ describe('ApiKeyService', () => {
             it('then it still validates, and its row is moved to the SHA-256 hash before it is cached', async () => {
                 (prisma.apiKey.findUnique as jest.Mock).mockImplementation(byHash({ [hmac(raw)]: legacyRow }));
 
-                expect(await service.validateKey(raw)).toEqual({ id: 'key-old', tenantId, keyType: 'secret' });
+                expect(await service.validateKey(raw)).toEqual({ id: 'key-old', tenantId, keyType: 'secret', allowedOrigins: null });
 
                 expect(prisma.apiKey.update).toHaveBeenCalledWith({ where: { id: 'key-old' }, data: { keyHash: sha256(raw) } });
                 expect([...cache.keys()]).toEqual([`apikey:${sha256(raw)}`]);
@@ -230,6 +218,68 @@ describe('ApiKeyService', () => {
             delegate.findFirst.mockResolvedValue(null);
             const error = await service.rotate('nope', 'user-1').catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.NOT_FOUND);
+        });
+    });
+
+    describe('v5.3 allowed origins', () => {
+        const publishable = { ...existing, keyType: ApiKeyType.PUBLISHABLE, allowedOrigins: null };
+
+        it('then a publishable key takes the list, the change is audited and the cached resolution is dropped', async () => {
+            delegate.findFirst.mockResolvedValue(publishable);
+            cache.set(`apikey:${existing.keyHash}`, { id: 'key-1' });
+
+            const response = await service.update('key-1', 'user-1', { allowedOrigins: ['https://shop.example.com'] });
+
+            expect(delegate.update).toHaveBeenCalledWith({ where: { id: 'key-1' }, data: { allowedOrigins: ['https://shop.example.com'] } });
+            expect(response.allowedOrigins).toEqual(['https://shop.example.com']);
+            expect(cache.size).toBe(0);
+            expect(events.emitAfterCommit).toHaveBeenCalledWith(
+                'api-key.updated',
+                expect.objectContaining({
+                    payload: expect.objectContaining({ changes: { allowedOrigins: { from: null, to: ['https://shop.example.com'] } } })
+                })
+            );
+        });
+
+        it('then a secret key is refused with 400 invalid_request', async () => {
+            const error = await service.update('key-1', 'user-1', { allowedOrigins: ['https://shop.example.com'] }).catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.BAD_REQUEST);
+            expect(delegate.update).not.toHaveBeenCalled();
+        });
+
+        it('then a rename alone keeps the cached resolution', async () => {
+            cache.set(`apikey:${existing.keyHash}`, { id: 'key-1' });
+
+            await service.update('key-1', 'user-1', { label: 'Renamed' });
+
+            expect(cache.size).toBe(1);
+        });
+    });
+
+    describe('v5.3 sdk.script_loaded', () => {
+        const signal = {
+            tenantId,
+            publishableKeyId: 'key-1',
+            origins: ['https://shop.example.com'],
+            firstLoadedAt: new Date('2026-12-07T10:00:00Z')
+        };
+
+        it('then the first load is kept and the origins seen are replaced', async () => {
+            const firstLoadedAt = new Date('2026-12-01T00:00:00Z');
+            Object.assign(prisma.apiKey, { findFirst: jest.fn().mockResolvedValue({ id: 'key-1', firstLoadedAt }) });
+
+            expect(await service.recordScriptLoaded(signal)).toBe(true);
+
+            expect(prisma.apiKey.update).toHaveBeenCalledWith({ where: { id: 'key-1' }, data: { firstLoadedAt, origins: signal.origins } });
+        });
+
+        it('then an unknown, revoked or secret key changes nothing', async () => {
+            Object.assign(prisma.apiKey, { findFirst: jest.fn().mockResolvedValue(null) });
+
+            expect(await service.recordScriptLoaded(signal)).toBe(false);
+
+            expect(prisma.apiKey.update).not.toHaveBeenCalled();
         });
     });
 });

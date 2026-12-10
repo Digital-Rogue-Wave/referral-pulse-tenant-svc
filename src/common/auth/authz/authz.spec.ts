@@ -19,7 +19,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
             participants: ['read', 'write', 'block', 'review', 'ban', 'note'],
             referrals: ['read', 'reject'],
             rewards: ['read', 'approve', 'reject', 'clawback', 'adjust', 'resend_email'],
-            payouts: ['read', 'write', 'confirm', 'cancel'],
+            payouts: ['read', 'write', 'cancel'],
             analytics: ['read', 'query'],
             webhooks: ['read', 'write', 'delete'],
             api_keys: ['manage'],
@@ -44,7 +44,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
         expect(Object.keys(ROLE_GRANTS).sort()).toEqual(['operator', 'owner', 'support', 'viewer']);
     });
 
-    it('matches the v5.2 Campaign Manager row exactly', () => {
+    it('matches the v5.3 Campaign Manager row exactly', () => {
         expect([...ROLE_GRANTS[RoleEnum.OPERATOR]].sort()).toEqual(
             [
                 'analytics:read',
@@ -54,11 +54,12 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
                 'campaigns:read',
                 'campaigns:write',
                 'analytics:query',
+                'participants:ban',
                 'participants:block',
                 'participants:read',
                 'participants:review',
                 'participants:write',
-                'payouts:confirm',
+                'payouts:cancel',
                 'payouts:read',
                 'payouts:write',
                 'programs:read',
@@ -74,9 +75,9 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
                 'webhooks:read'
             ].sort()
         );
-        // Banning and cancelling a payout are the Owner's alone.
-        expect(ROLE_GRANTS[RoleEnum.OPERATOR]).not.toContain('participants:ban');
-        expect(ROLE_GRANTS[RoleEnum.OPERATOR]).not.toContain('payouts:cancel');
+        // v5.3 (#114): the Campaign Manager bans and cancels a payout batch; nobody confirms one.
+        expect(ROLE_GRANTS[RoleEnum.OPERATOR]).toEqual(expect.arrayContaining(['participants:ban', 'payouts:cancel']));
+        expect(ALL_PERMISSIONS).not.toContain('payouts:confirm');
         // Approving a reward is the Operator's; adjusting one is the Support Agent's.
         expect(ROLE_GRANTS[RoleEnum.OPERATOR]).not.toContain('rewards:adjust');
     });
@@ -131,7 +132,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
         for (const permission of [
             'rewards:approve',
             'rewards:clawback',
-            'payouts:confirm',
+            'payouts:cancel',
             'api_keys:manage',
             'users:manage',
             'tenant:settings',
@@ -176,10 +177,9 @@ describe('Keto tuples', () => {
         expect(tuples.every((t) => t.object === 't1')).toBe(true);
     });
 
-    /** v5.1 §4 / API §2: "payouts:tenant_acme#confirm@service:payout-worker", per tenant, never a wildcard (E1 D18). */
+    /** API §2: "variants:tenant_acme#write@service:ai-optimizer", per tenant, never a wildcard (E1 D18); v5.3 removed the payout-worker grant (#114). */
     it('writes the narrow service relations for that tenant only', () => {
         expect(tenantGrantTuples('t1').filter((tuple) => tuple.subject_id)).toEqual([
-            { namespace: 'payouts', object: 't1', relation: 'confirm', subject_id: 'service:payout-worker' },
             { namespace: 'variants', object: 't1', relation: 'write', subject_id: 'service:ai-optimizer' }
         ]);
     });
@@ -239,10 +239,10 @@ describe('AuthorizationService', () => {
 
     it('asks Keto live for a service’s narrow permission on a tenant', async () => {
         keto.check.mockResolvedValue(true);
-        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
-        await service.serviceHasPermission('payout-worker', 't1', 'payouts:confirm');
+        await service.serviceHasPermission('ai-optimizer', 't1', 'variants:write');
+        await service.serviceHasPermission('ai-optimizer', 't1', 'variants:write');
         expect(keto.check).toHaveBeenCalledTimes(2);
-        expect(keto.check).toHaveBeenCalledWith('payouts', 't1', 'confirm', 'service:payout-worker');
+        expect(keto.check).toHaveBeenCalledWith('variants', 't1', 'write', 'service:ai-optimizer');
         expect(redis.get).not.toHaveBeenCalled();
     });
 
@@ -327,7 +327,7 @@ describe('KetoProvisioningService', () => {
         expect(patches.filter((p) => p.action === 'insert')).toHaveLength(tenantGrantTuples('t1').length);
     });
 
-    it('retires the referrers, dsr, connections, tenants, billing and audit namespaces, and survives one already gone from Keto', async () => {
+    it('retires the referrers, dsr, connections, tenants, billing and audit namespaces and the payouts confirm relation, and survives a namespace already gone from Keto', async () => {
         keto.deleteTuples.mockRejectedValueOnce(new Error('unknown namespace')).mockResolvedValue(undefined);
         await provisioning.retireNamespaces();
         expect(keto.deleteTuples.mock.calls.map(([query]) => query)).toEqual([
@@ -336,7 +336,8 @@ describe('KetoProvisioningService', () => {
             { namespace: 'connections' },
             { namespace: 'tenants' },
             { namespace: 'billing' },
-            { namespace: 'audit' }
+            { namespace: 'audit' },
+            { namespace: 'payouts', relation: 'confirm' }
         ]);
     });
 });

@@ -4,7 +4,7 @@
  * configuration it derived. Stripe's webhooks are signed for real and posted to the public endpoint.
  */
 
-import { Before, Then, When, Given } from '@cucumber/cucumber';
+import { Before, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import { ulid } from 'ulid';
 
@@ -36,16 +36,6 @@ async function addMember(tenantId: string, role: RoleEnum): Promise<string> {
     setKetoTuples(`user:${userId}`, tenantId, ROLE_GRANTS[role]);
     return userId;
 }
-
-// ─── Given ───────────────────────────────────────────────────────────────────
-
-Given('that company has {int} seats in use', async function (seats: number) {
-    const { tenantId } = theCompany();
-    const used = await fixturesPrisma.user.count({ where: { tenantId, deletedAt: null } });
-    for (let i = used; i < seats; i++) {
-        await addMember(tenantId, 'viewer' as RoleEnum);
-    }
-});
 
 // ─── When ────────────────────────────────────────────────────────────────────
 
@@ -112,10 +102,12 @@ Then(
     }
 );
 
+// v5.3 DB Model §3 `tenants.card_on_file_at` is when the card was added (from the Stripe webhook), not card data.
 Then('no table of tenant-service has a card data column', async function () {
     const columns = await fixturesPrisma.$queryRaw<{ column: string }[]>`
         SELECT table_name || '.' || column_name AS column FROM information_schema.columns
-        WHERE table_schema = 'public' AND column_name ~* '(card|cvc|cvv|last4|exp_month|exp_year|payment_method)'`;
+        WHERE table_schema = 'public' AND column_name ~* '(card|cvc|cvv|last4|exp_month|exp_year|payment_method)'
+            AND (table_name, column_name) <> ('tenants', 'card_on_file_at')`;
     assert.deepStrictEqual(columns, []);
 });
 

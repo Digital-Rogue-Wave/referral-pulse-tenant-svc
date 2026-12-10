@@ -270,6 +270,16 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         }
     }
 
+    /** Counts one more hit in a fixed window of `ttlSeconds` that starts with the first hit; returns the count so far. */
+    async countInWindow(key: string, ttlSeconds: number, tenantScoped = false): Promise<number> {
+        const fullKey = this.buildKey(key, tenantScoped);
+        const count = await this.client.incr(fullKey);
+        if (count === 1) {
+            await this.client.expire(fullKey, ttlSeconds);
+        }
+        return count;
+    }
+
     /** Adds `member` to the set at `key` and gives the whole set `ttlSeconds` to live. */
     async addToSet(key: string, member: string, ttlSeconds: number, tenantScoped = false): Promise<void> {
         const fullKey = this.buildKey(key, tenantScoped);

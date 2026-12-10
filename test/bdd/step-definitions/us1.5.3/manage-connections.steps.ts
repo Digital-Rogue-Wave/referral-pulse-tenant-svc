@@ -13,6 +13,7 @@ import { RedisService } from '../../../../src/common/redis/redis.service';
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 import { CREDENTIALS, theConnection } from '../us1.5.2/connection-events.steps';
@@ -75,11 +76,13 @@ async function listAndRetrieve(world: BddWorldInterface, token: string | null): 
 When("the Owner rotates the connection's signing secret to {string}", async function (this: BddWorldInterface, secret: string) {
     rotatedSecret = secret;
     answers = [
-        await this.agent()
-            .post(`/api/v1/connections/${theConnection().id}/rotate`)
-            .set('Authorization', `Bearer ${theOwner().token}`)
-            .set('Idempotency-Key', `us153-${ulid()}`)
-            .send({ credentials: { signing_secret: secret } })
+        await withPassword(theOwner().token, (password) =>
+            this.agent()
+                .post(`/api/v1/connections/${theConnection().id}/rotate`)
+                .set('Authorization', `Bearer ${theOwner().token}`)
+                .set('Idempotency-Key', `us153-${ulid()}`)
+                .send({ credentials: { signing_secret: secret }, password })
+        )
     ];
 });
 
@@ -97,10 +100,13 @@ Given('Event Ingestion and notification-service can both read the connection', a
 
 When('the Owner revokes the connection', async function (this: BddWorldInterface) {
     answers = [
-        await this.agent()
-            .delete(`/api/v1/connections/${theConnection().id}`)
-            .set('Authorization', `Bearer ${theOwner().token}`)
-            .set('Idempotency-Key', `us153-${ulid()}`)
+        await withPassword(theOwner().token, (password) =>
+            this.agent()
+                .delete(`/api/v1/connections/${theConnection().id}`)
+                .set('Authorization', `Bearer ${theOwner().token}`)
+                .set('Idempotency-Key', `us153-${ulid()}`)
+                .send({ password })
+        )
     ];
 });
 

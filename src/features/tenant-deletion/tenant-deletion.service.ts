@@ -6,7 +6,8 @@ import { KratosService } from '@common/auth/kratos.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantStatus } from '@domains/tenant/tenant.types';
-import { TenantDeletedEvent, TenantEvents } from '@domains/tenant/events/tenant.events';
+import { TenantClosedEvent, TenantDeletedEvent, TenantEvents } from '@domains/tenant/events/tenant.events';
+import { SERVICE_ACTOR } from '@common/events/actor';
 import { BillingService } from '@app/features/billing/billing.service';
 import { erasedMemberData, isErasedMember } from '@app/features/users/member-erasure';
 
@@ -21,6 +22,9 @@ const SWEEP_BATCH = 20;
  * 3. Data, in one transaction: API keys revoked, members anonymised in place, invitations, preferences and
  *    settings deleted, the tenant closed and its identifying fields cleared, `tenant.deleted` written to the
  *    outbox (other services purge their own data on it; Keto grants are revoked from it).
+ *
+ * It also ends an account closure (v5.3 R-ACT-12): once a `closing` tenant's 30-day export window has passed, the same
+ * saga runs and `tenant.closed` is written alongside `tenant.deleted`.
  *
  * Every step is idempotent, so a failure part-way is completed by the next sweep. A cancelled or not-yet-due
  * deletion is never executed, whatever triggered the run.
@@ -37,11 +41,14 @@ export class TenantDeletionService {
         this.logger.setContext(TenantDeletionService.name);
     }
 
-    /** Ids of open tenants whose deletion is due, oldest first. */
+    /** Ids of open tenants whose deletion is due, or whose closure export window has ended (v5.3 R-ACT-12), oldest first. */
     async findDue(now = new Date()): Promise<string[]> {
         const due = await this.prisma.tenant.findMany({
-            where: { deletionDueAt: { lte: now }, status: { not: TenantStatus.CLOSED } },
-            orderBy: { deletionDueAt: 'asc' },
+            where: {
+                status: { not: TenantStatus.CLOSED },
+                OR: [{ deletionDueAt: { lte: now } }, { status: TenantStatus.CLOSING, exportWindowEndsAt: { lte: now } }]
+            },
+            orderBy: [{ deletionDueAt: 'asc' }, { exportWindowEndsAt: 'asc' }],
             select: { id: true },
             take: SWEEP_BATCH
         });
@@ -51,7 +58,12 @@ export class TenantDeletionService {
     /** Runs the saga for one tenant. Returns false when there was nothing to do. */
     async execute(tenantId: string, now = new Date()): Promise<boolean> {
         const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
-        if (!tenant || tenant.status === TenantStatus.CLOSED || !tenant.deletionDueAt || tenant.deletionDueAt > now) {
+        if (!tenant || tenant.status === TenantStatus.CLOSED) {
+            return false;
+        }
+        const closureDue = tenant.status === TenantStatus.CLOSING && !!tenant.exportWindowEndsAt && tenant.exportWindowEndsAt <= now;
+        const deletionDue = !!tenant.deletionDueAt && tenant.deletionDueAt <= now;
+        if (!closureDue && !deletionDue) {
             return false;
         }
 
@@ -89,9 +101,26 @@ export class TenantDeletionService {
                 }
             });
             this.txEventEmitter.emitAfterCommit(TenantEvents.DELETED, new TenantDeletedEvent(tenantId, tenantId, tenant.name, tenant.slug));
+            if (tenant.status === TenantStatus.CLOSING) {
+                const requestedBy = await this.closureRequester(tx, tenantId);
+                this.txEventEmitter.emitAfterCommit(
+                    TenantEvents.CLOSED,
+                    new TenantClosedEvent(tenantId, tenantId, requestedBy, tenant.exportWindowEndsAt, now)
+                );
+            }
         });
 
         this.logger.log('Tenant deleted', { tenantId, members: members.length });
         return true;
+    }
+
+    /** `tenant.closed` repeats who asked for the closure: the actor of the latest `tenant.closing` on the trail. */
+    private async closureRequester(tx: Prisma.TransactionClient, tenantId: string): Promise<string> {
+        const closing = await tx.auditLog.findFirst({
+            where: { tenantId, action: TenantEvents.CLOSING },
+            orderBy: { occurredAt: 'desc' },
+            select: { actor: true }
+        });
+        return closing?.actor ?? SERVICE_ACTOR;
     }
 }

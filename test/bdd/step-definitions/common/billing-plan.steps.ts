@@ -1,16 +1,22 @@
 /**
- * The current plan and its limits (US1.8.1). Each scenario signs a fresh company up (Free plan, one Owner,
- * 2 seats) and removes it afterwards; their slugs start with `bdd-bp-`. The public plan list is cached in
+ * The current plan and its referral ARR cap (US1.8.1). Each scenario signs a fresh company up (on the trial, one
+ * Owner) and removes it afterwards; their slugs start with `bdd-bp-`. The public plan list is cached in
  * Redis, so it is cleared first to read what the seed holds.
  */
 
-import { After, Before, Given, Then, When } from '@cucumber/cucumber';
+import { After, Before, DataTable, Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 
+import type { Message } from '@aws-sdk/client-sqs';
+
+import { PLAN_CAP_CURRENCY, referralArrCapOf } from '../../../../src/common/enums/billing.enum';
+import { PrivilegedDatabaseService } from '../../../../src/database/privileged-database.service';
+import { PlanStateService } from '../../../../src/features/billing/plan-state.service';
 import { PlanService } from '../../../../src/features/billing/plan.service';
+import { ConsentConsumer } from '../../../../src/features/compliance/consent.consumer';
 import { getTestApp } from '../../support/app.bootstrap';
-import { makeActiveUserToken, makeServiceToken } from '../../support/jwt.helper';
+import { makeActiveUserToken } from '../../support/jwt.helper';
 import { cleanupTenant, fixturesPrisma, clearBddStripeEvents } from '../../support/db.fixtures';
 import type { BddWorldInterface } from '../../support/world';
 
@@ -51,8 +57,6 @@ export function theCompany(): { tenantId: string; ownerUserId: string } {
     return company;
 }
 
-const body = (world: BddWorldInterface): Record<string, unknown> => world.response?.body as Record<string, unknown>;
-
 // ─── Given / When ────────────────────────────────────────────────────────────
 
 Given('a company has signed itself up for billing', async function (this: BddWorldInterface) {
@@ -76,43 +80,55 @@ Given("I am that billing company's Owner", function (this: BddWorldInterface) {
     this.currentToken = makeActiveUserToken(theCompany().tenantId, theCompany().ownerUserId);
 });
 
-When("Event Ingestion reads that company's entitlements", async function (this: BddWorldInterface) {
-    this.response = await this.agent()
-        .get(`/api/v1/internal/tenants/${theCompany().tenantId}/entitlements`)
-        .set('Authorization', `Bearer ${makeServiceToken('ingestion-svc')}`);
+/**
+ * The trial sweep's decision for this one company (the sweep itself, with its paying and manual-invoicing exceptions, is
+ * unit-tested; running it here would sweep every tenant of the shared database).
+ */
+Given("that company's trial expired without a card", async function () {
+    const app = getTestApp();
+    await app.get(PrivilegedDatabaseService).$transaction((tx) => app.get(PlanStateService).apply(tx, theCompany().tenantId, { trialExpired: true }));
 });
 
+/** Analytics' daily `analytics.referral_arr_computed`, as SNS fans it out to this service's queue (v5.3 R-ACT-10). */
+When(
+    /^analytics reports a referral ARR of (\d+) for that company computed at "([^"]+)"$/,
+    async function (this: BddWorldInterface, referralArr: string, computedAt: string) {
+        const event = {
+            event_id: randomUUID(),
+            event_type: 'analytics.referral_arr_computed',
+            tenant: { tenant_id: theCompany().tenantId },
+            properties: { referral_arr_12m: Number(referralArr), currency: PLAN_CAP_CURRENCY, computed_at: computedAt }
+        };
+        await getTestApp()
+            .get(ConsentConsumer)
+            .handle({ MessageId: randomUUID(), Body: JSON.stringify(event) } as Message);
+    }
+);
+
 // ─── Then ────────────────────────────────────────────────────────────────────
+
+/** v5.3 Event Model `tenant.plan_state_changed`, as queued in the outbox for this company, oldest first. */
+Then("that company's plan-state changes in the outbox are:", async function (table: DataTable) {
+    const rows = await fixturesPrisma.eventOutbox.findMany({
+        where: { tenantId: theCompany().tenantId, eventType: 'tenant.plan_state_changed' },
+        orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }]
+    });
+    const queued = rows.map((row) => {
+        const p = (row.payload as { properties: Record<string, unknown> }).properties;
+        return { plan: p['plan'], plan_state: p['plan_state'], previous_state: p['previous_state'], reason: p['reason'] };
+    });
+    assert.deepStrictEqual(queued, table.hashes());
+});
 
 Then('the plans offered are {string}', function (this: BddWorldInterface, names: string) {
     const plans = this.response?.body as { name: string }[];
     assert.deepStrictEqual(plans.map((p) => p.name).sort(), names.split(', ').sort());
 });
 
-Then('every plan has an {string} limit and a {string} field', function (this: BddWorldInterface, limit: string, field: string) {
+Then('every plan has its referral ARR cap in {string} and a {string} field', function (this: BddWorldInterface, currency: string, field: string) {
     for (const plan of this.response?.body as Record<string, unknown>[]) {
-        const limits = plan['limits'] as Record<string, unknown>;
-        assert.strictEqual(typeof limits[limit], 'number', `${String(plan['name'])} has no ${limit}`);
-        assert.ok(field in plan, `${String(plan['name'])} has no "${field}" field`);
+        const name = String(plan['name']);
+        assert.deepStrictEqual(plan['cap'], { referral_arr: referralArrCapOf(name), currency }, `${name} cap`);
+        assert.ok(field in plan, `${name} has no "${field}" field`);
     }
-});
-
-Then('the usage of {string} is {int} of {int}', function (this: BddWorldInterface, metric: string, used: number, limit: number) {
-    const metrics = body(this)['usage'] as { metric: string; current_usage: number; limit: number | null }[];
-    const row = metrics.find((m) => m.metric === metric);
-    assert.ok(row, `No ${metric} in the usage: ${JSON.stringify(metrics)}`);
-    assert.strictEqual(row.current_usage, used);
-    assert.strictEqual(row.limit, limit);
-});
-
-Then('every limit of the {string} plan is listed in the usage', async function (this: BddWorldInterface, planName: string) {
-    const plan = await fixturesPrisma.plan.findFirstOrThrow({ where: { name: planName, tenantId: null, deletedAt: null } });
-    const listed = new Set((body(this)['usage'] as { metric: string }[]).map((m) => m.metric));
-    for (const metric of Object.keys(plan.limits as Record<string, number>)) {
-        assert.ok(listed.has(metric), `The usage does not list "${metric}"`);
-    }
-});
-
-Then('the entitlements limit {string} is {int}', function (this: BddWorldInterface, metric: string, value: number) {
-    assert.strictEqual((body(this)['limits'] as Record<string, unknown>)[metric], value);
 });

@@ -14,6 +14,7 @@ import { RoleEnum } from '../../../../src/common/enums/role.enum';
 import { ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeHydraUserToken } from '../../support/jwt.helper';
 import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
@@ -39,12 +40,14 @@ let reads: { who: string; route: string; response: Response }[] = [];
 const members: Record<string, { userId: string; token: string }> = {};
 
 function post(world: BddWorldInterface, body: Record<string, unknown>): Promise<Response> {
-    return world
-        .agent()
-        .post('/api/v1/connections')
-        .set('Authorization', `Bearer ${theOwner().token}`)
-        .set('Idempotency-Key', `us151-${ulid()}`)
-        .send(body);
+    return withPassword(theOwner().token, (password) =>
+        world
+            .agent()
+            .post('/api/v1/connections')
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us151-${ulid()}`)
+            .send({ ...body, password })
+    );
 }
 
 async function create(

@@ -4,7 +4,14 @@
  * dates, buffers and decimals pass through untouched.
  */
 
+/**
+ * Wire names the case rule cannot derive: a digit after a letter stays joined (`line1`), but the v5.3 API spells the
+ * trailing-12-month referral ARR `referral_arr_12m`.
+ */
+const WIRE_NAMES: Readonly<Record<string, string>> = { referralArr12m: 'referral_arr_12m' };
+
 export const toSnakeCase = (key: string): string =>
+    WIRE_NAMES[key] ??
     key
         .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
         .replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')

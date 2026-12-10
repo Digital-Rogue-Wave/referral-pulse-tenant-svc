@@ -17,6 +17,9 @@ import { EventOutboxWriter } from '@common/events/outbox/event-outbox.writer';
 import { AuditLoggedEvent } from '@domains/audit-log';
 
 import { REDACTED, redactSecrets } from './audit-logged';
+import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
+
+import { AuditLogService } from './audit-log.service';
 import { AuditLogWriter } from './audit-log.writer';
 
 const revoked = (userId?: string) =>
@@ -183,7 +186,7 @@ describe('AuditLogWriter', () => {
         });
     });
 
-    it('announces a break-glass grant even without a live check, and never a plain row', async () => {
+    it('announces every Super Admin access even without a live check, and never a plain row', async () => {
         const row = (action: string): Prisma.AuditLogCreateManyInput => ({
             id: action,
             tenantId: 't1',
@@ -192,10 +195,10 @@ describe('AuditLogWriter', () => {
             occurredAt: new Date()
         });
 
-        await writer.record(prisma, [row('break_glass.granted'), row('break_glass.expired')]);
+        await writer.record(prisma, [row('super_admin.read'), row('super_admin.write'), row('tenant.settings_updated')]);
 
         const announced = outbox.write.mock.calls[0]![1];
-        expect(announced.map(({ payload }) => (payload as AuditLoggedEvent).payload.action)).toEqual(['break_glass.granted']);
+        expect(announced.map(({ payload }) => (payload as AuditLoggedEvent).payload.action)).toEqual(['super_admin.read', 'super_admin.write']);
     });
 
     it('stores before and after redacted of credentials, at any depth (AC2)', async () => {
@@ -220,5 +223,50 @@ describe('AuditLogWriter', () => {
             provider: 'stripe'
         });
         expect(redactSecrets(null)).toBeNull();
+    });
+});
+
+describe('AuditLogService', () => {
+    const order: string[] = [];
+    let writer: MockProxy<AuditLogWriter>;
+    let findMany: jest.Mock;
+    let service: AuditLogService;
+
+    beforeEach(() => {
+        order.length = 0;
+        writer = mock<AuditLogWriter>();
+        writer.record.mockImplementation(async () => void order.push('record'));
+        findMany = jest.fn().mockImplementation(async () => (order.push('read'), []));
+        const prisma = mock<DatabaseService>();
+        Object.assign(prisma, { auditLog: { findMany } });
+        const tenantAware = mock<TenantAwareService>();
+        tenantAware.withTenantFilter.mockImplementation(((where: object) => ({ ...where, tenantId: 't1' })) as never);
+        service = new AuditLogService(prisma, tenantAware, writer);
+    });
+
+    it('records the read as audit_log.read with its filters, before reading the page (v5.3 API §3.17)', async () => {
+        await service.list({ action: 'api_key.revoked', from: '2026-12-01T00:00:00.000Z' } as never, { tenantId: 't1', userId: 'u1' } as never);
+
+        expect(order).toEqual(['record', 'read']);
+        expect(writer.record.mock.calls[0]![1]).toEqual([
+            expect.objectContaining({
+                tenantId: 't1',
+                actor: 'user:u1',
+                action: 'audit_log.read',
+                targetType: 'tenant',
+                targetId: 't1',
+                after: { action: 'api_key.revoked', from: '2026-12-01T00:00:00.000Z' }
+            })
+        ]);
+        expect(findMany.mock.calls[0]![0].where.AND[0]).toMatchObject({
+            action: 'api_key.revoked',
+            occurredAt: { gte: new Date('2026-12-01T00:00:00.000Z') }
+        });
+    });
+
+    it('names a Super Admin reader by their identity', async () => {
+        await service.list({} as never, { tenantId: 't1', identityId: 'kratos-ops-1', source: 'super_admin' } as never);
+
+        expect(writer.record.mock.calls[0]![1][0]).toMatchObject({ actor: 'super_admin:kratos-ops-1', after: {} });
     });
 });

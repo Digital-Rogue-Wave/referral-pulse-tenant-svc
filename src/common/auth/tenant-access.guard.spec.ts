@@ -8,10 +8,10 @@ import { IS_PUBLIC_KEY } from '@app/types';
 import { PaymentStatusEnum } from '@common/enums/billing.enum';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { DatabaseService } from '@app/database/database.service';
-import { TenantStatus } from '@domains/tenant/tenant.types';
+import { PlanState, TenantStatus } from '@domains/tenant/tenant.types';
 
 import { ALLOW_LOCKED_TENANT_KEY } from './require-permission.decorator';
-import { ALLOW_UNPAID_TENANT_KEY, TenantAccessGuard } from './tenant-access.guard';
+import { ALLOW_CLOSING_TENANT_KEY, ALLOW_TRIAL_LOCKED_KEY, ALLOW_UNPAID_TENANT_KEY, TenantAccessGuard } from './tenant-access.guard';
 import { TenantStateCache } from './tenant-state.cache';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { RedisService } from '@common/redis/redis.service';
@@ -20,13 +20,20 @@ const member: IAuthenticatedUser = { userId: 'user-1', tenantId: 'tenant-1', sou
 
 describe('TenantAccessGuard — tenant access tiers', () => {
     const run = async (opts: {
-        tenant?: Partial<{ status: string; paymentStatus: string; deletedAt: Date | null }> | null;
+        tenant?: Partial<{ status: string; paymentStatus: string; deletedAt: Date | null; planState: string }> | null;
         method?: string;
         metadata?: Record<string, unknown>;
         user?: IAuthenticatedUser;
     }): Promise<boolean | BaseException> => {
         const prisma = mock<DatabaseService>();
-        const defaults = { status: TenantStatus.ACTIVE, paymentStatus: PaymentStatusEnum.ACTIVE, deletedAt: null, lockedAt: null, lockUntil: null };
+        const defaults = {
+            status: TenantStatus.ACTIVE,
+            paymentStatus: PaymentStatusEnum.ACTIVE,
+            deletedAt: null,
+            lockedAt: null,
+            lockUntil: null,
+            planState: PlanState.OK
+        };
         const row = opts.tenant === null ? null : { ...defaults, ...opts.tenant };
         const findUnique = jest.fn().mockResolvedValue(row);
         (prisma as unknown as { tenant: unknown }).tenant = { findUnique };
@@ -57,6 +64,28 @@ describe('TenantAccessGuard — tenant access tiers', () => {
         expect(await run({ tenant: { status: TenantStatus.SUSPENDED }, user: { ...member, tenantId: '' } })).toBe(true);
     });
 
+    describe('a trial that ended without a card (v5.3 R-ACT-09)', () => {
+        const locked = { planState: PlanState.TRIAL_LOCKED };
+
+        it('answers 402 trial_expired on every tenant route, reads and writes alike', async () => {
+            expectRefused(await run({ tenant: locked }), HttpStatus.PAYMENT_REQUIRED, 'trial_expired');
+            expectRefused(await run({ tenant: locked, method: 'POST' }), HttpStatus.PAYMENT_REQUIRED, 'trial_expired');
+        });
+
+        it('still lets the tenant reach billing, GET /v1/users/me and GET /v1/tenant', async () => {
+            expect(await run({ tenant: locked, metadata: { [ALLOW_UNPAID_TENANT_KEY]: true } })).toBe(true);
+            expect(await run({ tenant: locked, metadata: { [ALLOW_TRIAL_LOCKED_KEY]: true } })).toBe(true);
+        });
+
+        it('never locks a Super Admin', async () => {
+            expect(await run({ tenant: locked, user: { ...member, source: 'super_admin' } })).toBe(true);
+        });
+
+        it('does not lock a tenant at its cap: only new campaigns and referrals stop, elsewhere', async () => {
+            expect(await run({ tenant: { planState: PlanState.CAP_REACHED }, method: 'POST' })).toBe(true);
+        });
+    });
+
     it('refuses a deleted tenant as not found', async () => {
         expectRefused(await run({ tenant: { deletedAt: new Date() } }), HttpStatus.NOT_FOUND, 'tenant_not_found');
         expectRefused(await run({ tenant: null }), HttpStatus.NOT_FOUND, 'tenant_not_found');
@@ -77,6 +106,20 @@ describe('TenantAccessGuard — tenant access tiers', () => {
 
         it('then the unlock route (@AllowLockedTenant) is reachable', async () => {
             expect(await run({ tenant: { status: TenantStatus.LOCKED }, method: 'PUT', metadata: { [ALLOW_LOCKED_TENANT_KEY]: true } })).toBe(true);
+        });
+    });
+
+    describe('given a closing tenant in its export window (v5.3 R-ACT-12)', () => {
+        const closing = { status: TenantStatus.CLOSING };
+
+        it('then reads (and exports) pass, and every write is refused with 403 tenant_closing', async () => {
+            expect(await run({ tenant: closing })).toBe(true);
+            expectRefused(await run({ tenant: closing, method: 'POST' }), HttpStatus.FORBIDDEN, 'tenant_closing');
+            expectRefused(await run({ tenant: closing, method: 'PATCH' }), HttpStatus.FORBIDDEN, 'tenant_closing');
+        });
+
+        it('then cancelling the closure (@AllowClosingTenant) is reachable', async () => {
+            expect(await run({ tenant: closing, method: 'POST', metadata: { [ALLOW_CLOSING_TENANT_KEY]: true } })).toBe(true);
         });
     });
 

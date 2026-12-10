@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type Stripe from 'stripe';
 
 import { Prisma } from '@prisma-gen/generated/client';
+import type { BillingPlanEnum } from '@common/enums/billing.enum';
 
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { canonicalPlanName } from '@common/enums/billing.enum';
@@ -9,7 +10,6 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 
 import { StripeService } from './stripe.service';
 import { PlanService } from './plan.service';
-import { assertValidPlanLimits, type PlanLimits } from './plan-limits.type';
 
 @Injectable()
 export class PlanStripeSyncService {
@@ -20,45 +20,6 @@ export class PlanStripeSyncService {
         private readonly planService: PlanService
     ) {
         this.logger.setContext(PlanStripeSyncService.name);
-    }
-
-    private buildLimitsFromMetadata(price: Stripe.Price, product: Stripe.Product | null): PlanLimits | null {
-        const limitKeys: (keyof PlanLimits)[] = [
-            'referred_users',
-            'campaigns',
-            'seats',
-            'leaderboard_entries',
-            'email_sends',
-            'sdk_requests_per_minute'
-        ];
-
-        const limits: PlanLimits = {};
-
-        for (const key of limitKeys) {
-            const rawValue =
-                (price.metadata && price.metadata[key as string]) ?? (product && product.metadata ? product.metadata[key as string] : undefined);
-
-            // A key absent from both price and product metadata is simply not limited by this plan.
-            if (rawValue === null || rawValue === undefined) {
-                continue;
-            }
-
-            const num = Number(rawValue);
-            if (!Number.isFinite(num) || num < 0) {
-                this.logger.warn(`Ignoring invalid limit value for key "${String(key)}" on Stripe price ${price.id}: rawValue=${rawValue}`);
-                continue;
-            }
-
-            limits[key] = num;
-        }
-
-        if (Object.keys(limits).length === 0) {
-            return null;
-        }
-
-        assertValidPlanLimits(limits);
-
-        return limits;
     }
 
     private buildMetadataSnapshot(price: Stripe.Price, product: Stripe.Product | null): Record<string, unknown> | null {
@@ -125,21 +86,17 @@ export class PlanStripeSyncService {
             }
 
             const product = this.getActiveProduct(price);
-            const limits = this.buildLimitsFromMetadata(price, product);
+            // v5.3 R-ACT-10: a plan is defined by its name (its cap follows from it), so only the catalogue's plans are synced.
+            const name = this.catalogPlanOf(price, product);
 
-            if (!limits) {
-                this.logger.debug(
-                    `Skipping Stripe price ${price.id} because no recognized plan limit metadata was found; ` +
-                        'add PlanLimits keys (referred_users, campaigns, seats, leaderboard_entries, email_sends, sdk_requests_per_minute) to Stripe metadata to include it.'
-                );
+            if (!name) {
+                this.logger.debug(`Skipping Stripe price ${price.id}: neither a configured plan price nor a product named grow, scale or enterprise`);
                 return false;
             }
 
             const metadata = this.buildMetadataSnapshot(price, product);
             const interval = price.recurring?.interval ?? null;
-            const name = this.resolvePlanName(price, product);
             const stripeProductId = product ? product.id : null;
-            const limitsJson = (limits as unknown as Prisma.InputJsonValue) ?? Prisma.JsonNull;
             const metadataJson = (metadata as unknown as Prisma.InputJsonValue) ?? Prisma.JsonNull;
 
             const existing = await this.prisma.plan.findFirst({
@@ -153,7 +110,6 @@ export class PlanStripeSyncService {
                         stripePriceId: price.id,
                         stripeProductId,
                         interval,
-                        limits: limitsJson,
                         tenantId: null,
                         isActive: true,
                         manualInvoicing: false,
@@ -167,7 +123,6 @@ export class PlanStripeSyncService {
                         name,
                         stripeProductId,
                         interval,
-                        limits: limitsJson,
                         metadata: metadataJson,
                         isActive: true
                     }
@@ -182,19 +137,13 @@ export class PlanStripeSyncService {
     }
 
     /**
-     * The plan's stored name. A configured price id, or a product named after one of the five plans in any
-     * casing (`FREE`), resolves to the `BillingPlanEnum` value: `billings.plan` holds those values, so a
-     * Stripe-cased name would orphan every tenant on that plan. Any other product keeps its own name.
+     * The catalogue plan a price belongs to: its configured price id, or a product named after a plan in any casing
+     * (`Grow`). The stored name is the `BillingPlanEnum` value `billings.plan` holds, so a Stripe-cased name never
+     * orphans the tenants on that plan. The trial is not sold, so it never comes from Stripe.
      */
-    private resolvePlanName(price: Stripe.Price, product: Stripe.Product | null): string {
+    private catalogPlanOf(price: Stripe.Price, product: Stripe.Product | null): BillingPlanEnum | null {
         const known = this.stripeService.planForPriceId(price.id) ?? canonicalPlanName(product?.name);
-        if (known) {
-            return known;
-        }
-        if (product && product.name.trim().length > 0) {
-            return product.name.trim();
-        }
-        return `Stripe price ${price.id}`;
+        return known && known !== 'trial' ? known : null;
     }
 
     private async deactivateStalePlans(seenStripePriceIds: Set<string>): Promise<void> {

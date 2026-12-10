@@ -16,8 +16,8 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Given I am signed in as a Super Admin
     When I create the tenant "Acme Provisioned" in "FR" for the owner "owner-prov@acme.com"
     Then the response status should be 201
-    And the new tenant row is on plan "free" in "FR", region "eu-central-1", retention 24 months and "unverified"
-    And the response holds an active tenant "Acme Provisioned" whose verification is "unverified"
+    And the new tenant row is on plan "trial" in "FR", region "eu-central-1", retention 24 months
+    And the response holds an active tenant "Acme Provisioned"
 
 @us-1.1.1
 @ac-us-1.1.1-2
@@ -27,7 +27,8 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     Then the response status should be 201
     And the new tenant has exactly one user: an invited "owner" "owner-inv@acme.com" with no Ory identity
     And the new tenant has exactly one pending "owner" invitation for "owner-inv@acme.com"
-    And "tenant.created" is queued exactly once for the new tenant, keyed on its id, with plan "free" and billing country "DE"
+    And "tenant.created" is queued exactly once for the new tenant, keyed on its id, with plan "trial" and billing country "DE"
+    And that tenant.created names the invited Owner and the platform source
     And the response carries neither the widget token secret nor the invitation token hash
 
 @us-1.1.1
@@ -47,16 +48,25 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
     When I send a POST request to "/api/v1/invitations/public/bdd-prov-invite-token/accept" with that token
     Then the response status should be 200
     And "owner-join@acme.com" is the active "owner" of the new tenant and still its only user
+    And that tenant.created names the invited Owner and the platform source
 
 @extension
-  Scenario: A tenant without a billing country is refused and nothing is created
+  Scenario: The v5.3 body takes the company name, the owner email and a plan; the billing country comes later
     Given I am signed in as a Super Admin
-    When I send a POST request to "/api/v1/admin/tenants" with body:
+    When I create the tenant "bdd-prov Grow Client" on plan "grow" for the owner "owner-grow@acme.com", with neither country nor slug
+    Then the response status should be 201
+    And the new tenant is on plan "grow" with no billing country, and tenant.created says so
+    And the new tenant has exactly one pending "owner" invitation for "owner-grow@acme.com"
+
+@extension
+  Scenario: An unknown plan is refused and nothing is created
+    Given I am signed in as a Super Admin
+    When I send a POST request to "/api/platform/v1/tenants" with body:
       """
-      { "name": "Acme No Country", "owner_email": "owner-nocountry@acme.com" }
+      { "company_name": "Acme Unknown Plan", "owner_email": "owner-noplan@acme.com", "plan": "platinum" }
       """
     Then the response status should be 400
-    And no invitation exists for "owner-nocountry@acme.com"
+    And no invitation exists for "owner-noplan@acme.com"
 
 @extension
   Scenario: A taken slug is refused and nothing is created
@@ -82,9 +92,9 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
 @extension
   Scenario: An invalid owner email is refused
     Given I am signed in as a Super Admin
-    When I send a POST request to "/api/v1/admin/tenants" with body:
+    When I send a POST request to "/api/platform/v1/tenants" with body:
       """
-      { "name": "Acme Invalid", "owner_email": "not-an-email", "billing_country": "DE" }
+      { "company_name": "Acme Invalid", "owner_email": "not-an-email", "billing_country": "DE" }
       """
     Then the response status should be 400
 
@@ -105,5 +115,5 @@ Feature: Tenant provisioning by a Super Admin (US1.1.1)
   @public-endpoint
 @extension
   Scenario: Creating a tenant requires authentication
-    When I send a POST request to "/api/v1/admin/tenants" without any token
+    When I send a POST request to "/api/platform/v1/tenants" without any token
     Then the response status should be 401

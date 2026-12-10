@@ -2,14 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Job } from 'bullmq';
 
-import {
-    BILLING_USAGE_QUEUE,
-    MONTHLY_USAGE_RESET_JOB,
-    DAILY_USAGE_SNAPSHOT_JOB,
-    PAYMENT_STATUS_ESCALATION_JOB,
-    TRIAL_LIFECYCLE_JOB,
-    PLAN_STRIPE_SYNC_JOB
-} from '@app/types';
+import { BILLING_USAGE_QUEUE, PAYMENT_STATUS_ESCALATION_JOB, TRIAL_LIFECYCLE_JOB, PLAN_STRIPE_SYNC_JOB } from '@app/types';
 import type { IBillingJobData, IJobResult } from '@app/types';
 
 import { BaseWorkerService, BullJobsConnectionFactory } from '@common/bulljobs';
@@ -21,8 +14,6 @@ import { TenantContextService } from '@common/tenant-aware/tenant-context.servic
 
 import type { AllConfigType } from '@config/config.type';
 
-import { DailyUsageCalculator } from '../daily-usage-calculator.service';
-import { MonthlyUsageResetService } from '../monthly-usage-reset.service';
 import { PaymentStatusEscalationService } from '../payment-status-escalation.service';
 import { PlanStripeSyncService } from '../plan-stripe-sync.service';
 import { TrialLifecycleService } from '../trial-lifecycle.service';
@@ -37,8 +28,6 @@ export class BillingUsageProcessor extends BaseWorkerService<IBillingJobData> {
         tracingService: TracingService,
         tenantContext: TenantContextService,
         dateService: DateService,
-        private readonly dailyUsageCalculator: DailyUsageCalculator,
-        private readonly monthlyUsageResetService: MonthlyUsageResetService,
         private readonly paymentStatusEscalationService: PaymentStatusEscalationService,
         private readonly trialLifecycleService: TrialLifecycleService,
         private readonly planStripeSyncService: PlanStripeSyncService
@@ -48,12 +37,6 @@ export class BillingUsageProcessor extends BaseWorkerService<IBillingJobData> {
 
     protected async processJob(job: Job<IBillingJobData>): Promise<IJobResult> {
         switch (job.name) {
-            case MONTHLY_USAGE_RESET_JOB:
-                await this.handleMonthlyReset();
-                break;
-            case DAILY_USAGE_SNAPSHOT_JOB:
-                await this.handleDailyUsageSnapshot();
-                break;
             case PAYMENT_STATUS_ESCALATION_JOB:
                 await this.handlePaymentStatusEscalation();
                 break;
@@ -69,16 +52,6 @@ export class BillingUsageProcessor extends BaseWorkerService<IBillingJobData> {
         }
 
         return { success: true };
-    }
-
-    private async handleMonthlyReset(): Promise<void> {
-        this.logger.log('Running monthly usage reset job');
-        await this.monthlyUsageResetService.runMonthlyReset();
-    }
-
-    private async handleDailyUsageSnapshot(): Promise<void> {
-        this.logger.log('Running daily usage snapshot job');
-        await this.dailyUsageCalculator.runDailySnapshot();
     }
 
     private async handlePaymentStatusEscalation(): Promise<void> {

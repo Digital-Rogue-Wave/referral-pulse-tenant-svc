@@ -102,9 +102,9 @@ Then("the Campaign Manager's internal JWT carries exactly these permissions", fu
     );
 });
 
-Then('Keto, asked live, allows the Campaign Manager payouts:write and payouts:confirm', async function () {
+Then('Keto, asked live, allows the Campaign Manager payouts:write, payouts:cancel and participants:ban', async function () {
     const { tenantId, userId } = theManager();
-    const money: Permission[] = ['payouts:write', 'payouts:confirm'];
+    const money: Permission[] = ['payouts:write', 'payouts:cancel', 'participants:ban'];
     // The exchange asked Keto for every relation while it built the JWT; only the checks after it count here.
     const before = ketoChecksFor(`user:${userId}`).length;
     for (const permission of money) {

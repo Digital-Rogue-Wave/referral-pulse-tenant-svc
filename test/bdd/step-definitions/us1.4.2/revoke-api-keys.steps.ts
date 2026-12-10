@@ -12,6 +12,7 @@ import { ulid } from 'ulid';
 import { RedisService } from '../../../../src/common/redis/redis.service';
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 import { createdKeys, idOf, rawKeyOf, theOwner } from '../us1.4.1/create-api-keys.steps';
@@ -40,12 +41,15 @@ function exchangeKey(world: BddWorldInterface): Promise<Response> {
 }
 
 function revoke(world: BddWorldInterface, reason: string): Promise<Response> {
-    return world
-        .agent()
-        .delete(`${API_KEYS}/${idOf(theKey())}`)
-        .query({ reason })
-        .set('Authorization', `Bearer ${theOwner().token}`)
-        .set('Idempotency-Key', `us142-${ulid()}`);
+    return withPassword(theOwner().token, (password) =>
+        world
+            .agent()
+            .delete(`${API_KEYS}/${idOf(theKey())}`)
+            .query({ reason })
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us142-${ulid()}`)
+            .send({ password })
+    );
 }
 
 // ─── When ────────────────────────────────────────────────────────────────────
@@ -65,15 +69,20 @@ When('the Owner tries to revoke it again, rotate it and relabel it', async funct
     const { token } = theOwner();
     const id = idOf(theKey());
     const again = await revoke(this, 'again');
-    const rotate = await this.agent()
-        .post(`${API_KEYS}/${id}/rotate`)
-        .set('Authorization', `Bearer ${token}`)
-        .set('Idempotency-Key', `us142-${ulid()}`);
-    const relabel = await this.agent()
-        .put(`${API_KEYS}/${id}`)
-        .set('Authorization', `Bearer ${token}`)
-        .set('Idempotency-Key', `us142-${ulid()}`)
-        .send({ label: 'Back again' });
+    const rotate = await withPassword(token, (password) =>
+        this.agent()
+            .post(`${API_KEYS}/${id}/rotate`)
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `us142-${ulid()}`)
+            .send({ password })
+    );
+    const relabel = await withPassword(token, (password) =>
+        this.agent()
+            .put(`${API_KEYS}/${id}`)
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `us142-${ulid()}`)
+            .send({ label: 'Back again', password })
+    );
     attempts = [
         { action: 'revoke', status: again.status },
         { action: 'rotate', status: rotate.status },

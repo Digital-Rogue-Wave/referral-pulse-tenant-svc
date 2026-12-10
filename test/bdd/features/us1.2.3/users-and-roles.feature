@@ -2,7 +2,7 @@
 Feature: The Owner invites, lists and removes users; any JWT reads /users/me (US1.2.3)
   As an Owner
   I can invite a user by email with a role (POST /v1/users/invite), list users, read my own identity
-  (GET /v1/users/me) and remove a user (DELETE /v1/users/{id}, sessions revoked)
+  (GET /v1/users/me) and remove a user (DELETE /v1/users/{id}: v5.3 disables, sessions revoked, the row kept)
 
   Requests go through the real controllers, guards, services and database; Keto and Kratos are stood in for (nock).
   The invitee joins with the token the invitation email carries.
@@ -39,7 +39,7 @@ Feature: The Owner invites, lists and removes users; any JWT reads /users/me (US
     When the Owner removes the new user
     Then the response status should be 204
     And the new user's Ory sessions were revoked
-    And user.removed is queued for the new user
+    And user.disabled is queued for the new user
     And the new user's next token exchange carries no tenant and no perms
 
 @us-1.2.3
@@ -50,4 +50,4 @@ Feature: The Owner invites, lists and removes users; any JWT reads /users/me (US
     When the Owner removes the new user
     Then the response status should be 204
     And the audit log holds "user.invited" by the Owner
-    And the audit log holds "user.removed" of the new user by the Owner
+    And the audit log holds "user.disabled" of the new user by the Owner

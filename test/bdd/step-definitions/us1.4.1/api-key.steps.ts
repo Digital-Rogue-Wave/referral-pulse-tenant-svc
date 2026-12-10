@@ -7,6 +7,7 @@
 
 import { When, Then } from '@cucumber/cucumber';
 import assert from 'assert';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 
@@ -24,11 +25,13 @@ Then('the response should be the same API key as the first attempt', function (t
 });
 
 When('I create an API key with Idempotency-Key {string}', async function (this: BddWorldInterface, key: string) {
-    this.response = await this.agent()
-        .post(API_KEYS)
-        .set('Authorization', `Bearer ${this.currentToken}`)
-        .set('Idempotency-Key', key)
-        .send({ label: 'Retried key', key_type: 'secret' });
+    this.response = await withPassword(this.currentToken, (password) =>
+        this.agent()
+            .post(API_KEYS)
+            .set('Authorization', `Bearer ${this.currentToken}`)
+            .set('Idempotency-Key', key)
+            .send({ label: 'Retried key', key_type: 'secret', password })
+    );
     const body = this.response.body as { id?: string };
     this.lastApiKeyId ??= body.id ?? null;
 });

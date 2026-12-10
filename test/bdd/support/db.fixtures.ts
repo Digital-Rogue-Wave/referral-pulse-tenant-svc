@@ -62,6 +62,7 @@ export async function createSuspendedTenant(id: string): Promise<void> {
             name: `BDD Suspended Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'suspended',
             paymentStatus: 'active'
         }
@@ -70,7 +71,7 @@ export async function createSuspendedTenant(id: string): Promise<void> {
     await fixturesPrisma.billing.upsert({
         where: { tenantId: id },
         update: {},
-        create: { tenantId: id, plan: 'Free', status: 'none' }
+        create: { tenantId: id, plan: 'trial', status: 'none' }
     });
 }
 
@@ -90,6 +91,7 @@ export async function createLockedTenant(id: string): Promise<void> {
             name: `BDD Locked Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'locked',
             paymentStatus: 'active',
             lockedAt: now,
@@ -100,7 +102,7 @@ export async function createLockedTenant(id: string): Promise<void> {
     await fixturesPrisma.billing.upsert({
         where: { tenantId: id },
         update: {},
-        create: { tenantId: id, plan: 'Free', status: 'none' }
+        create: { tenantId: id, plan: 'trial', status: 'none' }
     });
 }
 
@@ -113,6 +115,7 @@ export async function createActiveTenant(id: string): Promise<void> {
             name: `BDD Active Tenant (${id})`,
             slug: id,
             billingCountry: 'DE',
+            trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
             status: 'active',
             paymentStatus: 'active'
         }
@@ -121,7 +124,7 @@ export async function createActiveTenant(id: string): Promise<void> {
     await fixturesPrisma.billing.upsert({
         where: { tenantId: id },
         update: {},
-        create: { tenantId: id, plan: 'Free', status: 'none' }
+        create: { tenantId: id, plan: 'trial', status: 'none' }
     });
 }
 
@@ -130,14 +133,14 @@ export async function setActiveSubscription(tenantId: string): Promise<void> {
     await fixturesPrisma.billing.upsert({
         where: { tenantId },
         update: {
-            plan: 'Starter',
+            plan: 'grow',
             status: 'active',
             stripeCustomerId: 'cus_bdd_active',
             stripeSubscriptionId: 'sub_bdd_active'
         },
         create: {
             tenantId,
-            plan: 'Starter',
+            plan: 'grow',
             status: 'active',
             stripeCustomerId: 'cus_bdd_active',
             stripeSubscriptionId: 'sub_bdd_active'
@@ -225,8 +228,6 @@ export interface TenantStateSnapshot {
     apiKeyIds: string[];
     invitationIds: string[];
     billingEventIds: string[];
-    tenantUsageIds: string[];
-    usageCounterKeys: Array<{ tenantId: string; metric: string; period: string }>;
     stripeEventIds: string[];
     auditLogIds: string[];
     eventOutboxIds: string[];
@@ -236,39 +237,22 @@ export interface TenantStateSnapshot {
 
 /** Capture the shared tenant's baseline so a scenario can restore it exactly afterwards. */
 export async function captureTenantState(tenantId: string, apiKeyCreator: string): Promise<TenantStateSnapshot> {
-    const [
-        billing,
-        tenantSetting,
-        apiKeys,
-        invitations,
-        billingEvents,
-        tenantUsages,
-        usageCounters,
-        stripeEvents,
-        auditRows,
-        eventOutbox,
-        sideEffectOutbox,
-        idempotencyKeys
-    ] = await Promise.all([
-        fixturesPrisma.billing.findUnique({ where: { tenantId } }),
-        fixturesPrisma.tenantSetting.findUnique({ where: { tenantId } }),
-        fixturesPrisma.apiKey.findMany({ where: { tenantId, createdBy: apiKeyCreator }, select: { id: true } }),
-        fixturesPrisma.invitation.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.billingEvent.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.tenantUsage.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.usageCounter.findMany({
-            where: { tenantId },
-            select: { tenantId: true, metric: true, period: true }
-        }),
-        fixturesPrisma.stripeEvent.findMany({ where: { id: { startsWith: 'evt_bdd_' } }, select: { id: true } }),
-        fixturesPrisma.auditLog.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.eventOutbox.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.sideEffectOutbox.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.idempotencyKey.findMany({
-            where: { tenantId, idempotencyKey: { startsWith: 'bdd-' } },
-            select: { tenantId: true, idempotencyKey: true }
-        })
-    ]);
+    const [billing, tenantSetting, apiKeys, invitations, billingEvents, stripeEvents, auditRows, eventOutbox, sideEffectOutbox, idempotencyKeys] =
+        await Promise.all([
+            fixturesPrisma.billing.findUnique({ where: { tenantId } }),
+            fixturesPrisma.tenantSetting.findUnique({ where: { tenantId } }),
+            fixturesPrisma.apiKey.findMany({ where: { tenantId, createdBy: apiKeyCreator }, select: { id: true } }),
+            fixturesPrisma.invitation.findMany({ where: { tenantId }, select: { id: true } }),
+            fixturesPrisma.billingEvent.findMany({ where: { tenantId }, select: { id: true } }),
+            fixturesPrisma.stripeEvent.findMany({ where: { id: { startsWith: 'evt_bdd_' } }, select: { id: true } }),
+            fixturesPrisma.auditLog.findMany({ where: { tenantId }, select: { id: true } }),
+            fixturesPrisma.eventOutbox.findMany({ where: { tenantId }, select: { id: true } }),
+            fixturesPrisma.sideEffectOutbox.findMany({ where: { tenantId }, select: { id: true } }),
+            fixturesPrisma.idempotencyKey.findMany({
+                where: { tenantId, idempotencyKey: { startsWith: 'bdd-' } },
+                select: { tenantId: true, idempotencyKey: true }
+            })
+        ]);
 
     return {
         billing,
@@ -276,8 +260,6 @@ export async function captureTenantState(tenantId: string, apiKeyCreator: string
         apiKeyIds: apiKeys.map((row) => row.id),
         invitationIds: invitations.map((row) => row.id),
         billingEventIds: billingEvents.map((row) => row.id),
-        tenantUsageIds: tenantUsages.map((row) => row.id),
-        usageCounterKeys: usageCounters,
         stripeEventIds: stripeEvents.map((row) => row.id),
         auditLogIds: auditRows.map((row) => row.id),
         eventOutboxIds: eventOutbox.map((row) => row.id),
@@ -362,26 +344,10 @@ async function restoreTenantSetting(tenantId: string, setting: TenantSetting | n
 
 /** Remove rows created by a scenario and restore mutable singleton rows to their captured values. */
 export async function restoreTenantState(tenantId: string, snapshot: TenantStateSnapshot, apiKeyCreator: string): Promise<void> {
-    const [
-        apiKeys,
-        invitations,
-        billingEvents,
-        tenantUsages,
-        usageCounters,
-        stripeEvents,
-        auditRows,
-        eventOutbox,
-        sideEffectOutbox,
-        idempotencyKeys
-    ] = await Promise.all([
+    const [apiKeys, invitations, billingEvents, stripeEvents, auditRows, eventOutbox, sideEffectOutbox, idempotencyKeys] = await Promise.all([
         fixturesPrisma.apiKey.findMany({ where: { tenantId, createdBy: apiKeyCreator }, select: { id: true } }),
         fixturesPrisma.invitation.findMany({ where: { tenantId }, select: { id: true } }),
         fixturesPrisma.billingEvent.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.tenantUsage.findMany({ where: { tenantId }, select: { id: true } }),
-        fixturesPrisma.usageCounter.findMany({
-            where: { tenantId },
-            select: { tenantId: true, metric: true, period: true }
-        }),
         fixturesPrisma.stripeEvent.findMany({ where: { id: { startsWith: 'evt_bdd_' } }, select: { id: true } }),
         fixturesPrisma.auditLog.findMany({ where: { tenantId }, select: { id: true } }),
         fixturesPrisma.eventOutbox.findMany({ where: { tenantId }, select: { id: true } }),
@@ -408,10 +374,6 @@ export async function restoreTenantState(tenantId: string, snapshot: TenantState
         billingEvents.map((row) => row.id),
         snapshot.billingEventIds
     );
-    const addedTenantUsageIds = added(
-        tenantUsages.map((row) => row.id),
-        snapshot.tenantUsageIds
-    );
     const addedStripeEventIds = added(
         stripeEvents.map((row) => row.id),
         snapshot.stripeEventIds
@@ -429,9 +391,6 @@ export async function restoreTenantState(tenantId: string, snapshot: TenantState
         snapshot.sideEffectOutboxIds
     );
 
-    const usageCounterKey = (row: { tenantId: string; metric: string; period: string }): string => `${row.tenantId}\0${row.metric}\0${row.period}`;
-    const baselineUsageCounters = new Set(snapshot.usageCounterKeys.map(usageCounterKey));
-    const addedUsageCounters = usageCounters.filter((row) => !baselineUsageCounters.has(usageCounterKey(row)));
     const idempotencyKey = (row: { tenantId: string; idempotencyKey: string }): string => `${row.tenantId}\0${row.idempotencyKey}`;
     const baselineIdempotencyKeys = new Set(snapshot.idempotencyKeys.map(idempotencyKey));
     const addedIdempotencyKeys = idempotencyKeys.filter((row) => !baselineIdempotencyKeys.has(idempotencyKey(row)));
@@ -439,18 +398,6 @@ export async function restoreTenantState(tenantId: string, snapshot: TenantState
     if (addedApiKeyIds.length) await fixturesPrisma.apiKey.deleteMany({ where: { id: { in: addedApiKeyIds } } });
     if (addedInvitationIds.length) await fixturesPrisma.invitation.deleteMany({ where: { id: { in: addedInvitationIds } } });
     if (addedBillingEventIds.length) await fixturesPrisma.billingEvent.deleteMany({ where: { id: { in: addedBillingEventIds } } });
-    if (addedTenantUsageIds.length) await fixturesPrisma.tenantUsage.deleteMany({ where: { id: { in: addedTenantUsageIds } } });
-    if (addedUsageCounters.length) {
-        await fixturesPrisma.usageCounter.deleteMany({
-            where: {
-                OR: addedUsageCounters.map((row) => ({
-                    tenantId: row.tenantId,
-                    metric: row.metric,
-                    period: row.period
-                }))
-            }
-        });
-    }
     if (addedIdempotencyKeys.length) {
         await fixturesPrisma.idempotencyKey.deleteMany({
             where: {
@@ -482,8 +429,6 @@ export async function cleanupTenant(id: string): Promise<void> {
     await clearIdempotencyKeys(id);
     await purgeAuditRows([id]);
     await fixturesPrisma.billingEvent.deleteMany({ where: { tenantId: id } });
-    await fixturesPrisma.tenantUsage.deleteMany({ where: { tenantId: id } });
-    await fixturesPrisma.usageCounter.deleteMany({ where: { tenantId: id } });
     await fixturesPrisma.billing.deleteMany({ where: { tenantId: id } });
     await fixturesPrisma.tenantSetting.deleteMany({ where: { tenantId: id } });
     await fixturesPrisma.invitation.deleteMany({ where: { tenantId: id } });

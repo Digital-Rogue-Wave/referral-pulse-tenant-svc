@@ -11,8 +11,6 @@ import { RedisKeyBuilder } from '@common/redis/redis-key.builder';
 import { cursorPage, CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 
 import { CreatePlanDto, UpdatePlanDto, PlanDto, planResponseMapper } from '@domains/billing';
-import { assertValidPlanLimits } from './plan-limits.type';
-import type { PlanLimits } from './plan-limits.type';
 
 @Injectable()
 export class PlanService {
@@ -31,15 +29,6 @@ export class PlanService {
         return this.keyBuilder.buildGlobalKey('billing-plans', 'public');
     }
 
-    private validateLimitsOrThrow(limits: PlanLimits | null | undefined): void {
-        try {
-            assertValidPlanLimits(limits ?? null);
-        } catch (error) {
-            const message = (error as Error).message || 'Invalid plan limits';
-            throw new BadRequestException(message);
-        }
-    }
-
     public async invalidateCaches(): Promise<void> {
         const publicKey = this.buildPublicPlansCacheKey();
         try {
@@ -54,15 +43,12 @@ export class PlanService {
             throw new BadRequestException('manualInvoicing plans must be associated with a tenantId');
         }
 
-        this.validateLimitsOrThrow(dto.limits ?? null);
-
         const plan = await this.prisma.plan.create({
             data: {
                 name: dto.name,
                 stripePriceId: dto.stripePriceId ?? null,
                 stripeProductId: dto.stripeProductId ?? null,
                 interval: dto.interval ?? null,
-                limits: (dto.limits as Prisma.InputJsonValue) ?? Prisma.JsonNull,
                 tenantId: dto.tenantId ?? null,
                 isActive: dto.isActive ?? true,
                 manualInvoicing: dto.manualInvoicing ?? false,
@@ -117,11 +103,6 @@ export class PlanService {
 
         if (dto.interval !== undefined) {
             updateData.interval = dto.interval ?? null;
-        }
-
-        if (dto.limits !== undefined) {
-            this.validateLimitsOrThrow(dto.limits ?? null);
-            updateData.limits = (dto.limits as Prisma.InputJsonValue) ?? Prisma.JsonNull;
         }
 
         if (dto.tenantId !== undefined) {

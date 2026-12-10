@@ -32,10 +32,8 @@ export const RECONCILE_TENANT_DELAY_MS = 2 * 60 * 1000;
 /** Capabilities another service (client-credentials token) can be granted on tenant-service's internal API. */
 export enum ServiceCapability {
     TENANT_STATUS_READ = 'tenant_status.read',
-    TENANT_ENTITLEMENTS_READ = 'tenant_entitlements.read',
     TENANT_CONTACTS_READ = 'tenant_contacts.read',
     TENANT_SUSPEND = 'tenant.suspend',
-    USAGE_WRITE = 'usage.write',
     DSR_ERASE = 'dsr.erase',
     /** Event Ingestion reading a provider connection and its secret to verify a callback (Architecture §2.1/§2.4). */
     PROVIDER_CONNECTION_READ = 'provider_connection.read',
@@ -98,14 +96,12 @@ function grantTuple(tenantId: string, role: RoleEnum, permission: Permission): K
 }
 
 /**
- * Narrow service relations written for every tenant (API Contract §2, E1 decision D18): v5.1 §4 grants
- * `payouts:confirm` to `service:payout-worker` ("confirm disburses (also granted to service:payout-worker)").
- * R-AI-02: the AI's autonomous incentive path runs as `service:ai-optimizer` holding only `variants:write`; campaign-svc
+ * Narrow service relations written for every tenant (API Contract §2, E1 decision D18). v5.3 (#114) removed the
+ * `service:payout-worker` grant with `payouts:confirm`. R-AI-02: the AI's autonomous incentive path runs as `service:ai-optimizer` holding only `variants:write`; campaign-svc
  * holds every such write to the campaign's optimisation bounds (R-AI-04).
  * Per tenant, never a wildcard object, so a worker acting for one tenant cannot touch another.
  */
 export const SERVICE_GRANTS: Readonly<Record<string, readonly Permission[]>> = {
-    'payout-worker': ['payouts:confirm'],
     'ai-optimizer': ['variants:write']
 };
 

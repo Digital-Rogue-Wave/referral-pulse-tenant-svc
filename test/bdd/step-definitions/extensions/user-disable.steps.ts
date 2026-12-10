@@ -37,6 +37,13 @@ When('I {string} that member', async function (this: BddWorldInterface, action: 
         .set('Idempotency-Key', `bdd-${action}-${memberId}-${ulid()}`);
 });
 
+When('I remove that member', async function (this: BddWorldInterface) {
+    this.response = await this.agent()
+        .delete(`/api/v1/users/${memberId}`)
+        .set('Authorization', `Bearer ${this.currentToken}`)
+        .set('Idempotency-Key', `bdd-delete-${memberId}-${ulid()}`);
+});
+
 When('I {string} the Owner', async function (this: BddWorldInterface, action: string) {
     this.response = await this.agent()
         .post(`/api/v1/users/${theCompany().ownerUserId}/${action}`)

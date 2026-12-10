@@ -13,11 +13,10 @@ import { StripeService } from './stripe.service';
 
 const PLAN = {
     id: 'p1',
-    name: 'Growth',
-    stripePriceId: 'price_growth',
-    stripeProductId: 'prod_growth',
+    name: 'grow',
+    stripePriceId: 'price_grow',
+    stripeProductId: 'prod_grow',
     interval: 'month',
-    limits: { seats: 15 },
     tenantId: null,
     isActive: true,
     manualInvoicing: false,
@@ -48,13 +47,12 @@ describe('Plan catalog', () => {
     });
 
     describe('PlanService', () => {
-        it('creates a plan with validated limits and drops the public cache', async () => {
-            await expect(plans.create({ name: 'Scale', limits: { seats: 50 } } as never)).resolves.toMatchObject({ name: 'Scale' });
+        it('creates a plan and drops the public cache', async () => {
+            await expect(plans.create({ name: 'scale' } as never)).resolves.toMatchObject({ name: 'scale' });
             expect(redis.del).toHaveBeenCalledWith('billing-plans:public', false);
         });
 
-        it('refuses negative limits and a manual-invoicing plan without a tenant', async () => {
-            await expect(plans.create({ name: 'Bad', limits: { seats: -1 } } as never)).rejects.toBeInstanceOf(BadRequestException);
+        it('refuses a manual-invoicing plan without a tenant', async () => {
             await expect(plans.create({ name: 'Manual', manualInvoicing: true } as never)).rejects.toBeInstanceOf(BadRequestException);
             await expect(plans.update('p1', { manualInvoicing: true } as never)).rejects.toBeInstanceOf(BadRequestException);
         });
@@ -65,7 +63,6 @@ describe('Plan catalog', () => {
                 stripePriceId: 'price_x',
                 stripeProductId: 'prod_x',
                 interval: 'year',
-                limits: { seats: 20 },
                 tenantId: 't1',
                 isActive: true,
                 manualInvoicing: true,
@@ -108,7 +105,7 @@ describe('Plan catalog', () => {
         const price = (
             id: string,
             metadata: Record<string, string>,
-            product: object | string | null = { id: 'prod_1', name: 'Growth', metadata: {} }
+            product: object | string | null = { id: 'prod_1', name: 'Grow', metadata: {} }
         ) => ({ id, active: true, type: 'recurring', recurring: { interval: 'month' }, metadata, product }) as never;
 
         beforeEach(() => {
@@ -116,39 +113,42 @@ describe('Plan catalog', () => {
             sync = new PlanStripeSyncService(prisma as never, mock<AppLoggerService>(), stripe, plans);
         });
 
-        it('upserts a plan per Stripe price that declares limits, and deactivates plans gone from Stripe', async () => {
+        it('upserts a plan per catalogue price, skips other prices, and deactivates plans gone from Stripe (v5.3 R-ACT-10)', async () => {
             prisma.plan.findFirst!.mockResolvedValueOnce(null).mockResolvedValueOnce(PLAN);
             prisma.plan.findMany!.mockResolvedValue([PLAN, { ...PLAN, id: 'p-old', stripePriceId: 'price_old' }]);
             stripe.listActiveRecurringPricesWithProducts.mockResolvedValue([
-                price('price_new', { seats: '5', campaigns: 'lots' }),
-                price('price_growth', { seats: '15' }, 'prod_ref'),
-                price('price_nolimits', {})
+                price('price_new', {}),
+                price('price_grow', {}, { id: 'prod_grow', name: 'Grow', metadata: {} }),
+                price('price_addon', {}, { id: 'prod_a', name: 'Seats add-on', metadata: {} })
             ]);
 
             await sync.syncFromStripe();
 
-            expect(prisma.plan.create!.mock.calls[0]![0].data).toMatchObject({ name: 'Growth', stripePriceId: 'price_new', limits: { seats: 5 } });
+            expect(prisma.plan.create).toHaveBeenCalledTimes(1);
+            expect(prisma.plan.create!.mock.calls[0]![0].data).toMatchObject({ name: 'grow', stripePriceId: 'price_new' });
+            expect(prisma.plan.create!.mock.calls[0]![0].data).not.toHaveProperty('limits');
             expect(prisma.plan.update).toHaveBeenCalledWith(
-                expect.objectContaining({ where: { id: 'p1' }, data: expect.objectContaining({ name: 'Stripe price price_growth' }) })
+                expect.objectContaining({ where: { id: 'p1' }, data: expect.objectContaining({ name: 'grow' }) })
             );
             expect(prisma.plan.update).toHaveBeenCalledWith({ where: { id: 'p-old' }, data: { isActive: false } });
         });
 
         it('stores the canonical plan name whatever the Stripe casing, so tenants on that plan keep it', async () => {
             prisma.plan.findFirst!.mockResolvedValueOnce(PLAN).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-            stripe.planForPriceId.mockImplementation((id) => (id === 'price_cfg' ? BillingPlanEnum.STARTER : null));
+            stripe.planForPriceId.mockImplementation((id) => (id === 'price_cfg' ? BillingPlanEnum.SCALE : null));
             stripe.listActiveRecurringPricesWithProducts.mockResolvedValue([
-                price('price_upper', { seats: '15' }, { id: 'prod_g', name: 'GROWTH', metadata: {} }),
-                price('price_cfg', { seats: '3' }, { id: 'prod_s', name: 'Anything', metadata: {} }),
-                price('price_custom', { seats: '9' }, { id: 'prod_c', name: 'Acme custom', metadata: {} })
+                price('price_upper', {}, { id: 'prod_g', name: 'GROW', metadata: {} }),
+                price('price_cfg', {}, { id: 'prod_s', name: 'Anything', metadata: {} }),
+                price('price_trial', {}, { id: 'prod_t', name: 'Trial', metadata: {} })
             ]);
 
             await sync.syncFromStripe();
 
             expect(prisma.plan.update).toHaveBeenCalledWith(
-                expect.objectContaining({ where: { id: 'p1' }, data: expect.objectContaining({ name: 'Growth' }) })
+                expect.objectContaining({ where: { id: 'p1' }, data: expect.objectContaining({ name: 'grow' }) })
             );
-            expect(prisma.plan.create!.mock.calls.map(([arg]) => arg.data.name)).toEqual(['Starter', 'Acme custom']);
+            // The trial is not sold, so a Stripe product named after it is not a plan.
+            expect(prisma.plan.create!.mock.calls.map(([arg]) => arg.data.name)).toEqual(['scale']);
         });
 
         it('skips inactive or one-time prices and deleted products', async () => {

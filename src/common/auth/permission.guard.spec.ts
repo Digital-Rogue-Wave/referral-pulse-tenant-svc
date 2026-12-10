@@ -11,7 +11,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { AuthorizationService } from './authz/authorization.service';
 import { ServiceCapability } from './authz/keto-tuples';
 import { PermissionGuard } from './permission.guard';
-import { DASHBOARD_ONLY_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
+import { DASHBOARD_ONLY_KEY, LIVE_CHECK_KEY, PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from './require-permission.decorator';
 
 type RouteMetadata = Partial<Record<string, unknown>>;
 
@@ -70,31 +70,31 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
         });
     });
 
-    describe('given a break-glass principal (E1 D17)', () => {
-        const breakGlass: IAuthenticatedUser = {
+    describe('given a Super Admin principal (v5.3 API §3.17)', () => {
+        const superAdmin: IAuthenticatedUser = {
             userId: '',
             tenantId: 'tenant-1',
             identityId: 'id-1',
-            source: 'break_glass',
-            perms: ['tenant:read', 'rewards:read']
+            source: 'super_admin',
+            perms: ['rewards:read', 'api_keys:manage']
         };
 
-        it('then a read in its snapshot is allowed', async () => {
-            expect(await run(breakGlass, { [PERMISSIONS_KEY]: ['rewards:read'] })).toBe(true);
+        it('then a permission in its token is allowed', async () => {
+            expect(await run(superAdmin, { [PERMISSIONS_KEY]: ['rewards:read'] })).toBe(true);
         });
 
-        it('then anything outside the snapshot is refused', async () => {
-            expectDenied(await run(breakGlass, { [PERMISSIONS_KEY]: ['tenant:settings'] }));
-        });
-
-        it('then a live-checked permission is refused even if the snapshot carried it, without asking Keto', async () => {
-            expectDenied(await run({ ...breakGlass, perms: ['api_keys:manage'] }, { [PERMISSIONS_KEY]: ['api_keys:manage'] }));
+        it('then a live-checked permission is allowed from its token, without asking tenant Keto tuples', async () => {
+            expect(await run(superAdmin, { [PERMISSIONS_KEY]: ['api_keys:manage'] })).toBe(true);
             expect(authorization.userHas).not.toHaveBeenCalled();
         });
 
-        it('then a platform-admin route is refused: break-glass is tenant access, not platform power', async () => {
+        it('then anything its token does not carry is refused', async () => {
+            expectDenied(await run(superAdmin, { [PERMISSIONS_KEY]: ['tenant:settings'] }));
+        });
+
+        it('then a platform-admin route is refused: a tenant token is not a platform token', async () => {
             authorization.isPlatformAdmin.mockResolvedValue(true);
-            expectDenied(await run(breakGlass, { [PLATFORM_ADMIN_KEY]: true }));
+            expectDenied(await run(superAdmin, { [PLATFORM_ADMIN_KEY]: true }));
         });
     });
 
@@ -108,28 +108,28 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
     describe('given a service (client-credentials) principal', () => {
         it('then a route granting its capability admits it once Keto confirms the grant', async () => {
             authorization.serviceHas.mockResolvedValue(true);
-            expect(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] })).toBe(true);
-            expect(authorization.serviceHas).toHaveBeenCalledWith('workflow-svc', ServiceCapability.USAGE_WRITE);
+            expect(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] })).toBe(true);
+            expect(authorization.serviceHas).toHaveBeenCalledWith('workflow-svc', ServiceCapability.DSR_ERASE);
         });
 
-        /** API §2: "payouts:tenant_acme#confirm@service:payout-worker" — a narrow relation on the tenant it acts for (E1 D18). */
+        /** API §2: "variants:tenant_acme#write@service:ai-optimizer" — a narrow relation on the tenant it acts for (E1 D18). */
         it("then a route's own permission admits it when Keto holds that relation for the service on its tenant", async () => {
-            const worker: IAuthenticatedUser = { ...service, tenantId: 'tenant-1', clientId: 'payout-worker' };
+            const worker: IAuthenticatedUser = { ...service, tenantId: 'tenant-1', clientId: 'ai-optimizer' };
             authorization.serviceHasPermission.mockResolvedValue(true);
-            expect(await run(worker, { [PERMISSIONS_KEY]: ['payouts:confirm'] })).toBe(true);
-            expect(authorization.serviceHasPermission).toHaveBeenCalledWith('payout-worker', 'tenant-1', 'payouts:confirm');
+            expect(await run(worker, { [PERMISSIONS_KEY]: ['variants:write'] })).toBe(true);
+            expect(authorization.serviceHasPermission).toHaveBeenCalledWith('ai-optimizer', 'tenant-1', 'variants:write');
             authorization.serviceHasPermission.mockResolvedValue(false);
-            expectDenied(await run(worker, { [PERMISSIONS_KEY]: ['payouts:confirm'] }));
+            expectDenied(await run(worker, { [PERMISSIONS_KEY]: ['variants:write'] }));
         });
 
         it('then a service that names no tenant cannot use a tenant relation', async () => {
             authorization.serviceHasPermission.mockResolvedValue(true);
-            expectDenied(await run(service, { [PERMISSIONS_KEY]: ['payouts:confirm'] }));
+            expectDenied(await run(service, { [PERMISSIONS_KEY]: ['variants:write'] }));
         });
 
         it('then it is refused when Keto has no grant for its client', async () => {
             authorization.serviceHas.mockResolvedValue(false);
-            expectDenied(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] }));
+            expectDenied(await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] }));
         });
 
         it('then it is refused on any route that does not list service capabilities', async () => {
@@ -166,7 +166,7 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
         });
 
         it('then a route that lists only service capabilities is refused — it is service-to-service', async () => {
-            expectDenied(await run(human(['tenant:settings']), { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] }));
+            expectDenied(await run(human(['tenant:settings']), { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] }));
         });
 
         it('then a principal without a tenant cannot pass a tenant-scoped permission', async () => {
@@ -175,6 +175,16 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('then an authenticated route with no permission metadata is allowed (e.g. /users/me)', async () => {
             expect(await run(human(), {})).toBe(true);
+        });
+
+        it('then a @LiveCheck route re-checks even a coarse permission against Keto (v5.3 API §3.17 audit log)', async () => {
+            authorization.userHas.mockResolvedValue(false);
+            expectDenied(await run(human(['tenant:read']), { [PERMISSIONS_KEY]: ['tenant:read'], [LIVE_CHECK_KEY]: true }));
+            expect(authorization.userHas).toHaveBeenCalledWith('user-1', 'tenant-1', 'tenant:read');
+
+            authorization.userHas.mockResolvedValue(true);
+            expect(await run(human(['tenant:read']), { [PERMISSIONS_KEY]: ['tenant:read'], [LIVE_CHECK_KEY]: true })).toBe(true);
+            expect(request.liveChecked).toBe(true);
         });
     });
 
@@ -190,7 +200,7 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
 
         it('a service authorized by Keto marks it', async () => {
             authorization.serviceHas.mockResolvedValue(true);
-            await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.USAGE_WRITE] });
+            await run(service, { [SERVICE_CAPABILITIES_KEY]: [ServiceCapability.DSR_ERASE] });
             expect(request.liveChecked).toBe(true);
         });
     });
@@ -203,8 +213,8 @@ describe('PermissionGuard — deny-by-default authorization (API Contract §2)',
             expect(await run(human(['tenant:read']), route)).toBe(true);
         });
 
-        it("then a Super Admin's break-glass window passes with its read-only snapshot", async () => {
-            expect(await run({ userId: '', tenantId: 'tenant-1', source: 'break_glass', perms: ['tenant:read'] }, route)).toBe(true);
+        it('then a Super Admin in the platform console passes', async () => {
+            expect(await run({ userId: '', tenantId: 'tenant-1', source: 'super_admin', perms: ['tenant:read'] }, route)).toBe(true);
         });
 
         it('then a service token is refused even when Keto grants it the permission', async () => {

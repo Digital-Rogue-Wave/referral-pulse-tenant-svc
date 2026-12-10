@@ -1,4 +1,5 @@
 import { BaseDomainEvent } from '@domains/common/events';
+import type { PlanState, PlanStateChangeReason, SignupSource } from '../tenant.types';
 
 // ============================================================
 // Tenant Domain Events
@@ -12,15 +13,17 @@ export class TenantCreatedEvent extends BaseDomainEvent {
         public readonly tenantId: string,
         public readonly name: string,
         public readonly slug: string,
-        /** Null when a platform admin creates the tenant: the Owner joins later by invitation. */
-        public readonly ownerId: string | null,
+        /** The Owner's `users.id`; on a platform create that is the invited Owner, who keeps the id on accepting. */
+        public readonly ownerUserId: string,
         public readonly trialStartedAt: Date,
         public readonly trialEndsAt: Date,
         public readonly userId?: string,
         /** Residency and raw-data retention (API §8.3) — services holding event data apply them. */
         public readonly residency?: { dataRegion: string; retentionMonths: number },
         /** v5.2 Event Model §5.11: the plan and billing country on the tenant row. */
-        public readonly account?: { plan: string; billingCountry: string }
+        public readonly account?: { plan: string; billingCountry: string | null },
+        /** v5.3 Event Model §5.11: how the tenant was created and the website given then. */
+        public readonly signup?: { source: SignupSource; websiteUrl: string | null }
     ) {
         super();
     }
@@ -42,7 +45,8 @@ export class TenantUpdatedEvent extends BaseDomainEvent {
 /**
  * v5.2 Event Model §5.11 `tenant.settings_updated`: the Owner changed settings through PATCH /v1/tenant/settings.
  * Carries the changed fields and a snapshot of the billing country and retention window, which retention jobs and
- * the services that word notices or apply tax rules read. Legal address and VAT id are named, never published.
+ * the services that word notices or apply tax rules read, plus (v5.3) the website URL, the widget brand Ingestion
+ * serves and the payout schedule the batch worker reads. Legal address and VAT id are named, never published.
  */
 export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
     readonly eventType = 'tenant.settings_updated' as const;
@@ -51,8 +55,38 @@ export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
         public readonly aggregateId: string,
         public readonly tenantId: string,
         public readonly changes: Record<string, { from: unknown; to: unknown }>,
-        public readonly snapshot: { billingCountry: string; retentionMonths: number },
+        public readonly snapshot: {
+            billingCountry: string | null;
+            retentionMonths: number;
+            websiteUrl: string | null;
+            brand: { logoUrl?: string; primaryColor?: string; font?: string } | null;
+            payoutSchedule: string;
+        },
         public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
+/**
+ * v5.3 Event Model `tenant.plan_state_changed` (Product Spec R-ACT-09/10): the plan or its state moved — the trial
+ * locked, a card lifted the lock, the referral ARR reached or left the cap, or the plan changed. Ingestion's edge copy,
+ * referral-service, campaign-service and notifications act on it.
+ */
+export class TenantPlanStateChangedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.plan_state_changed' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly plan: string,
+        public readonly planState: PlanState,
+        public readonly previousState: PlanState,
+        public readonly reason: PlanStateChangeReason,
+        /** Minor units of `currency`; null on an uncapped plan. */
+        public readonly cap: { referralArr: number | null; currency: string },
+        public readonly referralArr12m: number | null,
+        public readonly changedAt: Date
     ) {
         super();
     }
@@ -185,47 +219,6 @@ export class TenantDomainVerifiedEvent extends BaseDomainEvent {
     }
 }
 
-/**
- * The Owner opened a KYB session (`POST /v1/verification`). In-process only, for the audit trail: v5.2 publishes the
- * verification only as `tenant.verified`, when the status changes.
- */
-export class TenantVerificationRequestedEvent extends BaseDomainEvent {
-    readonly eventType = 'tenant.verification_requested' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly tenantName: string,
-        public readonly userId?: string,
-        public readonly verificationId?: string
-    ) {
-        super();
-    }
-}
-
-/**
- * v5.2 Event Model §5.11 `tenant.verified`, on every `verification_status` change (Payout Model §5 gate 1):
- * `pending_review` when the KYB provider calls back, `verified` or `rejected` on the Super Admin's decision.
- * `decidedBy` is `provider:{name}` or `staff:{identity}`.
- */
-export class TenantVerifiedEvent extends BaseDomainEvent {
-    readonly eventType = 'tenant.verified' as const;
-
-    constructor(
-        public readonly aggregateId: string,
-        public readonly tenantId: string,
-        public readonly previousStatus: string,
-        public readonly verificationStatus: string,
-        public readonly decidedBy: string,
-        public readonly decidedAt: Date,
-        public readonly reason: string | null,
-        /** The audit trail's actor: the same decider. */
-        public readonly userId: string = decidedBy
-    ) {
-        super();
-    }
-}
-
 // ============================================================
 // Event type constants
 // ============================================================
@@ -261,10 +254,59 @@ export class TenantWidgetSecretRotatedEvent extends BaseDomainEvent {
     }
 }
 
+/**
+ * v5.3 Event Model `tenant.closing` / `tenant.closed` (R-ACT-12): `{tenant_id, requested_by, export_window_ends_at,
+ * closed_at}`. `requestedBy` is the actor form (`user:{id}` or `super_admin:{id}`); `closedAt` is null while closing.
+ */
+export class TenantClosingEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closing' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly requestedBy: string,
+        public readonly exportWindowEndsAt: Date,
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
+export class TenantClosedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closed' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly requestedBy: string,
+        public readonly exportWindowEndsAt: Date | null,
+        public readonly closedAt: Date
+    ) {
+        super();
+    }
+}
+
+/** `POST /v1/tenant/close/cancel` during the export window. In-process only: v5.3 names no event, the trail records it. */
+export class TenantClosureCancelledEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.closure_cancelled' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
 export const TenantEvents = {
+    CLOSING: 'tenant.closing',
+    CLOSED: 'tenant.closed',
+    CLOSURE_CANCELLED: 'tenant.closure_cancelled',
     CREATED: 'tenant.created',
     UPDATED: 'tenant.updated',
     SETTINGS_UPDATED: 'tenant.settings_updated',
+    PLAN_STATE_CHANGED: 'tenant.plan_state_changed',
     DELETED: 'tenant.deleted',
     SUSPENDED: 'tenant.suspended',
     UNSUSPENDED: 'tenant.unsuspended',
@@ -274,8 +316,6 @@ export const TenantEvents = {
     DELETION_CANCELLED: 'tenant.deletion-cancelled',
     OWNERSHIP_TRANSFERRED: 'tenant.ownership-transferred',
     DOMAIN_VERIFIED: 'tenant.domain-verified',
-    VERIFICATION_REQUESTED: 'tenant.verification_requested',
-    VERIFIED: 'tenant.verified',
     WIDGET_SECRET_REVEALED: 'tenant.widget_secret_revealed',
     WIDGET_SECRET_ROTATED: 'tenant.widget_secret_rotated'
 } as const;

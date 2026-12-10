@@ -31,7 +31,7 @@ Feature: The permission catalogue is enforced — snapshot for coarse checks, li
       | participants | read write block review ban note        |
       | referrals    | read reject                             |
       | rewards      | read approve reject clawback adjust resend_email |
-      | payouts      | read write confirm cancel               |
+      | payouts      | read write cancel                       |
       | analytics    | read query                              |
       | webhooks     | read write delete                       |
       | api_keys     | manage                                  |
@@ -45,7 +45,6 @@ Feature: The permission catalogue is enforced — snapshot for coarse checks, li
       | rewards:adjust       |
       | rewards:resend_email |
       | payouts:write        |
-      | payouts:confirm      |
       | payouts:cancel       |
       | api_keys:manage      |
       | participants:ban     |

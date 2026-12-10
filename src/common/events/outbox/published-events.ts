@@ -22,31 +22,33 @@ import type {
     PaymentRefundedEvent,
     TenantPaymentStatusChangedEvent,
     TrialExpiredEvent,
-    TrialReminderEvent,
-    UsageMonthlySummaryEvent,
-    UsageThresholdCrossedEvent
+    TrialReminderEvent
 } from '@domains/billing';
 import type {
     TenantCreatedEvent,
+    TenantClosedEvent,
+    TenantClosingEvent,
     TenantDeletedEvent,
     TenantDeletionScheduledEvent,
     TenantDomainVerifiedEvent,
     TenantLockedEvent,
     TenantOwnershipTransferredEvent,
+    TenantPlanStateChangedEvent,
     TenantSuspendedEvent,
     TenantUnlockedEvent,
     TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
-    TenantVerifiedEvent,
     TenantWidgetSecretRotatedEvent
 } from '@domains/tenant/events/tenant.events';
 import type {
     UserAnonymisedEvent,
+    UserDisabledEvent,
     UserInvitedEvent,
     UserLoggedInEvent,
     UserRegisteredEvent,
     UserRemovedEvent,
-    UserRoleChangedEvent
+    UserRoleChangedEvent,
+    UserSigninReminderRequestedEvent
 } from '@domains/user';
 
 /** Event Model §2.3 `object.object_type`, extended with tenant-service's aggregates (additive enum values). */
@@ -104,7 +106,11 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 data_region: e.residency?.dataRegion ?? null,
                 retention_months: e.residency?.retentionMonths ?? null,
                 plan: e.account?.plan ?? null,
-                billing_country: e.account?.billingCountry ?? null
+                billing_country: e.account?.billingCountry ?? null,
+                // v5.3 Event Model §5.11 adds these three.
+                signup_source: e.signup?.source ?? null,
+                website_url: e.signup?.websiteUrl ?? null,
+                owner_user_id: e.ownerUserId
             }
         }
     ],
@@ -131,7 +137,33 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 changed_fields: Object.keys(e.changes).map(toSnakeCase).sort(),
                 billing_country: e.snapshot.billingCountry,
                 retention_months: e.snapshot.retentionMonths,
+                // v5.3 Event Model: the snapshot adds website_url, brand (logo_url, primary_color, font) and payout_schedule.
+                // Properties are flat (§2.5), so the brand travels as three brand_* fields.
+                website_url: e.snapshot.websiteUrl,
+                brand_logo_url: e.snapshot.brand?.logoUrl ?? null,
+                brand_primary_color: e.snapshot.brand?.primaryColor ?? null,
+                brand_font: e.snapshot.brand?.font ?? null,
+                payout_schedule: e.snapshot.payoutSchedule,
                 actor: toAuditActor(e.userId)
+            }
+        }
+    ],
+    'tenant.plan_state_changed': (e: TenantPlanStateChangedEvent) => [
+        {
+            eventType: 'tenant.plan_state_changed',
+            externalId: `tenant.plan_state_changed:${e.eventId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                plan: e.plan,
+                plan_state: e.planState,
+                previous_state: e.previousState,
+                reason: e.reason,
+                // Properties are flat (Event Model §2.5), so the cap travels as cap_referral_arr and cap_currency.
+                cap_referral_arr: e.cap.referralArr,
+                cap_currency: e.cap.currency,
+                referral_arr_12m: e.referralArr12m,
+                changed_at: iso(e.changedAt)
             }
         }
     ],
@@ -183,6 +215,27 @@ const MAPPERS: Record<string, Mapper<never>> = {
             properties: { tenant_id: e.tenantId }
         }
     ],
+    'tenant.closing': (e: TenantClosingEvent) => [
+        {
+            eventType: 'tenant.closing',
+            externalId: `tenant.closing:${e.eventId}`,
+            object: tenantObject(e),
+            properties: { tenant_id: e.tenantId, requested_by: e.requestedBy, export_window_ends_at: iso(e.exportWindowEndsAt), closed_at: null }
+        }
+    ],
+    'tenant.closed': (e: TenantClosedEvent) => [
+        {
+            eventType: 'tenant.closed',
+            externalId: `tenant.closed:${e.tenantId}`,
+            object: tenantObject(e),
+            properties: {
+                tenant_id: e.tenantId,
+                requested_by: e.requestedBy,
+                export_window_ends_at: iso(e.exportWindowEndsAt),
+                closed_at: iso(e.closedAt)
+            }
+        }
+    ],
     'tenant.deleted': (e: TenantDeletedEvent) => [
         { eventType: 'tenant.deleted', externalId: `tenant.deleted:${e.tenantId}`, object: tenantObject(e), properties: { tenant_id: e.tenantId } }
     ],
@@ -209,23 +262,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `tenant.widget_secret_rotated:${e.eventId}`,
             object: tenantObject(e),
             properties: { tenant_id: e.tenantId, kid: e.kid, previous_valid_until: iso(e.previousValidUntil) }
-        }
-    ],
-    // v5.2 Event Model §5.11: the four spec fields, plus the previous status and the reason (additive: the audit trail
-    // reads before / after from previous_, and the Owner's notice shows a rejection reason).
-    'tenant.verified': (e: TenantVerifiedEvent) => [
-        {
-            eventType: 'tenant.verified',
-            externalId: `tenant.verified:${e.eventId}`,
-            object: tenantObject(e),
-            properties: {
-                tenant_id: e.tenantId,
-                verification_status: e.verificationStatus,
-                previous_status: e.previousStatus,
-                decided_by: e.decidedBy,
-                decided_at: iso(e.decidedAt),
-                reason: e.reason
-            }
         }
     ],
 
@@ -258,6 +294,21 @@ const MAPPERS: Record<string, Mapper<never>> = {
             }
         }
     ],
+    /** v5.3 Event Model: `user.disabled` replaces removal (`DELETE /v1/users/{id}` disables, the row kept). */
+    'user.disabled': (e: UserDisabledEvent) => [
+        {
+            eventType: 'user.disabled',
+            externalId: `user.disabled:${e.eventId}`,
+            object: { type: 'user', id: e.aggregateId },
+            properties: {
+                user_id: e.aggregateId,
+                tenant_id: e.tenantId,
+                role: e.role.toLowerCase(),
+                previous_role: null,
+                actor: toAuditActor(e.userId)
+            }
+        }
+    ],
     'user.removed': (e: UserRemovedEvent) => [
         {
             eventType: 'user.removed',
@@ -286,6 +337,14 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `user.invited:${e.aggregateId}`,
             object: { type: 'invitation', id: e.aggregateId },
             properties: { invitation_id: e.aggregateId, tenant_id: e.tenantId, role: e.role.toLowerCase() }
+        }
+    ],
+    'user.signin_reminder_requested': (e: UserSigninReminderRequestedEvent) => [
+        {
+            eventType: 'user.signin_reminder_requested',
+            externalId: `user.signin_reminder_requested:${e.aggregateId}:${e.requestedAt.toISOString()}`,
+            object: { type: 'user', id: e.aggregateId },
+            properties: { user_id: e.aggregateId, tenant_id: e.tenantId, requested_at: e.requestedAt.toISOString() }
         }
     ],
     'user.logged_in': (e: UserLoggedInEvent) => [
@@ -396,22 +455,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ],
     'tenant.payment-status-changed': (e: TenantPaymentStatusChangedEvent) => paymentStatusDrafts(e),
-    'usage.threshold_crossed': (e: UsageThresholdCrossedEvent) => [
-        {
-            eventType: 'usage.threshold_crossed',
-            externalId: `usage.threshold_crossed:${e.tenantId}:${e.metric}:${e.threshold}:${e.periodDate}`,
-            object: tenantObject(e),
-            properties: {
-                tenant_id: e.tenantId,
-                metric: e.metric,
-                threshold: e.threshold,
-                usage: e.usage,
-                limit: e.limit,
-                percentage: e.percentage,
-                period_date: String(e.periodDate)
-            }
-        }
-    ],
     'payment.action_required': (e: PaymentActionRequiredEvent) => [
         {
             eventType: 'payment.action_required',
@@ -454,14 +497,6 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 currency: e.currency,
                 fully_refunded: e.fullyRefunded
             }
-        }
-    ],
-    'usage.monthly_summary': (e: UsageMonthlySummaryEvent) => [
-        {
-            eventType: 'usage.monthly_summary',
-            externalId: `usage.monthly_summary:${e.tenantId}:${e.metric}:${e.month}`,
-            object: tenantObject(e),
-            properties: { tenant_id: e.tenantId, metric: e.metric, month: e.month, usage: e.usage, limit: e.limit }
         }
     ],
 

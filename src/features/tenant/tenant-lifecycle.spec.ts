@@ -1,6 +1,7 @@
 import { BadRequestException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { mock, MockProxy } from 'jest-mock-extended';
+import { Prisma } from '@prisma-gen/generated/client';
 import moment from 'moment';
 
 import { DatabaseService } from '@app/database/database.service';
@@ -32,6 +33,9 @@ const tenantRow = (overrides: Record<string, unknown> = {}) => ({
     billingCountry: 'DE',
     legalAddress: null,
     vatId: null,
+    websiteUrl: null,
+    brand: null,
+    payoutSchedule: 'daily',
     dataRegion: 'eu-central-1',
     customDomain: null,
     domainVerificationStatus: 'unverified',
@@ -44,12 +48,17 @@ const tenantRow = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('TenantService — tenant lifecycle', () => {
-    let prisma: { tenant: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock }; $transaction: jest.Mock };
+    let prisma: {
+        tenant: { findUnique: jest.Mock; findMany: jest.Mock; update: jest.Mock };
+        user: { findFirst: jest.Mock };
+        $transaction: jest.Mock;
+    };
     let events: MockProxy<TransactionEventEmitterService>;
     let files: MockProxy<FilesService>;
     let dns: MockProxy<DnsVerificationService>;
     let subdomains: MockProxy<SubdomainService>;
     let users: MockProxy<UsersService>;
+    let kratos: MockProxy<KratosService>;
     let customDomains: boolean;
     let service: TenantService;
 
@@ -62,6 +71,7 @@ describe('TenantService — tenant lifecycle', () => {
                 findMany: jest.fn().mockResolvedValue([]),
                 update: jest.fn(async ({ data }: { data: object }) => tenantRow(data as Record<string, unknown>))
             },
+            user: { findFirst: jest.fn().mockResolvedValue(null) },
             $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma))
         };
         events = mock<TransactionEventEmitterService>();
@@ -69,6 +79,7 @@ describe('TenantService — tenant lifecycle', () => {
         dns = mock<DnsVerificationService>();
         subdomains = mock<SubdomainService>();
         users = mock<UsersService>();
+        kratos = mock<KratosService>();
         customDomains = false;
         const context = mock<TenantContextService>();
         context.getTenantId.mockReturnValue('t1');
@@ -85,7 +96,7 @@ describe('TenantService — tenant lifecycle', () => {
             subdomains,
             dns,
             files,
-            mock<KratosService>(),
+            kratos,
             users,
             config as never,
             {
@@ -134,9 +145,17 @@ describe('TenantService — tenant lifecycle', () => {
                 expect(name).toBe('tenant.settings_updated');
                 expect(event).toMatchObject({
                     changes: { retentionMonths: { from: 24, to: 12 } },
-                    snapshot: { billingCountry: 'DE', retentionMonths: 12 }
+                    snapshot: { billingCountry: 'DE', retentionMonths: 12, websiteUrl: null, brand: null, payoutSchedule: 'daily' }
                 });
-                expect(settings).toEqual({ billingCountry: 'DE', legalAddress: null, vatId: null, retentionMonths: 12 });
+                expect(settings).toEqual({
+                    billingCountry: 'DE',
+                    legalAddress: null,
+                    vatId: null,
+                    retentionMonths: 12,
+                    websiteUrl: null,
+                    brand: null,
+                    payoutSchedule: 'daily'
+                });
             });
 
             it('changes the billing country, legal address and VAT id in one change', async () => {
@@ -149,7 +168,52 @@ describe('TenantService — tenant lifecycle', () => {
                 });
                 const [, event] = events.emitAfterCommit.mock.calls[0]!;
                 expect(Object.keys(event.changes).sort()).toEqual(['billingCountry', 'legalAddress', 'vatId']);
-                expect(event.snapshot).toEqual({ billingCountry: 'FR', retentionMonths: 24 });
+                expect(event.snapshot).toEqual({ billingCountry: 'FR', retentionMonths: 24, websiteUrl: null, brand: null, payoutSchedule: 'daily' });
+            });
+
+            it('changes the website and the widget brand (v5.3), and clears the brand with SQL NULL', async () => {
+                const brand = { logoUrl: 'https://acme.io/logo.svg', primaryColor: '#1A73E8', font: 'Inter' };
+                await service.updateSettings({ websiteUrl: 'https://acme.io', brand }, OWNER);
+
+                expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { websiteUrl: 'https://acme.io', brand } });
+                expect((events.emitAfterCommit.mock.calls[0]![1] as { snapshot: object }).snapshot).toMatchObject({
+                    websiteUrl: 'https://acme.io',
+                    brand
+                });
+
+                prisma.tenant.findUnique.mockResolvedValue(tenantRow({ brand }));
+                await service.updateSettings({ brand: null }, OWNER);
+                expect(prisma.tenant.update.mock.calls[1]![0].data).toEqual({ brand: Prisma.DbNull });
+            });
+
+            it('asks for the password again to change the payout schedule (v5.3 R-ACT-08), and writes nothing without it', async () => {
+                const refusal = (await service.updateSettings({ payoutSchedule: 'weekly' }, OWNER).catch((error: unknown) => error)) as BaseException;
+
+                expect([refusal.code, refusal.getStatus(), refusal.param]).toEqual(['missing_required_field', HttpStatus.BAD_REQUEST, 'password']);
+                expect(prisma.tenant.update).not.toHaveBeenCalled();
+            });
+
+            it('refuses a wrong password for the payout schedule with 401', async () => {
+                prisma.user.findFirst.mockResolvedValue({ kratosIdentityId: 'kratos-u1' });
+                kratos.verifyPassword.mockResolvedValue(false);
+
+                const refusal = (await service
+                    .updateSettings({ payoutSchedule: 'manual', password: 'wrong' }, OWNER)
+                    .catch((error: unknown) => error)) as BaseException;
+
+                expect([refusal.code, refusal.getStatus()]).toEqual(['authentication_error', HttpStatus.UNAUTHORIZED]);
+                expect(prisma.tenant.update).not.toHaveBeenCalled();
+            });
+
+            it('changes the payout schedule once the password is confirmed, and announces it', async () => {
+                prisma.user.findFirst.mockResolvedValue({ kratosIdentityId: 'kratos-u1' });
+                kratos.verifyPassword.mockResolvedValue(true);
+
+                await service.updateSettings({ payoutSchedule: 'weekly', password: 'right' }, OWNER);
+
+                expect(kratos.verifyPassword).toHaveBeenCalledWith('kratos-u1', 'right');
+                expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { payoutSchedule: 'weekly' } });
+                expect((events.emitAfterCommit.mock.calls[0]![1] as { snapshot: object }).snapshot).toMatchObject({ payoutSchedule: 'weekly' });
             });
 
             it.each([5, 37])('refuses a retention of %i months with 422 and writes nothing', async (retentionMonths) => {

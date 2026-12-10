@@ -20,14 +20,15 @@ import { InternalTenantStatusController } from './billing/internal-tenant-status
 import { DsrController } from './compliance/dsr.controller';
 import { DsrService } from './compliance/dsr.service';
 import { PlanAdminController } from './billing/plan-admin.controller';
-import { PlanLimitService } from './billing/plan-limit.service';
 import { PlanPublicController } from './billing/plan-public.controller';
 import { PlanService } from './billing/plan.service';
 import { StripeWebhookService } from './billing/stripe-webhook.service';
-import { UsageInternalController } from './billing/usage-internal.controller';
 import { InvitationController, PublicInvitationController } from './invitation/invitation.controller';
 import { InvitationService } from './invitation/invitation.service';
 import { AdminTenantController } from './tenant/agnostic/admin-tenant.controller';
+import { PlatformTenantController } from './tenant/agnostic/platform-tenant.controller';
+import { SignupController } from './tenant/agnostic/signup.controller';
+import { SignupService } from './tenant/signup.service';
 import { AwareTenantController } from './tenant/aware/aware-tenant.controller';
 import { TenantStatsService } from './tenant/aware/tenant-stats.service';
 import { TenantService } from './tenant/tenant.service';
@@ -103,12 +104,23 @@ describe('Controllers delegate to their services', () => {
         ]);
     });
 
+    it('signup passes the caller IP Traefik forwarded, first hop only', async () => {
+        const service = mock<SignupService>();
+        const dto = { email: 'ada@acme.io', password: 'p', companyName: 'Acme', websiteUrl: 'https://acme.io' };
+
+        await new SignupController(service).signup(dto, { headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.2' }, ip: '10.0.0.2' } as never);
+        await new SignupController(service).signup(dto, { headers: {}, ip: '10.0.0.3' } as never);
+
+        expect(service.signup.mock.calls.map(([, ip]) => ip)).toEqual(['203.0.113.7', '10.0.0.3']);
+    });
+
     it('tenants (tenant-scoped and platform-admin)', () => {
         const service = mock<TenantService>();
         const stats = mock<TenantStatsService>();
         const aware = new AwareTenantController(service, stats);
         const adminTenants = mock<AdminTenantService>();
-        const admin = new AdminTenantController(service, adminTenants);
+        const admin = new AdminTenantController(service);
+        const platform = new PlatformTenantController(adminTenants, service);
         expectDelegation([
             [() => aware.checkSubdomain('acme'), service.checkSubdomainAvailability],
             [() => aware.getStats(), stats.getStats],
@@ -124,7 +136,10 @@ describe('Controllers delegate to their services', () => {
             [() => admin.unsuspend('t2'), service.unsuspend],
             [() => admin.lock('t2', { reason: 'r', lockUntil: '2026-10-01T00:00:00Z' }, USER), service.lockAsAdmin],
             [() => admin.unlock('t2', USER), service.unlockAsAdmin],
-            [() => admin.create({ name: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, USER), adminTenants.create]
+            [() => platform.list({}), adminTenants.list],
+            [() => platform.findOne('t2'), adminTenants.findOne],
+            [() => platform.close('t2', USER), service.closeAsAdmin],
+            [() => platform.create({ companyName: 'Acme', ownerEmail: 'owner@acme.com' }, USER), adminTenants.create]
         ]);
     });
 
@@ -152,11 +167,11 @@ describe('Controllers delegate to their services', () => {
             [() => controller.findAll({}), users.findAll],
             [() => controller.findOne('u2'), users.findById],
             [() => controller.updateRole('u2', { role: RoleEnum.OPERATOR }, USER), users.updateRole],
-            [() => controller.remove('u2', USER), users.remove],
+            [() => controller.remove('u2', USER), users.disable],
             [() => prefs.findMyPreferences(), preferences.findMyPreferences],
             [() => prefs.updateMyPreferences({} as never), preferences.updateMyPreferences],
             [() => prefs.deleteMyPreferences(), preferences.deleteMyPreferences],
-            [() => new AuditLogController(audit).list({}), audit.list],
+            [() => new AuditLogController(audit).list({}, {} as never), audit.list],
             [() => currency.list(), currencies.catalog],
             [() => currency.createCurrency({} as never), currencies.create],
             [() => currency.updateCurrency('c1', {} as never), currencies.updateById],
@@ -174,49 +189,20 @@ describe('Internal endpoints', () => {
         expect(metrics.erasure).toHaveBeenCalledWith('completed');
     });
 
-    it('usage metering is atomic against the plan (increment) and releases on decrement', async () => {
-        const planLimits = mock<PlanLimitService>();
-        planLimits.consume.mockResolvedValue(3);
-        planLimits.release.mockResolvedValue(2);
-        const controller = new UsageInternalController(planLimits, mock<TenantContextService>());
-
-        await expect(controller.incrementUsage('t1', { metric: 'email_sends', amount: 1 })).resolves.toMatchObject({
-            metric: 'email_sends',
-            currentUsage: 3
-        });
-        await expect(controller.decrementUsage('t1', { metric: 'email_sends' })).resolves.toMatchObject({ currentUsage: 2 });
-        expect(planLimits.consume).toHaveBeenCalledWith('t1', 'email_sends', 1);
-    });
-
-    it('tenant status and entitlements are 404 for an unknown tenant', async () => {
+    it('tenant status is 404 for an unknown tenant, and a tenant without billing reads as on the trial', async () => {
         const prisma = { tenant: { findUnique: jest.fn() }, billing: { findUnique: jest.fn().mockResolvedValue(null) } };
-        const planLimits = mock<PlanLimitService>();
-        const controller = new InternalTenantStatusController(prisma as never, planLimits, mock<TenantContextService>());
+        const controller = new InternalTenantStatusController(prisma as never);
 
         prisma.tenant.findUnique.mockResolvedValue({ status: 'active', paymentStatus: 'past_due', trialStartedAt: null, trialEndsAt: null });
         await expect(controller.getTenantStatus('t1')).resolves.toMatchObject({
             tenantStatus: 'active',
             paymentStatus: 'past_due',
-            plan: 'Free',
+            plan: 'trial',
             subscriptionStatus: 'none'
         });
 
         prisma.tenant.findUnique.mockResolvedValue(null);
         await expect(controller.getTenantStatus('nope')).rejects.toBeInstanceOf(NotFoundException);
-        planLimits.entitlementsOf.mockResolvedValue(null);
-        await expect(controller.getEntitlements('nope')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('reads the entitlements inside the tenant they are for, so row-level security shows its plan and counters', async () => {
-        const planLimits = mock<PlanLimitService>();
-        const context = mock<TenantContextService>();
-        planLimits.entitlementsOf.mockImplementation(async () => {
-            expect(context.set).toHaveBeenCalledWith('tenantId', 't1');
-            return { tenantId: 't1', plan: 'Growth' } as never;
-        });
-        const controller = new InternalTenantStatusController({} as never, planLimits, context);
-
-        await expect(controller.getEntitlements('t1')).resolves.toMatchObject({ plan: 'Growth' });
     });
 
     describe('operator contacts', () => {

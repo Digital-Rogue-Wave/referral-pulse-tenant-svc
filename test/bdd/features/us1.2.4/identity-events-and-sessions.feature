@@ -1,7 +1,7 @@
 @identity-events @users-and-roles
 Feature: Identity events, and a session index mirrored to Redis (US1.2.4)
   As the platform
-  I emit user.registered, user.logged_in (audit-only), user.role_changed and user.removed, and keep a session index
+  I emit user.registered, user.logged_in (audit-only), user.role_changed and user.disabled (v5.3), and keep a session index
   mirrored to Redis for sub-ms validation and revocation
 
   The events are read from the transactional outbox (event_outbox) as the relay publishes them. Sessions are opened by
@@ -18,7 +18,7 @@ Feature: Identity events, and a session index mirrored to Redis (US1.2.4)
     When the Owner changes the new user's role to "operator"
     And Ory reports that the new user signed in
     And the Owner removes the new user
-    Then the outbox holds user.registered, user.role_changed, user.logged_in and user.removed for the new user
+    Then the outbox holds user.registered, user.role_changed, user.logged_in and user.disabled for the new user
     And each of them carries the tenant, the new user, a role and an actor
     And user.role_changed carries role "operator" and previous_role "viewer"
     And none of them carries an email, a token, a password or a secret

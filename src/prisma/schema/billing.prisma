@@ -4,7 +4,6 @@ model Plan {
   stripePriceId   String? @map("stripe_price_id") @db.VarChar(255)
   stripeProductId String? @map("stripe_product_id") @db.VarChar(255)
   interval        String? @db.VarChar(50)
-  limits          Json?
   tenantId        String? @map("tenant_id") @db.VarChar(26)
   isActive        Boolean @default(true) @map("is_active")
   manualInvoicing Boolean @default(false) @map("manual_invoicing")
@@ -20,8 +19,8 @@ model Plan {
 model Billing {
   id                      String    @id @default(ulid()) @db.VarChar(26)
   tenantId                String    @unique @map("tenant_id") @db.VarChar(26)
-  // A BillingPlanEnum value; the default is BillingPlanEnum.FREE (Prisma can't reference the enum).
-  plan                    String    @default("Free") @db.VarChar(50)
+  // A BillingPlanEnum value; the default is BillingPlanEnum.TRIAL (Prisma can't reference the enum).
+  plan                    String    @default("trial") @db.VarChar(50)
   status                  String    @default("none") @db.VarChar(50)
   stripeCustomerId        String?   @map("stripe_customer_id") @db.VarChar(255)
   stripeSubscriptionId    String?   @map("stripe_subscription_id") @db.VarChar(255)
@@ -62,37 +61,4 @@ model BillingEvent {
 
   @@index([tenantId, timestamp])
   @@map("billing_events")
-}
-
-model TenantUsage {
-  id           String  @id @default(ulid()) @db.VarChar(26)
-  tenantId     String  @map("tenant_id") @db.VarChar(26)
-  metricName   String  @map("metric_name") @db.VarChar(100)
-  periodDate   String  @map("period_date") @db.VarChar(10)
-  currentUsage Int     @default(0) @map("current_usage")
-  limitValue   Int?    @map("limit_value")
-
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
-
-  // Relations
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@unique([tenantId, metricName, periodDate])
-  @@map("tenant_usages")
-}
-
-// Authoritative usage counters. Monthly metrics are keyed by `YYYY-MM` (a new month is a new row, so there
-// is nothing to reset); gauges such as live campaigns use the period `current`. Updated with one atomic
-// statement per change, so concurrent metering can neither lose an increment nor overshoot a limit.
-model UsageCounter {
-  tenantId  String   @map("tenant_id") @db.VarChar(26)
-  metric    String   @db.VarChar(100)
-  period    String   @db.VarChar(10)
-  value     Int      @default(0)
-  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
-
-  @@id([tenantId, metric, period])
-  @@map("usage_counters")
 }

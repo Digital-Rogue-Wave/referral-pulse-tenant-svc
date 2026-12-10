@@ -9,6 +9,7 @@ import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { MetricsService } from '@common/monitoring/metrics.service';
 
+import { PlanStateService } from './plan-state.service';
 import { StripeService } from './stripe.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 
@@ -16,7 +17,7 @@ const CREATED = 1_760_000_000;
 const BILLING = {
     id: 'bil_1',
     tenantId: 'ten_1',
-    plan: BillingPlanEnum.GROWTH,
+    plan: BillingPlanEnum.GROW,
     status: SubscriptionStatusEnum.ACTIVE,
     stripeSubscriptionId: 'sub_123',
     stripeCustomerId: 'cus_1',
@@ -33,6 +34,7 @@ describe('StripeWebhookService', () => {
     let prisma: MockProxy<DatabaseService>;
     let stripe: MockProxy<StripeService>;
     let events: MockProxy<TransactionEventEmitterService>;
+    let planState: MockProxy<PlanStateService>;
     let tx: {
         billing: { findFirst: jest.Mock; upsert: jest.Mock; updateMany: jest.Mock };
         tenant: { findUnique: jest.Mock; updateMany: jest.Mock; update: jest.Mock };
@@ -71,7 +73,8 @@ describe('StripeWebhookService', () => {
         events = mock<TransactionEventEmitterService>();
         const metrics = mock<MetricsService>();
         metrics.createCounter.mockReturnValue({ add: jest.fn() } as never);
-        service = new StripeWebhookService(prisma as never, stripe, events, metrics, mock<AppLoggerService>());
+        planState = mock<PlanStateService>();
+        service = new StripeWebhookService(prisma as never, stripe, events, metrics, mock<AppLoggerService>(), planState);
     });
 
     describe('delivery guarantees', () => {
@@ -131,11 +134,11 @@ describe('StripeWebhookService', () => {
     });
 
     describe('subscription lifecycle', () => {
-        it('drops a deleted subscription to a cancelled Free plan and publishes subscription.cancelled', async () => {
+        it('drops a deleted subscription to a cancelled trial plan and publishes subscription.cancelled', async () => {
             await deliver(stripeEvent('customer.subscription.deleted', { id: 'sub_123', ended_at: CREATED }));
 
             expect(tx.billing.updateMany.mock.calls[0]![0].data).toMatchObject({
-                plan: BillingPlanEnum.FREE,
+                plan: BillingPlanEnum.TRIAL,
                 status: SubscriptionStatusEnum.CANCELED,
                 stripeSubscriptionId: null
             });
@@ -143,7 +146,7 @@ describe('StripeWebhookService', () => {
         });
 
         it('mirrors a subscription update from Stripe: status, plan and a scheduled cancellation', async () => {
-            stripe.resolvePlanFromSubscription.mockReturnValue(BillingPlanEnum.STARTER);
+            stripe.resolvePlanFromSubscription.mockReturnValue(BillingPlanEnum.GROW);
 
             await deliver(
                 stripeEvent('customer.subscription.updated', {
@@ -157,7 +160,7 @@ describe('StripeWebhookService', () => {
 
             expect(tx.billing.updateMany.mock.calls[0]![0].data).toMatchObject({
                 status: SubscriptionStatusEnum.PAST_DUE,
-                plan: BillingPlanEnum.STARTER,
+                plan: BillingPlanEnum.GROW,
                 cancellationEffectiveAt: new Date((CREATED + 86_400) * 1000)
             });
             expect(tx.tenant.updateMany).toHaveBeenCalledWith({
@@ -170,7 +173,7 @@ describe('StripeWebhookService', () => {
         it('activates a paid plan on checkout, ends the trial and announces the new subscription', async () => {
             tx.billing.upsert.mockResolvedValue({
                 ...BILLING,
-                plan: BillingPlanEnum.FREE,
+                plan: BillingPlanEnum.TRIAL,
                 status: SubscriptionStatusEnum.NONE,
                 stripeSubscriptionId: null
             });
@@ -181,12 +184,12 @@ describe('StripeWebhookService', () => {
                     customer: 'cus_1',
                     subscription: 'sub_new',
                     payment_intent: null,
-                    metadata: { tenantId: 'ten_1', planId: BillingPlanEnum.GROWTH, userId: 'u1' }
+                    metadata: { tenantId: 'ten_1', planId: BillingPlanEnum.GROW, userId: 'u1' }
                 })
             );
 
             expect(tx.billing.updateMany.mock.calls[0]![0].data).toMatchObject({
-                plan: BillingPlanEnum.GROWTH,
+                plan: BillingPlanEnum.GROW,
                 status: SubscriptionStatusEnum.ACTIVE,
                 stripeSubscriptionId: 'sub_new',
                 stripeCustomerId: 'cus_1'
@@ -195,15 +198,18 @@ describe('StripeWebhookService', () => {
                 where: { id: 'ten_1', trialEndsAt: { gt: expect.any(Date) } },
                 data: { trialEndsAt: expect.any(Date) }
             });
-            // DB Model §3: the plan and both Stripe references are mirrored on the tenant (US1.8.2).
-            expect(tx.tenant.update).toHaveBeenCalledWith({
-                where: { id: 'ten_1' },
-                data: { plan: 'growth', stripeCustomerId: 'cus_1', stripeSubscriptionId: 'sub_new' }
+            // DB Model §3: the plan and both Stripe references are mirrored on the tenant (US1.8.2), with the card the
+            // checkout collected (v5.3 `card_on_file_at`), through the plan state (R-ACT-09/10).
+            expect(planState.apply).toHaveBeenCalledWith(tx, 'ten_1', {
+                plan: 'grow',
+                stripeCustomerId: 'cus_1',
+                stripeSubscriptionId: 'sub_new',
+                cardOnFileAt: new Date(CREATED * 1000)
             });
             expect(emitted()).toEqual(['subscription.created', 'subscription.changed']);
         });
 
-        it('puts a past-due tenant back to active when its subscription ends: a Free tenant owes nothing (F4)', async () => {
+        it('puts a past-due tenant back to active when its subscription ends: a tenant back on the trial owes nothing (F4)', async () => {
             tx.tenant.findUnique.mockResolvedValue({ paymentStatus: PaymentStatusEnum.PAST_DUE });
 
             await deliver(stripeEvent('customer.subscription.deleted', { id: 'sub_123', ended_at: CREATED }));
@@ -242,7 +248,7 @@ describe('StripeWebhookService', () => {
         it('reads a paid invoice in Stripe’s current shape (API 2025-03-31+): parent.subscription_details and payments (F1)', async () => {
             tx.tenant.findUnique.mockResolvedValue({ paymentStatus: PaymentStatusEnum.PAST_DUE });
             stripe.getSubscription.mockResolvedValue({} as Stripe.Subscription);
-            stripe.resolvePlanFromSubscription.mockReturnValue(BillingPlanEnum.GROWTH);
+            stripe.resolvePlanFromSubscription.mockReturnValue(BillingPlanEnum.GROW);
 
             await deliver(
                 stripeEvent('invoice.paid', {

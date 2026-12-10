@@ -35,6 +35,12 @@ describe('Wire case (API Contract §1 — snake_case fields and parameters)', ()
     it('handles acronyms and digits the way a reader expects', () => {
         expect(toSnakeCase('apiKeyID')).toBe('api_key_id');
         expect(toSnakeCase('s3Url')).toBe('s3_url');
+        expect(toSnakeCase('line1')).toBe('line1');
+    });
+
+    it('spells the trailing-12-month referral ARR as the v5.3 API does, both ways', () => {
+        expect(snakeCaseKeys({ usage: { referralArr12m: 5 } })).toEqual({ usage: { referral_arr_12m: 5 } });
+        expect(camelCaseKeys({ referral_arr_12m: 5 })).toEqual({ referralArr12m: 5 });
     });
 
     it('leaves Prisma decimals and buffers as values', () => {

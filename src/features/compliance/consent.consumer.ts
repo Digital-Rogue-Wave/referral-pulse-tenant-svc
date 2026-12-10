@@ -9,7 +9,9 @@ import { JsonService } from '@common/helper/json.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 
-import { KybResultHandler } from '@app/features/verification/kyb-result.handler';
+import { ReferralArrService, type ReferralArrSignal } from '@app/features/billing/referral-arr.service';
+import { ApiKeyService } from '@app/features/api-key/api-key.service';
+import { originList } from '@domains/api-key';
 
 import { ConsentService, type ConsentSignal } from './consent.service';
 
@@ -27,7 +29,26 @@ interface IngestionEvent {
     consent_status?: string;
     invitee_email?: string;
     invitee_external_id?: string;
+    /** `analytics.referral_arr_computed` (v5.3 Event Model): flat, or under `properties` in the canonical envelope. */
+    tenant_id?: string;
+    referral_arr_12m?: number;
+    computed_at?: string;
+    properties?: {
+        tenant_id?: string;
+        referral_arr_12m?: number;
+        computed_at?: string;
+        /** `sdk.script_loaded` (v5.3 Event Model). */
+        publishable_key_id?: string;
+        origins?: unknown;
+        first_loaded_at?: string;
+    };
+    /** Event Ingestion's system envelope (`publishSystem`): the event travels under `payload`. */
+    eventType?: string;
+    payload?: IngestionEvent;
 }
+
+const REFERRAL_ARR_COMPUTED = 'analytics.referral_arr_computed';
+const SDK_SCRIPT_LOADED = 'sdk.script_loaded';
 
 /**
  * Keeps the consent registry current from the bus.
@@ -44,7 +65,8 @@ interface IngestionEvent {
 export class ConsentConsumer {
     constructor(
         private readonly consent: ConsentService,
-        private readonly kybResults: KybResultHandler,
+        private readonly referralArr: ReferralArrService,
+        private readonly apiKeys: ApiKeyService,
         private readonly tenantContext: TenantContextService,
         private readonly json: JsonService,
         private readonly logger: AppLoggerService
@@ -54,8 +76,14 @@ export class ConsentConsumer {
 
     @SqsMessageHandler(TENANT_SVC_FIFO, false)
     async handle(message: Message): Promise<void> {
-        // One queue, one handler per queue: the KYB provider's result (E1 D15) is the other message this service acts on.
-        if (await this.kybResults.handle(message)) {
+        // nestjs-sqs binds one handler per queue, so the queue's other inbound event (v5.3 Architecture §2) is routed here.
+        const event = message.Body ? this.json.safeParse<IngestionEvent>(message.Body) : undefined;
+        if (event?.event_type === REFERRAL_ARR_COMPUTED) {
+            await this.recordReferralArr(event);
+            return;
+        }
+        if (event?.eventType === SDK_SCRIPT_LOADED || event?.event_type === SDK_SCRIPT_LOADED) {
+            await this.recordScriptLoaded(event.payload ?? event);
             return;
         }
         const signal = this.toSignal(message);
@@ -93,6 +121,38 @@ export class ConsentConsumer {
         };
     }
 
+    private async recordReferralArr(event: IngestionEvent): Promise<void> {
+        const signal = toReferralArrSignal(event);
+        if (!signal) {
+            this.logger.warn(`An ${REFERRAL_ARR_COMPUTED} event without a tenant, an ARR or a computation time was ignored`);
+            return;
+        }
+        const outcome = await this.tenantContext.runWithContext({ tenantId: signal.tenantId }, () => this.referralArr.record(signal));
+        if (outcome !== 'applied') {
+            this.logger.debug(`${REFERRAL_ARR_COMPUTED} not applied: ${outcome}`, { tenantId: signal.tenantId });
+        }
+    }
+
+    /** v5.3: the key keeps when the SDK first called under it and from which origins (the widget status). */
+    private async recordScriptLoaded(event: IngestionEvent): Promise<void> {
+        const p = event.properties;
+        const tenantId = p?.tenant_id ?? event.tenant?.tenant_id;
+        const firstLoadedAt = p?.first_loaded_at ? new Date(p.first_loaded_at) : undefined;
+        if (!tenantId || !p?.publishable_key_id || !firstLoadedAt || Number.isNaN(firstLoadedAt.getTime())) {
+            this.logger.warn(`An ${SDK_SCRIPT_LOADED} event without a tenant, a key or a first load was ignored`);
+            return;
+        }
+        const recorded = await this.apiKeys.recordScriptLoaded({
+            tenantId,
+            publishableKeyId: p.publishable_key_id,
+            origins: originList(p.origins) ?? [],
+            firstLoadedAt
+        });
+        if (!recorded) {
+            this.logger.debug(`${SDK_SCRIPT_LOADED} names no live publishable key of the tenant`, { tenantId });
+        }
+    }
+
     @SqsConsumerEventHandler(TENANT_SVC_FIFO, 'error')
     onError(error: Error): void {
         this.logger.error(`SQS consumer error on ${TENANT_SVC_FIFO}: ${error.message}`, error.stack);
@@ -102,6 +162,16 @@ export class ConsentConsumer {
     onProcessingError(error: Error): void {
         this.logger.error(`Could not process a message from ${TENANT_SVC_FIFO}: ${error.message}`, error.stack);
     }
+}
+
+function toReferralArrSignal(event: IngestionEvent): ReferralArrSignal | null {
+    const tenantId = event.tenant?.tenant_id ?? event.properties?.tenant_id ?? event.tenant_id;
+    const referralArr12m = event.properties?.referral_arr_12m ?? event.referral_arr_12m;
+    const computedAt = new Date(event.properties?.computed_at ?? event.computed_at ?? '');
+    if (!tenantId || !Number.isSafeInteger(referralArr12m) || referralArr12m! < 0 || Number.isNaN(computedAt.getTime())) {
+        return null;
+    }
+    return { tenantId, referralArr12m: referralArr12m!, computedAt };
 }
 
 function toDate(value: string | undefined): Date {

@@ -114,14 +114,17 @@ export type EventAction =
     | 'rotated'
     | 'invited'
     | 'anonymised'
+    | 'signin_reminder_requested'
     | 'action_required'
     | 'disputed'
     | 'refunded'
-    | 'verification_requested'
-    | 'verification_status_changed'
     | 'widget_secret_revealed'
     | 'widget_secret_rotated'
     | 'settings_updated'
+    | 'plan_state_changed'
+    | 'closing'
+    | 'closed'
+    | 'closure_cancelled'
     | 'verified'
     | 'credential_read'
     | 'sync_failed'
@@ -313,8 +316,11 @@ export type ErrorCode =
     | 'tenant_not_found'
     | 'tenant_suspended'
     | 'tenant_locked'
+    | 'tenant_closing'
     | 'tenant_context_required'
     | 'payment_required'
+    | 'trial_expired'
+    | 'last_owner'
     | 'plan_limit_exceeded'
     | 'file_not_found'
     | 'file_upload_failed'
@@ -358,7 +364,8 @@ export type UserEventType =
     | 'user.disabled'
     | 'user.enabled'
     | 'user.invited'
-    | 'user.anonymised';
+    | 'user.anonymised'
+    | 'user.signin_reminder_requested';
 
 // API Key domain events
 export type ApiKeyEventType = 'api-key.created' | 'api-key.updated' | 'api-key.deleted' | 'api-key.rotated';
@@ -380,6 +387,10 @@ export type TenantEventType =
     | 'tenant.created'
     | 'tenant.updated'
     | 'tenant.settings_updated'
+    | 'tenant.plan_state_changed'
+    | 'tenant.closing'
+    | 'tenant.closed'
+    | 'tenant.closure_cancelled'
     | 'tenant.deleted'
     | 'tenant.suspended'
     | 'tenant.unsuspended'
@@ -392,8 +403,6 @@ export type TenantEventType =
     | 'tenant.restricted'
     | 'tenant.restored'
     | 'tenant.payment-status-changed'
-    | 'tenant.verification_requested'
-    | 'tenant.verified'
     | 'tenant.widget_secret_revealed'
     | 'tenant.widget_secret_rotated';
 
@@ -419,9 +428,6 @@ export type SubscriptionEventType =
 // Trial domain events
 export type TrialEventType = 'trial.reminder' | 'trial.expired';
 
-// Usage domain events
-export type UsageEventType = 'usage.threshold_crossed' | 'usage.monthly_summary';
-
 // Payment domain events
 export type PaymentEventType = 'payment.failed' | 'payment.restored';
 
@@ -443,7 +449,6 @@ export type DomainEventType =
     | BillingEventType
     | SubscriptionEventType
     | TrialEventType
-    | UsageEventType
     | PaymentEventType
     | EmailEventType;
 
@@ -583,8 +588,6 @@ export const DSR_FANOUT_QUEUE = 'dsr-fanout-queue';
 /**
  * BullMQ job names for billing jobs
  */
-export const MONTHLY_USAGE_RESET_JOB = 'monthly-usage-reset';
-export const DAILY_USAGE_SNAPSHOT_JOB = 'daily-usage-snapshot';
 export const PAYMENT_STATUS_ESCALATION_JOB = 'payment-status-escalation';
 export const TRIAL_LIFECYCLE_JOB = 'trial-lifecycle';
 export const PLAN_STRIPE_SYNC_JOB = 'plan-stripe-sync';

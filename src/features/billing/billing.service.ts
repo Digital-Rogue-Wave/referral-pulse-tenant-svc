@@ -2,8 +2,16 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 
 import { NO_STRIPE_CUSTOMER_ERROR } from '@app/types';
 
-import type { Billing } from '@prisma-gen/generated/client';
-import { BillingPlanEnum, LIVE_SUBSCRIPTION_STATUSES, SubscriptionStatusEnum, PaymentStatusEnum } from '@common/enums/billing.enum';
+import type { Billing, Tenant } from '@prisma-gen/generated/client';
+import {
+    BillingPlanEnum,
+    LIVE_SUBSCRIPTION_STATUSES,
+    PLAN_CAP_CURRENCY,
+    referralArrCapOf,
+    SubscriptionStatusEnum,
+    PaymentStatusEnum
+} from '@common/enums/billing.enum';
+import { PlanState } from '@domains/tenant/tenant.types';
 
 import { DatabaseService } from '@app/database/database.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
@@ -16,22 +24,14 @@ import { DateService } from '@common/helper/date.service';
 import { TenantService } from '@app/features/tenant/tenant.service';
 import { TenantStatsService } from '@app/features/tenant/aware/tenant-stats.service';
 
-import {
-    SubscriptionCheckoutResponseDto,
-    SubscriptionStatusDto,
-    InvoiceDto,
-    UsageMetricSummaryDto,
-    SubscriptionCancelledEvent,
-    BillingEvents
-} from '@domains/billing';
+import { SubscriptionCheckoutResponseDto, SubscriptionStatusDto, InvoiceDto, SubscriptionCancelledEvent, BillingEvents } from '@domains/billing';
 
 import { CursorPage, DEFAULT_PAGE_LIMIT, ListQueryDto } from '@common/http-contract/cursor-page';
 
-import { REPORTED_METRICS } from './usage-counter.service';
 import { StripeService } from './stripe.service';
 import { subscriptionPeriod } from './stripe-objects';
-import { PlanLimitService } from './plan-limit.service';
-import { mirrorBillingOnTenant } from './tenant-billing-mirror';
+import { PlanStateService } from './plan-state.service';
+import { tenantMirrorOf } from './tenant-billing-mirror';
 import { PortalOfferService } from './portal-offer.service';
 
 @Injectable()
@@ -44,9 +44,9 @@ export class BillingService {
         private readonly stripeService: StripeService,
         private readonly tenantService: TenantService,
         private readonly tenantStatsService: TenantStatsService,
-        private readonly planLimitService: PlanLimitService,
         private readonly dateService: DateService,
-        private readonly portalOffer: PortalOfferService
+        private readonly portalOffer: PortalOfferService,
+        private readonly planState: PlanStateService
     ) {
         this.logger.setContext(BillingService.name);
     }
@@ -61,7 +61,7 @@ export class BillingService {
             billing = await this.prisma.billing.create({
                 data: {
                     tenantId,
-                    plan: BillingPlanEnum.FREE,
+                    plan: BillingPlanEnum.TRIAL,
                     status: SubscriptionStatusEnum.NONE
                 }
             });
@@ -121,9 +121,10 @@ export class BillingService {
         let trialActive: boolean | undefined;
         let trialEndsAt: Date | null = null;
         let trialDaysRemaining: number | null = null;
+        let tenant: Tenant | null = null;
 
         try {
-            const tenant = await this.tenantService.findOneById(tenantId);
+            tenant = await this.tenantService.findOneById(tenantId);
             plan = tenant?.plan ?? plan;
             // The payment status applies whether or not the tenant ever had a trial.
             if (tenant?.paymentStatus) {
@@ -142,11 +143,15 @@ export class BillingService {
             this.logger.error(`Failed to load tenant trial info for tenant ${tenantId}`, err instanceof Error ? err.stack : String(err));
         }
 
-        // v5.2 API: the plan answer carries the usage counters (live limits and current use, as other services see them).
-        const usage = await this.usageCounters(tenantId);
-        // The counters are monthly (`usage_counters.period` YYYY-MM), so the period is the month they cover, not
-        // Stripe's billing period (which `stripeCurrentPeriodEnd` gives).
-        const period = calendarMonthOf(new Date());
+        // v5.3 API `GET /v1/billing/plan`: the plan's referral ARR cap and the last trailing-12-month referral ARR
+        // (Product Spec R-ACT-10); nothing is counted any more.
+        const cap = { referralArr: referralArrCapOf(plan), currency: PLAN_CAP_CURRENCY };
+        const usage = {
+            referralArr12m: tenant?.referralArr12m === null || tenant?.referralArr12m === undefined ? null : Number(tenant.referralArr12m),
+            computedAt: tenant?.referralArrComputedAt ?? null
+        };
+        // The Stripe billing period once subscribed (set below), the trial window before.
+        let period = { start: (tenant?.trialStartedAt ?? new Date()).toISOString(), end: (trialEndsAt ?? new Date()).toISOString() };
 
         let planUsagePercentage: number | null = null;
         try {
@@ -168,6 +173,9 @@ export class BillingService {
 
                 const current = subscriptionPeriod(subscription);
                 const endDate = current.end;
+                if (current.start && current.end) {
+                    period = { start: current.start.toISOString(), end: current.end.toISOString() };
+                }
 
                 if (endDate) {
                     stripeCurrentPeriodEnd = this.dateService.toISO(endDate);
@@ -185,6 +193,10 @@ export class BillingService {
 
         return {
             plan,
+            planState: (tenant?.planState as PlanState | undefined) ?? PlanState.OK,
+            cardOnFile: !!tenant?.cardOnFileAt,
+            cap,
+            usage,
             period,
             subscriptionStatus: billing.status as SubscriptionStatusEnum,
             paymentStatus,
@@ -195,7 +207,6 @@ export class BillingService {
             trialEndsAt,
             trialDaysRemaining,
             planUsagePercentage,
-            usage,
             stripeSubscriptionStatus,
             stripeCurrentPeriodEnd,
             stripePeriodDaysRemaining,
@@ -208,28 +219,15 @@ export class BillingService {
         };
     }
 
-    /** One counter per metric the plan limits or the tenant uses: current use, the plan's limit, and the share used. */
-    private async usageCounters(tenantId: string): Promise<UsageMetricSummaryDto[]> {
-        const entitlements = await this.planLimitService.entitlementsOf(tenantId);
-        const limits: Record<string, number | null> = entitlements?.limits ?? {};
-        const used: Record<string, number> = entitlements?.usage ?? {};
-        return [...new Set([...REPORTED_METRICS, ...Object.keys(limits), ...Object.keys(used)])].sort().map((metric) => {
-            const currentUsage = used[metric] ?? 0;
-            const limit = limits[metric] ?? null;
-            const percentageUsed = limit !== null && limit > 0 ? Math.min((currentUsage / limit) * 100, 100) : null;
-            return { metric, currentUsage, limit, percentageUsed };
-        });
-    }
-
     /**
-     * Free needs no checkout (leaving a paid plan is a cancellation), and Enterprise is sold by sales on a
+     * The trial needs no checkout (leaving a paid plan is a cancellation), and Enterprise is sold by sales on a
      * tenant's own manual-invoicing plan (US1.8.2 F2, F6). Every self-service plan is monthly.
      */
     private assertSelfServicePlan(plan: BillingPlanEnum): void {
-        if (plan === BillingPlanEnum.FREE) {
+        if (plan === BillingPlanEnum.TRIAL) {
             throw new BaseException(
                 'invalid_request',
-                'Free needs no checkout; to leave a paid plan, cancel it in the billing portal (POST /v1/billing/portal-session)',
+                'The trial is not sold; to leave a paid plan, cancel it in the billing portal (POST /v1/billing/portal-session)',
                 HttpStatus.BAD_REQUEST,
                 'plan'
             );
@@ -275,7 +273,7 @@ export class BillingService {
 
     /**
      * Stops charging a tenant that is being deleted: ends the Stripe subscription now and drops the billing
-     * record to a cancelled Free plan. Idempotent, so the deletion saga can retry it. The Stripe customer and
+     * record to a cancelled trial plan. Idempotent, so the deletion saga can retry it. The Stripe customer and
      * its invoices are kept, because invoices must be retained for accounting.
      */
     async closeForDeletion(tenantId: string): Promise<void> {
@@ -291,7 +289,7 @@ export class BillingService {
             await tx.billing.update({
                 where: { id: billing.id },
                 data: {
-                    plan: BillingPlanEnum.FREE,
+                    plan: BillingPlanEnum.TRIAL,
                     status: SubscriptionStatusEnum.CANCELED,
                     stripeSubscriptionId: null,
                     pendingDowngradePlan: null,
@@ -302,7 +300,7 @@ export class BillingService {
                     deletedAt: now
                 }
             });
-            await mirrorBillingOnTenant(tx, tenantId, { plan: BillingPlanEnum.FREE, stripeSubscriptionId: null });
+            await this.planState.apply(tx, tenantId, tenantMirrorOf({ plan: BillingPlanEnum.TRIAL, stripeSubscriptionId: null }));
             if (billing.stripeSubscriptionId) {
                 this.txEventEmitter.emitAfterCommit(
                     BillingEvents.SUBSCRIPTION_CANCELLED,
@@ -312,18 +310,11 @@ export class BillingService {
                         this.dateService.toISO(now),
                         this.dateService.toISO(now),
                         billing.stripeSubscriptionId,
-                        BillingPlanEnum.FREE,
+                        BillingPlanEnum.TRIAL,
                         'tenant_deleted'
                     )
                 );
             }
         });
     }
-}
-
-/** The calendar month (UTC) containing `at`: what the monthly usage counters cover when there is no subscription. */
-function calendarMonthOf(at: Date): { start: string; end: string } {
-    const start = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
-    const end = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
-    return { start: start.toISOString(), end: end.toISOString() };
 }

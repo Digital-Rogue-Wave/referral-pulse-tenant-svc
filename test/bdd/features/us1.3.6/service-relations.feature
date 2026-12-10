@@ -1,7 +1,7 @@
 @service-relations
 Feature: Service accounts hold only narrow service relations (US1.3.6)
-  As a service account (payout-worker, CRM connector, ai-optimizer)
-  I hold only narrow service relations: e.g. payouts:confirm@service:payout-worker; service:ai-optimizer holds exactly
+  As a service account (CRM connector, ai-optimizer)
+  I hold only narrow service relations (v5.3 removed payouts:confirm@service:payout-worker, #114): service:ai-optimizer holds exactly
   one relation per tenant (variants:write) usable only for a reward delta below auto_approve_below and inside the
   optimisation bounds, each write carrying the recommendation_id
 
@@ -15,29 +15,26 @@ Feature: Service accounts hold only narrow service relations (US1.3.6)
 
 @us-1.3.6
 @ac-us-1.3.6-1
-  Scenario: A service authenticates with client-credentials as service:{name}, and money relations are asked of Keto live
-    Given a fresh tenant, and the client-credentials token of "payout-worker"
-    And Keto holds for service:payout-worker only the tenant_status.read capability and payouts:confirm on that tenant
+  Scenario: A service authenticates with client-credentials as service:{name}, and its tenant relation is asked of Keto live
+    Given a fresh tenant, and the client-credentials token of "ai-optimizer"
+    And Keto holds for service:ai-optimizer only the tenant_status.read capability and variants:write on that tenant
     When the service reads the tenant's status
     Then the response status should be 200
-    And Keto was asked about subject "service:payout-worker" for that call
-    When tenant-service checks payouts:confirm for service:payout-worker on the tenant twice
+    And Keto was asked about subject "service:ai-optimizer" for that call
+    When tenant-service checks variants:write for service:ai-optimizer on the tenant twice
     Then Keto answered both checks itself, allowed
     And the relations tenant-service writes for services on a tenant are exactly
       | tuple                                         |
-      | payouts:<tenant>#confirm@service:payout-worker |
       | variants:<tenant>#write@service:ai-optimizer   |
 
 @us-1.3.6
 @ac-us-1.3.6-2
   Scenario: A service calling outside its relation set is refused
-    Given a fresh tenant, and the client-credentials token of "payout-worker"
-    And Keto holds for service:payout-worker only payouts:confirm on that tenant
+    Given a fresh tenant, and the client-credentials token of "ai-optimizer"
+    And Keto holds for service:ai-optimizer only variants:write on that tenant
     When the service reads the tenant's status
     Then the response status should be 403
     When the service lists the tenant's users
-    Then the response status should be 403
-    When the service reads the tenant's entitlements
     Then the response status should be 403
 
 @us-1.3.6

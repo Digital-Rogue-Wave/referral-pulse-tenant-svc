@@ -18,7 +18,7 @@ import { expectKratosSessionRevocation, stubKratosIdentity } from '../../support
 import type { BddWorldInterface } from '../../support/world';
 import { theNewUser } from '../us1.2.3/users-and-roles.steps';
 
-const USER_EVENTS = ['user.registered', 'user.role_changed', 'user.logged_in', 'user.removed'] as const;
+const USER_EVENTS = ['user.registered', 'user.role_changed', 'user.logged_in', 'user.disabled'] as const;
 
 interface SignedIn {
     tenantId: string;
@@ -129,7 +129,7 @@ When('the gateway exchanges the same Hydra token again', async function (this: B
 
 // ─── Then ────────────────────────────────────────────────────────────────────
 
-Then('the outbox holds user.registered, user.role_changed, user.logged_in and user.removed for the new user', async function () {
+Then('the outbox holds user.registered, user.role_changed, user.logged_in and user.disabled for the new user', async function () {
     const types = (await userEvents()).map((e) => e.type).sort();
     assert.deepStrictEqual(types, [...USER_EVENTS].sort());
 });

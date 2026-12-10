@@ -4,8 +4,9 @@ Feature: The Owner consults the audit trail (US1.9.2)
   I want to read who changed what, and when, newest first, with filters
   So that I can answer "who did this?" without asking support
 
-  The trail is read in the dashboard only (Failure Model v5.2 §5.3): no API key or service token reaches it, and the
-  public API Contract lists no audit route. It is kept for the tenant's lifetime plus 12 months (DB Model §0.5, §12.3).
+  v5.3 API §3.17: the Owner reads the trail through the API (tenant:read, checked live in Keto); no API key or service
+  token reaches it, and every read is itself an "audit_log.read" entry. It is kept for the tenant's lifetime plus
+  12 months (DB Model §0.5, §12.3).
 
   Background:
     Given the application is running
@@ -34,15 +35,15 @@ Feature: The Owner consults the audit trail (US1.9.2)
 
 @us-1.9.2
 @ac-us-1.9.2-2
-  Scenario: Only a dashboard session reads the trail; no API key or service token does
-    When I send a GET request to "/api/v1/audit-log" with that token
+  Scenario: The Owner reads the trail through the API and the read is itself an audit entry; no API key or service token does
+    When I send a GET request to "/api/v1/audit-log?action=tenant_setting.updated" with that token
     Then the response status should be 200
     And no audit entry carries an IP hash
+    And the trail holds an "audit_log.read" entry by the Owner, with the filter action "tenant_setting.updated"
     When that company's secret API key calls "/api/v1/audit-log"
     Then the response status should be 403
     When a service holding a client-credentials token calls "/api/v1/audit-log"
     Then the response status should be 403
-    And the refusal says the endpoint is available in the dashboard only
 
 @us-1.9.2
 @ac-us-1.9.2-3
@@ -60,7 +61,8 @@ Feature: The Owner consults the audit trail (US1.9.2)
   Scenario: The trail is newest first
     When I send a GET request to "/api/v1/audit-log" with that token
     Then the response status should be 200
-    And the first audit entry is "tenant_setting.updated" by the Owner, from "EUR" to "USD"
+    And the first audit entry is this very read, by the Owner
+    And the next audit entry is "tenant_setting.updated" by the Owner, from "EUR" to "USD"
     And the audit entries are newest first
 
 @extension

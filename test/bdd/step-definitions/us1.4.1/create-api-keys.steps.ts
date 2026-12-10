@@ -16,6 +16,7 @@ import { RoleEnum } from '../../../../src/common/enums/role.enum';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeHydraUserToken } from '../../support/jwt.helper';
 import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 
@@ -88,11 +89,13 @@ Given("the Owner of a fresh tenant has signed in, Keto holding the owner role's 
 });
 
 When('the Owner creates a {string} key labelled {string}', async function (this: BddWorldInterface, keyType: string, label: string) {
-    const response = await this.agent()
-        .post(API_KEYS)
-        .set('Authorization', `Bearer ${theOwner().token}`)
-        .set('Idempotency-Key', `us141-${ulid()}`)
-        .send({ label, key_type: keyType });
+    const response = await withPassword(theOwner().token, (password) =>
+        this.agent()
+            .post(API_KEYS)
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us141-${ulid()}`)
+            .send({ label, key_type: keyType, password })
+    );
     created.push({ keyType, label, response });
 });
 

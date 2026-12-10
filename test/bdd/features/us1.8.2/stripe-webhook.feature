@@ -13,7 +13,7 @@ Feature: Stripe webhooks (US1.8.2)
     Given Stripe event "evt_bdd_subscription_deleted" was never received
     When Stripe delivers a signed "customer.subscription.deleted" event "evt_bdd_subscription_deleted" for subscription "sub_bdd_active"
     Then the response status should be 200
-    And tenant "default-tenant" billing is on plan "Free" with status "canceled"
+    And tenant "default-tenant" billing is on plan "trial" with status "canceled"
     And Stripe event "evt_bdd_subscription_deleted" is recorded as "processed"
     When Stripe delivers the same event again
     Then the response status should be 200

@@ -18,7 +18,7 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
   Scenario: Reading the record needs tenant:read; changing the settings needs tenant:settings checked live
     When I send a GET request to "/api/v1/tenant" with that token
     Then the response status should be 200
-    And the tenant record reads plan "free", verification "unverified", retention 24 and region "eu-central-1"
+    And the tenant record reads plan "trial", retention 24 and region "eu-central-1"
     Given Keto holds the Owner role's tuples for me
     When I change the Owner settings to:
       """
@@ -98,3 +98,44 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
     When I send the profile update with "billing_country" set to "IT"
     Then the response status should be 400
     And that company has 1 "tenant.settings_updated" audit row
+
+@us-1.7.3
+@ac-us-1.7.3-4
+  Scenario: The website and the brand change like any setting and are published flat; null clears them
+    When I change the Owner settings to:
+      """
+      { "website_url": "https://acme.com", "brand": { "logo_url": "https://cdn.acme.com/logo.png", "primary_color": "#1A2B3C", "font": "Inter" } }
+      """
+    Then the response status should be 200
+    And the settings read website "https://acme.com", the brand and payout schedule "daily"
+    And the latest "tenant.settings_updated" names "brand,website_url" and snapshots the website, the brand as brand_* fields and payout schedule "daily"
+    When I change the Owner settings to:
+      """
+      { "brand": { "primary_color": "blue" } }
+      """
+    Then the response status should be 400
+    When I change the Owner settings to:
+      """
+      { "website_url": null, "brand": null }
+      """
+    Then the response status should be 200
+    And the settings read no website and no brand
+
+@us-1.7.3
+@ac-us-1.7.3-5
+  Scenario: Changing the payout schedule asks for the Owner's password again (R-ACT-08)
+    Given Kratos holds my password
+    When I change the Owner settings to:
+      """
+      { "payout_schedule": "weekly" }
+      """
+    Then the response status should be 400
+    And the error code is "missing_required_field"
+    When I change the payout schedule to "weekly" with the password "not-my-password"
+    Then the response status should be 401
+    And the tenant settings read payout schedule "daily"
+    When I change the payout schedule to "monthly" with my password
+    Then the response status should be 400
+    When I change the payout schedule to "weekly" with my password
+    Then the response status should be 200
+    And the tenant settings read payout schedule "weekly"

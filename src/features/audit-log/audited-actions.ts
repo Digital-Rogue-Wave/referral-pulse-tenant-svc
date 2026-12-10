@@ -29,15 +29,7 @@ const NEW = 'new_';
  * the dashboard. `audit.logged` would audit the audit: every published event already becomes a row
  * here, so the event announcing that one exists must not produce a second one.
  */
-const NOT_OPERATOR_ACTIONS = new Set([
-    'user.logged_in',
-    'usage.threshold_crossed',
-    'usage.monthly_summary',
-    'trial.reminder',
-    'trial.expired',
-    'consent.recorded',
-    'audit.logged'
-]);
+const NOT_OPERATOR_ACTIONS = new Set(['user.logged_in', 'trial.reminder', 'trial.expired', 'consent.recorded', 'audit.logged']);
 
 /** Operator actions that are not published on the bus, keyed by in-process event type. */
 const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEntry, 'action' | 'targetType' | 'targetId'>> = {
@@ -45,13 +37,12 @@ const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEn
     'tenant-setting.updated': (e) => ({ action: 'tenant_setting.updated', targetType: 'tenant_setting', targetId: e.aggregateId }),
     'api-key.updated': (e) => ({ action: 'api_key.updated', targetType: 'api_key', targetId: e.aggregateId }),
     'invitation.resent': (e) => ({ action: 'invitation.resent', targetType: 'invitation', targetId: e.aggregateId }),
-    // E1 decision D5: disable and enable are operator actions, kept in-process (not on the bus).
-    'user.disabled': (e) => ({ action: 'user.disabled', targetType: 'user', targetId: e.aggregateId }),
+    // E1 decision D5: enable is an operator action kept in-process; `user.disabled` is published (v5.3) and audited as such.
     'user.enabled': (e) => ({ action: 'user.enabled', targetType: 'user', targetId: e.aggregateId }),
+    // v5.3 R-ACT-12: cancelling a closure during the export window names no event on the bus, only the trail.
+    'tenant.closure_cancelled': (e) => ({ action: 'tenant.closure_cancelled', targetType: 'tenant', targetId: e.aggregateId }),
     // US1.5.4 F2: every Owner read of the widget-token secret is on the trail.
     'tenant.widget_secret_revealed': (e) => ({ action: 'tenant.widget_secret_revealed', targetType: 'tenant', targetId: e.aggregateId }),
-    // US1.6.4: the Owner opening a KYB session is on the trail (no longer published in v5.2).
-    'tenant.verification_requested': (e) => ({ action: 'tenant.verification_requested', targetType: 'tenant', targetId: e.aggregateId }),
     // v5.2 US1.5.4 AC2: every service read of a connection's outbound credential is on the trail.
     'connection.credential_read': (e) => ({ action: 'connection.credential_read', targetType: 'connection', targetId: e.aggregateId }),
     'dns.reserved': (e) => ({ action: 'subdomain.reserved', targetType: 'subdomain', targetId: String(e.payload?.slug ?? e.aggregateId) }),

@@ -8,9 +8,7 @@ import {
     SubscriptionCreatedEvent,
     TenantPaymentStatusChangedEvent,
     TrialExpiredEvent,
-    TrialReminderEvent,
-    UsageMonthlySummaryEvent,
-    UsageThresholdCrossedEvent
+    TrialReminderEvent
 } from '@domains/billing';
 import { AuditLoggedEvent } from '@domains/audit-log';
 import { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
@@ -24,6 +22,8 @@ import {
 } from '@domains/connection';
 import {
     TenantCreatedEvent,
+    TenantClosedEvent,
+    TenantClosingEvent,
     TenantDeletedEvent,
     TenantDeletionCancelledEvent,
     TenantDeletionScheduledEvent,
@@ -35,10 +35,20 @@ import {
     TenantUnsuspendedEvent,
     TenantSettingsUpdatedEvent,
     TenantUpdatedEvent,
-    TenantVerifiedEvent,
-    TenantWidgetSecretRotatedEvent
+    TenantWidgetSecretRotatedEvent,
+    TenantPlanStateChangedEvent
 } from '@domains/tenant/events/tenant.events';
-import { UserAnonymisedEvent, UserInvitedEvent, UserLoggedInEvent, UserRegisteredEvent, UserRemovedEvent, UserRoleChangedEvent } from '@domains/user';
+import { PlanState, PlanStateChangeReason, SignupSource } from '@domains/tenant/tenant.types';
+import {
+    UserAnonymisedEvent,
+    UserDisabledEvent,
+    UserInvitedEvent,
+    UserLoggedInEvent,
+    UserRegisteredEvent,
+    UserRemovedEvent,
+    UserRoleChangedEvent,
+    UserSigninReminderRequestedEvent
+} from '@domains/user';
 
 import { isPublishedEvent, PUBLISHED_EVENT_TYPES, toPublishedEvents } from './published-events';
 
@@ -52,11 +62,22 @@ const HASH = 'a'.repeat(64);
 const EVENTS: BaseDomainEvent[] = [
     new TenantCreatedEvent(T, T, 'Acme', 'acme', 'k1', NOW, NOW, 'u1', { dataRegion: 'eu-central-1', retentionMonths: 24 }),
     new TenantUpdatedEvent(T, T, { retentionMonths: { from: 24, to: 12 } }, 'u1'),
+    new TenantPlanStateChangedEvent(
+        T,
+        T,
+        'trial',
+        PlanState.TRIAL_LOCKED,
+        PlanState.OK,
+        PlanStateChangeReason.TRIAL_EXPIRED,
+        { referralArr: null, currency: 'EUR' },
+        null,
+        NOW
+    ),
     new TenantSettingsUpdatedEvent(
         T,
         T,
         { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
-        { billingCountry: 'DE', retentionMonths: 12 },
+        { billingCountry: 'DE', retentionMonths: 12, websiteUrl: null, brand: null, payoutSchedule: 'daily' },
         'u1'
     ),
     new TenantSuspendedEvent(T, T, 'fraud', NOW),
@@ -66,15 +87,18 @@ const EVENTS: BaseDomainEvent[] = [
     new TenantDeletionScheduledEvent(T, T, NOW, NOW, 'closing', 'u1'),
     new TenantDeletionCancelledEvent(T, T, NOW, 'u1'),
     new TenantDeletedEvent(T, T, 'Acme', 'acme'),
+    new TenantClosingEvent(T, T, 'user:u1', new Date('2027-01-06T00:00:00.000Z'), 'u1'),
+    new TenantClosedEvent(T, T, 'user:u1', new Date('2027-01-06T00:00:00.000Z'), new Date('2027-01-06T01:00:00.000Z')),
     new TenantOwnershipTransferredEvent(T, T, 'u1', 'u2', NOW, 'u1'),
     new TenantDomainVerifiedEvent(T, T, 'refer.acme.io', NOW),
-    new TenantVerifiedEvent(T, T, 'pending_review', 'verified', 'staff:ops-1', NOW, 'Registry extract matches'),
     new TenantWidgetSecretRotatedEvent(T, T, 'kid-2', new Date('2026-11-09T11:00:00Z'), 'u1'),
     new UserRegisteredEvent('u1', T, 'owner'),
     new UserRoleChangedEvent('u2', T, 'viewer', 'admin', 'u1'),
     new UserRemovedEvent('u2', T, 'operator', 'u1'),
+    new UserDisabledEvent('u3', T, 'viewer', 'u1'),
     new UserInvitedEvent('inv1', T, 'operator', 'u1'),
     new UserLoggedInEvent('u1', T, 'password', 'owner', 'u1'),
+    new UserSigninReminderRequestedEvent('u1', T, NOW),
     new UserAnonymisedEvent('u2', T, 'dsr1'),
     new ApiKeyCreatedEvent(
         'k1',
@@ -98,8 +122,6 @@ const EVENTS: BaseDomainEvent[] = [
     new PaymentActionRequiredEvent('b1', T, 'evt3', 'in1', 'https://invoice.stripe.com/i/x', 4900, 'eur'),
     new PaymentDisputedEvent('b1', T, 'evt4', 'closed', 'dp1', 'ch1', 4900, 'eur', 'fraudulent', 'lost'),
     new PaymentRefundedEvent('b1', T, 'evt5', 'ch1', 4900, 'eur', true),
-    new UsageThresholdCrossedEvent(T, T, 'email_sends', 80, 80, 100, 80, '2026-09', ISO),
-    new UsageMonthlySummaryEvent(T, T, 'email_sends', '2026-08', 90, 100, '2026-08-31', ISO),
     new ConnectionCreatedEvent(
         'c1',
         T,
@@ -238,6 +260,17 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.properties).not.toHaveProperty('invitation_channel');
     });
 
+    it('gives tenant.created the v5.3 signup_source, website_url and owner_user_id (Event Model §5.11)', () => {
+        const event = new TenantCreatedEvent(T, T, 'Acme', 'acme', 'u1', NOW, NOW, 'admin-1', undefined, undefined, {
+            source: SignupSource.PLATFORM,
+            websiteUrl: 'https://acme.com'
+        });
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft!.properties).toMatchObject({ signup_source: 'platform', website_url: 'https://acme.com', owner_user_id: 'u1' });
+    });
+
     it('carries no verification threshold: v5.2 moved it to the Program (API §3.1)', () => {
         const event = EVENTS.find((e) => e.eventType === 'tenant.updated')!;
 
@@ -252,6 +285,19 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(props('user.registered')).toEqual({ user_id: 'u1', tenant_id: T, role: 'owner', previous_role: null, actor: 'service:tenant-svc' });
         expect(props('user.role_changed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'admin', previous_role: 'viewer', actor: 'user:u1' });
         expect(props('user.removed')).toEqual({ user_id: 'u2', tenant_id: T, role: 'operator', previous_role: null, actor: 'user:u1' });
+        expect(props('tenant.closing')).toEqual({
+            tenant_id: T,
+            requested_by: 'user:u1',
+            export_window_ends_at: '2027-01-06T00:00:00.000Z',
+            closed_at: null
+        });
+        expect(props('tenant.closed')).toEqual({
+            tenant_id: T,
+            requested_by: 'user:u1',
+            export_window_ends_at: '2027-01-06T00:00:00.000Z',
+            closed_at: '2027-01-06T01:00:00.000Z'
+        });
+        expect(props('user.disabled')).toEqual({ user_id: 'u3', tenant_id: T, role: 'viewer', previous_role: null, actor: 'user:u1' });
         expect(props('user.logged_in')).toEqual({
             user_id: 'u1',
             tenant_id: T,
@@ -259,6 +305,19 @@ describe('Published events — the wire contract of every tenant-service event',
             previous_role: null,
             actor: 'user:u1',
             auth_method: 'password'
+        });
+    });
+
+    it('asks for a sign-in reminder with ids only — notification-svc reads the address from the contact route (v5.3 signup)', () => {
+        const event = EVENTS.find((e) => e.eventType === 'user.signin_reminder_requested')!;
+
+        const [draft] = toPublishedEvents(event.eventType, event);
+
+        expect(draft).toEqual({
+            eventType: 'user.signin_reminder_requested',
+            externalId: `user.signin_reminder_requested:u1:${NOW.toISOString()}`,
+            object: { type: 'user', id: 'u1' },
+            properties: { user_id: 'u1', tenant_id: T, requested_at: NOW.toISOString() }
         });
     });
 
@@ -306,15 +365,34 @@ describe('Published events — the wire contract of every tenant-service event',
         expect(draft!.externalId).toBe('connection.sync_failed:c2:delivery-1');
     });
 
-    it('publishes tenant.verified with the v5.2 fields, and the decider as the audit actor (Event Model §5.11)', () => {
-        const event = EVENTS.find((e) => e.eventType === 'tenant.verified')!;
-
-        const [draft] = toPublishedEvents(event.eventType, event);
-
-        expect(draft!.properties).toMatchObject({ tenant_id: T, verification_status: 'verified', decided_by: 'staff:ops-1', decided_at: ISO });
-        expect(event.userId).toBe('staff:ops-1');
-        expect(isPublishedEvent('tenant.verification_status_changed')).toBe(false);
-        expect(isPublishedEvent('tenant.verification_requested')).toBe(false);
+    it('publishes tenant.plan_state_changed with the v5.3 Event Model fields, the cap flattened (§2.5)', () => {
+        const changedAt = new Date('2026-12-07T02:00:00Z');
+        const [draft] = toPublishedEvents(
+            'tenant.plan_state_changed',
+            new TenantPlanStateChangedEvent(
+                T,
+                T,
+                'grow',
+                PlanState.CAP_REACHED,
+                PlanState.OK,
+                PlanStateChangeReason.CAP_REACHED,
+                { referralArr: 5_000_000, currency: 'EUR' },
+                5_100_000,
+                changedAt
+            )
+        );
+        expect(draft).toMatchObject({ eventType: 'tenant.plan_state_changed', object: { type: 'tenant', id: T } });
+        expect(draft!.properties).toEqual({
+            tenant_id: T,
+            plan: 'grow',
+            plan_state: 'cap_reached',
+            previous_state: 'ok',
+            reason: 'cap_reached',
+            cap_referral_arr: 5_000_000,
+            cap_currency: 'EUR',
+            referral_arr_12m: 5_100_000,
+            changed_at: changedAt.toISOString()
+        });
     });
 
     it('publishes tenant.settings_updated with the changed fields and the snapshot, never the VAT id or address (v5.2 Event Model §5.11)', () => {
@@ -324,7 +402,7 @@ describe('Published events — the wire contract of every tenant-service event',
                 T,
                 T,
                 { retentionMonths: { from: 24, to: 12 }, vatId: { from: null, to: 'DE123456789' } },
-                { billingCountry: 'DE', retentionMonths: 12 },
+                { billingCountry: 'DE', retentionMonths: 12, websiteUrl: null, brand: null, payoutSchedule: 'daily' },
                 'u1'
             )
         );
@@ -333,7 +411,40 @@ describe('Published events — the wire contract of every tenant-service event',
             changed_fields: ['retention_months', 'vat_id'],
             billing_country: 'DE',
             retention_months: 12,
+            website_url: null,
+            brand_logo_url: null,
+            brand_primary_color: null,
+            brand_font: null,
+            payout_schedule: 'daily',
             actor: 'user:u1'
+        });
+    });
+
+    it('flattens the v5.3 brand snapshot into brand_* fields (Event Model §2.5: flat properties)', () => {
+        const [draft] = toPublishedEvents(
+            'tenant.settings_updated',
+            new TenantSettingsUpdatedEvent(
+                T,
+                T,
+                { brand: { from: null, to: { primaryColor: '#1A73E8' } } },
+                {
+                    billingCountry: null,
+                    retentionMonths: 24,
+                    websiteUrl: 'https://acme.io',
+                    brand: { logoUrl: 'https://acme.io/logo.svg', primaryColor: '#1A73E8', font: 'Inter' },
+                    payoutSchedule: 'weekly'
+                },
+                'u1'
+            )
+        );
+        expect(draft!.properties).toMatchObject({
+            changed_fields: ['brand'],
+            billing_country: null,
+            website_url: 'https://acme.io',
+            brand_logo_url: 'https://acme.io/logo.svg',
+            brand_primary_color: '#1A73E8',
+            brand_font: 'Inter',
+            payout_schedule: 'weekly'
         });
     });
 

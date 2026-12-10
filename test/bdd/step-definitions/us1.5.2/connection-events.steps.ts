@@ -13,6 +13,7 @@ import { ulid } from 'ulid';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
 import { clearKetoTuples, setKetoTuples } from '../../support/nock.setup';
+import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
@@ -57,11 +58,13 @@ function reportSyncFailure(world: BddWorldInterface, clientId: string, jobId: st
 // ─── Given / When ────────────────────────────────────────────────────────────
 
 Given('the Owner has a {string} connection, pending verification', async function (this: BddWorldInterface, provider: string) {
-    const response = await this.agent()
-        .post('/api/v1/connections')
-        .set('Authorization', `Bearer ${theOwner().token}`)
-        .set('Idempotency-Key', `us152-${ulid()}`)
-        .send({ provider, credentials: CREDENTIALS[provider] });
+    const response = await withPassword(theOwner().token, (password) =>
+        this.agent()
+            .post('/api/v1/connections')
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us152-${ulid()}`)
+            .send({ provider, credentials: CREDENTIALS[provider], password })
+    );
     assert.strictEqual(response.status, 201, JSON.stringify(response.body));
     assert.strictEqual((response.body as { status: string }).status, 'pending_verification');
     connection = { id: (response.body as { id: string }).id, provider };

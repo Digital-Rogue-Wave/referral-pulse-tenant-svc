@@ -9,7 +9,7 @@ import servicesConfig from '@config/services.config';
 
 import { DatabaseService } from '@app/database/database.service';
 import { TenantStatsDto } from '@domains/tenant';
-import { PlanLimitService, SEATS_METRIC } from '@app/features/billing/plan-limit.service';
+import { referralArrCapOf } from '@common/enums/billing.enum';
 
 @Injectable()
 export class TenantStatsService {
@@ -23,8 +23,7 @@ export class TenantStatsService {
         private readonly redisService: RedisService,
         private readonly prisma: DatabaseService,
         private readonly tenantContext: TenantContextService,
-        private readonly logger: AppLoggerService,
-        private readonly planLimits: PlanLimitService
+        private readonly logger: AppLoggerService
     ) {
         this.logger.setContext(TenantStatsService.name);
 
@@ -83,7 +82,7 @@ export class TenantStatsService {
             stats.pendingPayouts = results[4].value.data?.amount || 0;
         }
 
-        stats.planUsagePercentage = await this.seatUsagePercentage(tenantId);
+        stats.planUsagePercentage = await this.referralArrUsagePercentage(tenantId);
 
         // 3. Cache results (5 minutes = 300 seconds)
         await this.redisService.set(cacheKey, stats, { ttl: 300 });
@@ -92,14 +91,15 @@ export class TenantStatsService {
     }
 
     /**
-     * US1.8.1 F3: seats in use (members plus open invitations, as the seat limit counts them) over the plan's
-     * seat limit. A plan without a seat limit is never "full", so it reads 0.
+     * US1.8.1 F3, v5.3 R-ACT-10: the trailing-12-month referral ARR over the plan's cap (nothing else is counted). A plan
+     * without a cap is never "full", so it reads 0.
      */
-    private async seatUsagePercentage(tenantId: string): Promise<number> {
-        const seatLimit = (await this.planLimits.getPlanLimits(tenantId))?.[SEATS_METRIC];
-        if (!seatLimit) {
+    private async referralArrUsagePercentage(tenantId: string): Promise<number> {
+        const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, referralArr12m: true } });
+        const cap = referralArrCapOf(tenant?.plan);
+        if (!cap) {
             return 0;
         }
-        return Math.min(((await this.planLimits.seatsInUse(tenantId)) / seatLimit) * 100, 100);
+        return Math.min((Number(tenant?.referralArr12m ?? 0) / cap) * 100, 100);
     }
 }

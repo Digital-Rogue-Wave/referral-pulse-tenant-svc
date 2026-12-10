@@ -55,7 +55,7 @@ async function postTenant(world: BddWorldInterface, body: Record<string, string>
     assert.ok(world.currentToken, 'No token set — use a "Given I am signed in …" step first');
     world.response = await world
         .agent()
-        .post('/api/v1/admin/tenants')
+        .post('/api/platform/v1/tenants')
         .set('Authorization', `Bearer ${world.currentToken}`)
         .set('Idempotency-Key', `bdd-${randomUUID()}`)
         .send(body);
@@ -95,13 +95,35 @@ Given('{string} is signed in with the Ory identity {string}', function (this: Bd
 When(
     /^I create the tenant "([^"]+)" in "([A-Z]{2})" for the owner "([^"]+)"$/,
     async function (this: BddWorldInterface, name: string, country: string, ownerEmail: string) {
-        await postTenant(this, { name, slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`, owner_email: ownerEmail, billing_country: country });
+        await postTenant(this, {
+            company_name: name,
+            slug: `${SLUG_PREFIX}${randomUUID().slice(0, 8)}`,
+            owner_email: ownerEmail,
+            billing_country: country
+        });
     }
 );
 
 When('I create another tenant with the same slug for the owner {string}', async function (this: BddWorldInterface, ownerEmail: string) {
     const taken = newTenant().slug;
-    await postTenant(this, { name: 'Acme Again', slug: taken, owner_email: ownerEmail, billing_country: 'DE' });
+    await postTenant(this, { company_name: 'Acme Again', slug: taken, owner_email: ownerEmail, billing_country: 'DE' });
+});
+
+When(
+    'I create the tenant {string} on plan {string} for the owner {string}, with neither country nor slug',
+    async function (this: BddWorldInterface, name: string, plan: string, ownerEmail: string) {
+        // The slug is derived from the name: a "bdd-prov" name keeps it under the feature's clean-up prefix.
+        await postTenant(this, { company_name: `${name} ${RUN_ID}`, owner_email: ownerEmail, plan });
+    }
+);
+
+Then('the new tenant is on plan {string} with no billing country, and tenant.created says so', async function (plan: string) {
+    const row = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id } });
+    assert.ok(row.slug.startsWith(SLUG_PREFIX), `slug ${row.slug}`);
+    assert.deepStrictEqual([row.plan, row.billingCountry], [plan, null]);
+    const [created] = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
+    const properties = (created!.payload as { properties: Record<string, unknown> }).properties;
+    assert.deepStrictEqual([properties['plan'], properties['billing_country']], [plan, null]);
 });
 
 When(
@@ -126,17 +148,13 @@ When(
 
 // ─── Then ────────────────────────────────────────────────────────────────────
 
-Then(
-    'the response holds an active tenant {string} whose verification is {string}',
-    function (this: BddWorldInterface, name: string, verification: string) {
-        const tenant = (this.response?.body as { tenant?: Record<string, unknown> }).tenant;
-        assert.ok(tenant, `No tenant in the response: ${JSON.stringify(this.response?.body)}`);
-        assert.strictEqual(tenant['name'], name);
-        assert.strictEqual(tenant['status'], 'active');
-        assert.strictEqual(tenant['verification_status'], verification);
-        assert.ok(String(tenant['slug']).startsWith(SLUG_PREFIX));
-    }
-);
+Then('the response holds an active tenant {string}', function (this: BddWorldInterface, name: string) {
+    const tenant = (this.response?.body as { tenant?: Record<string, unknown> }).tenant;
+    assert.ok(tenant, `No tenant in the response: ${JSON.stringify(this.response?.body)}`);
+    assert.strictEqual(tenant['name'], name);
+    assert.strictEqual(tenant['status'], 'active');
+    assert.ok(String(tenant['slug']).startsWith(SLUG_PREFIX));
+});
 
 Then('the response holds a pending {string} invitation for {string}', function (this: BddWorldInterface, role: string, email: string) {
     const invitation = (this.response?.body as { owner_invitation?: Record<string, unknown> }).owner_invitation;
@@ -170,18 +188,17 @@ Then("the second tenant's slug is the first one's plus a 6-character suffix", as
 });
 
 Then(
-    /^the new tenant row is on plan "([a-z]+)" in "([A-Z]{2})", region "([a-z0-9-]+)", retention (\d+) months and "([a-z_]+)"$/,
-    async function (plan: string, country: string, region: string, retention: string, verification: string) {
+    /^the new tenant row is on plan "([a-z]+)" in "([A-Z]{2})", region "([a-z0-9-]+)", retention (\d+) months$/,
+    async function (plan: string, country: string, region: string, retention: string) {
         const row = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id } });
         assert.deepStrictEqual(
             {
                 plan: row.plan,
                 billingCountry: row.billingCountry,
                 dataRegion: row.dataRegion,
-                retentionMonths: row.retentionMonths,
-                verificationStatus: row.verificationStatus
+                retentionMonths: row.retentionMonths
             },
-            { plan, billingCountry: country, dataRegion: region, retentionMonths: Number(retention), verificationStatus: verification }
+            { plan, billingCountry: country, dataRegion: region, retentionMonths: Number(retention) }
         );
     }
 );
@@ -206,6 +223,18 @@ Then(
         assert.strictEqual(row.payload.properties?.['billing_country'], country);
     }
 );
+
+Then('that tenant.created names the invited Owner and the platform source', async function () {
+    const [row] = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
+    const [invitedOwner] = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
+    const properties = (row!.payload as { properties: Record<string, unknown> }).properties;
+    assert.deepStrictEqual(
+        [properties['owner_user_id'], properties['signup_source'], properties['website_url']],
+        [invitedOwner!.id, 'platform', null]
+    );
+    const tenant = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id }, select: { signupSource: true } });
+    assert.strictEqual(tenant.signupSource, 'platform');
+});
 
 Then('the sign-up was refused with status {int}', function (status: number) {
     assert.strictEqual(signedUp.length, 1);

@@ -4,11 +4,23 @@ model Tenant {
   slug                     String    @unique @db.VarChar(255)
   imageId                  String?   @map("image_id")
   status                   String    @default("active") @db.VarChar(50)
-  verificationStatus       String    @default("unverified") @map("verification_status") @db.VarChar(50)
   paymentStatus            String    @default("active") @map("payment_status") @db.VarChar(50)
   paymentStatusChangedAt   DateTime? @map("payment_status_changed_at") @db.Timestamptz
   trialStartedAt           DateTime? @map("trial_started_at") @db.Timestamptz
-  trialEndsAt              DateTime? @map("trial_ends_at") @db.Timestamptz
+  /// v5.3 DB Model §3: NOT NULL, signup + 14 days.
+  trialEndsAt              DateTime  @map("trial_ends_at") @db.Timestamptz
+  /// v5.3 DB Model §3: set from the Stripe Billing webhook when the card is added (R-ACT-09).
+  cardOnFileAt             DateTime? @map("card_on_file_at") @db.Timestamptz
+  /// v5.3 DB Model §3: ok · trial_locked · cap_reached (CHECK in migration 20261206120000, R-ACT-09/10).
+  planState                String    @default("ok") @map("plan_state") @db.VarChar(20)
+  /// v5.3 DB Model §3: the trailing-12-month referral ARR in minor units, last value computed by Analytics.
+  referralArr12m           BigInt?   @map("referral_arr_12m")
+  referralArrComputedAt    DateTime? @map("referral_arr_computed_at") @db.Timestamptz
+  /// v5.3 DB Model §3: self_service · platform (a Super Admin created it).
+  signupSource             String    @default("self_service") @map("signup_source") @db.VarChar(20)
+  /// v5.3 DB Model §3 (R-ACT-12): account closure opens a 30-day read-and-export window.
+  closingAt                DateTime? @map("closing_at") @db.Timestamptz
+  exportWindowEndsAt       DateTime? @map("export_window_ends_at") @db.Timestamptz
   suspendedAt              DateTime? @map("suspended_at") @db.Timestamptz
   lockedAt                 DateTime? @map("locked_at") @db.Timestamptz
   lockUntil                DateTime? @map("lock_until") @db.Timestamptz
@@ -21,10 +33,11 @@ model Tenant {
   domainVerificationStatus String    @default("unverified") @map("domain_verification_status") @db.VarChar(50)
   domainVerificationToken  String?   @map("domain_verification_token") @db.VarChar(255)
   // DB Model §3: EU-first residency and the tenant's own raw-data retention window (API §8.3, 6–36 months).
-  /// ISO 3166-1 alpha-2 of the tenant's billing country (v5.2 DB Model §3: NOT NULL; every creation path requires it).
-  billingCountry           String    @map("billing_country") @db.Char(2)
-  /// v5.2 DB Model §3: free · starter · growth · scale · enterprise, kept in step with the billing row by the Stripe webhook.
-  plan                     String    @default("free") @db.VarChar(20)
+  /// ISO 3166-1 alpha-2 of the tenant's billing country. v5.3 DB Model §3: nullable — not asked at signup, set from
+  /// the Stripe customer address when the card is added, or in Settings → Billing.
+  billingCountry           String?   @map("billing_country") @db.Char(2)
+  /// v5.3 DB Model §3: trial · grow · scale · enterprise (CHECK in the migration), kept in step with the billing row by the Stripe webhook.
+  plan                     String    @default("trial") @db.VarChar(20)
   /// DB Model v5.2 §3: the secrets the tenant's backend signs widget tokens with and Event Ingestion verifies
   /// them with (API §4.1). One or two entries `{kid, secret_encrypted, created_at}`, newest first, each secret
   /// AES-256-GCM sealed (`WidgetSecretVault`; a 64-hex value is a legacy plain row, sealed on first read).
@@ -34,6 +47,8 @@ model Tenant {
   /// v5.2 API §8.3: EU-only — CHECK in (eu-central-1, eu-west-1) (migration 20261203110000). Read-only: no route writes it.
   dataRegion               String    @default("eu-central-1") @map("data_region") @db.VarChar(32)
   retentionMonths          Int       @default(24) @map("retention_months") @db.SmallInt
+  /// v5.3 DB Model §3: the tenant's legal name.
+  legalName                String?   @map("legal_name") @db.Text
   /// v5.2 DB Model §3: the tenant's legal address `{line1, line2?, postal_code, city, region?, country}` and VAT id,
   /// set by the Owner through PATCH /v1/tenant/settings (API §3.17). Never published on the bus.
   legalAddress             Json?     @map("legal_address")
@@ -42,11 +57,18 @@ model Tenant {
   /// R-INT-02). Kept in step with the billing row by every billing write (`mirrorBillingOnTenant`, US1.8.2).
   stripeCustomerId         String?   @map("stripe_customer_id") @db.Text
   stripeSubscriptionId     String?   @map("stripe_subscription_id") @db.Text
+  /// v5.3 DB Model §3: entered at signup, confirmed at "New campaign"; the input of the website analysis.
+  websiteUrl               String?   @map("website_url") @db.Text
+  /// v5.3 DB Model §3: `{logo_url, primary_color, font}`, edited in Settings, used by the widget.
+  brand                    Json?
+  /// v5.3 DB Model §3: daily · weekly · manual — when the batch worker builds and sends payout batches (R-RWD-07).
+  payoutSchedule           String    @default("daily") @map("payout_schedule") @db.VarChar(20)
   metadata                 Json?
 
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz
 
   // Relations
   image                       File?                        @relation(fields: [imageId], references: [id])
@@ -55,9 +77,7 @@ model Tenant {
   users                       User[]
   billing                     Billing?
   billingEvents               BillingEvent[]
-  tenantUsages                TenantUsage[]
   apiKeys                     ApiKey[]
-  verifications               TenantVerification[]
   userNotificationPreferences UserNotificationPreference[]
   consents                    Consent[]
   dsrRequests                 DsrRequest[]

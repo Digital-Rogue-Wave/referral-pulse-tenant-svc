@@ -24,7 +24,7 @@ type FakeStripe = Pick<
 >;
 
 /** BDD price ids, one per plan, so a subscription event can name the plan it moved to. */
-export const BDD_PRICE_BY_PLAN: Record<string, string> = { Starter: 'price_bdd_starter', Growth: 'price_bdd_growth', Scale: 'price_bdd_scale' };
+export const BDD_PRICE_BY_PLAN: Record<string, string> = { grow: 'price_bdd_grow', scale: 'price_bdd_scale' };
 
 /**
  * Invoices as Stripe's API returns them (amounts in cents). Read by the real `StripeService` mapping below, so
