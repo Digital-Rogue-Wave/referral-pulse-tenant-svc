@@ -24,7 +24,7 @@ Feature: The permission catalogue is enforced — snapshot for coarse checks, li
       | POST   | /v1/tenants                    |
     And the catalogue holds exactly these namespaces and relations
       | namespace    | relations                               |
-      | programs     | read write archive                      |
+      | programs     | read write                              |
       | campaigns    | read write activate pause complete      |
       | variants     | read write                              |
       | segments     | read write delete                       |
