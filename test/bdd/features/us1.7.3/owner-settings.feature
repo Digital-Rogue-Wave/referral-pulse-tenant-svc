@@ -99,8 +99,7 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
     Then the response status should be 400
     And that company has 1 "tenant.settings_updated" audit row
 
-@us-1.7.3
-@ac-us-1.7.3-4
+@extension
   Scenario: The website and the brand change like any setting and are published flat; null clears them
     When I change the Owner settings to:
       """
@@ -121,8 +120,7 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
     Then the response status should be 200
     And the settings read no website and no brand
 
-@us-1.7.3
-@ac-us-1.7.3-5
+@extension
   Scenario: Changing the payout schedule asks for the Owner's password again (R-ACT-08)
     Given Kratos holds my password
     When I change the Owner settings to:

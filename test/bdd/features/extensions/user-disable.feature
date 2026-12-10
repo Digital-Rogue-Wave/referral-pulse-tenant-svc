@@ -40,7 +40,7 @@ Feature: The Owner disables a member, and enables them again (tenant-service ext
     When I "disable" the Owner
     Then the response status should be 403
 
-@us-1.2.3
+@extension
   Scenario: DELETE /v1/users/{id} disables the member and keeps the row (v5.3 API §3.17)
     When I remove that member
     Then the response status should be 204
@@ -48,7 +48,7 @@ Feature: The Owner disables a member, and enables them again (tenant-service ext
     And a Keto "remove_member" effect is queued for that member
     And "user.disabled" is on the audit trail for that member
 
-@us-1.3.1
+@extension
   Scenario: An Owner disables a co-Owner while they themselves remain the active Owner (v5.3)
     Given that company has an "owner" member
     When I remove that member
