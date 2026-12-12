@@ -296,6 +296,8 @@ envVars:
   REDIS_KEY_PREFIX: "my-svc"
 
   S3_BUCKET: "referral-pulse"
+  # Public origin of the bucket (CDN), in the address of an uploaded logo. Empty: the bucket's own URL.
+  S3_PUBLIC_BASE_URL: ""
   S3_REGION: "us-east-1"
   S3_FORCE_PATH_STYLE: "false"
   S3_ACCELERATE: "false"
@@ -329,6 +331,9 @@ envVars:
   AUTH_AUDIENCE: "frontend-tenant"
   # The Hydra client ReferralAI staff sign in through: its tokens become platform tokens, never tenant ones (E1 D17).
   AUTH_PLATFORM_CONSOLE_CLIENT_ID: "platform-console"
+  # Assurance a staff sign-in needs before a tenant opens (v5.5): the second factor.
+  AUTH_PLATFORM_SIGN_IN_AAL: "aal2"
+  NANGO_BASE_URL: "https://api.nango.dev"
   # This service's own JWKS, served at /.well-known/jwks.json outside the API prefix.
   AUTH_INTERNAL_JWKS_URI: "http://referral-pulse-tenant-svc.default.svc.cluster.local:8080/.well-known/jwks.json"
   AUTH_INTERNAL_ISSUER: "referralai-tenant-svc"
@@ -377,6 +382,8 @@ secretVars:
   # service boots but refuses to create or resolve a provider connection, rather than storing a secret
   # nothing can read back.
   PROVIDER_SECRET_ENCRYPTION_KEY: ""
+  # Nango (billing, HubSpot, Salesforce, Tremendous connections). Unset: those connections cannot be created or tested.
+  NANGO_API_KEY: ""
   # US1.5.1 F4: public origin of Event Ingestion's /inbound receivers, so receiver_url is absolute.
   INBOUND_PUBLIC_BASE_URL: "https://api.example.com"
   # CONNECTION_TEST_BASE_URL is for local and test runs only (sends every connection test probe to a stub);
