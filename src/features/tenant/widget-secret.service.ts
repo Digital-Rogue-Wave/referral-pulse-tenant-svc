@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma } from '@prisma-gen/generated/client';
 
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
+import { BaseException } from '@common/exceptions/base.exceptions';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { WidgetSigningSecretsResponse } from '@domains/tenant';
 import { TenantEvents, TenantWidgetSecretRevealedEvent, TenantWidgetSecretRotatedEvent } from '@domains/tenant/events/tenant.events';
@@ -38,12 +39,16 @@ export class WidgetSecretService {
     }
 
     /**
-     * Mints a new secret under a new `kid`; the one it replaces keeps verifying for 7 days and any older one is
-     * retired. `tenant.widget_secret_rotated` tells Event Ingestion to drop its cached copy at once.
+     * Mints a new secret under a new `kid`; the one it replaces keeps verifying for 7 days. While two are active a
+     * rotation would retire one a client may still sign with, so it is refused until the overlap ends (v5.5 US1.7.8). `tenant.widget_secret_rotated` tells Event Ingestion to drop its cached copy at once.
      */
     async rotate(tenantId: string, userId: string): Promise<WidgetSigningSecretsResponse> {
         const result = await this.prisma.$transaction(async (tx) => {
-            const [current] = await this.stored(tx, tenantId);
+            // Two rotations at once would both find a single active secret: the second waits here and is refused.
+            await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId} FOR UPDATE`;
+            const stored = await this.stored(tx, tenantId);
+            this.assertNoOverlap(stored);
+            const [current] = stored;
             const next = this.vault.mint(new Date());
             await tx.tenant.update({ where: { id: tenantId }, data: { widgetSigningSecrets: this.vault.toColumn([next.stored, current!]) } });
             const secrets = this.activeOf([next.stored, current!]);
@@ -56,6 +61,19 @@ export class WidgetSecretService {
         });
         this.logger.log('Widget signing secret rotated', { tenantId, kid: result.secrets[0]!.kid });
         return result;
+    }
+
+    private assertNoOverlap(stored: StoredSigningSecret[]): void {
+        const overlapEndsAt = this.activeOf(stored)[1]?.expiresAt;
+        if (overlapEndsAt) {
+            throw new BaseException(
+                'widget_secret_rotation_in_progress',
+                'The previous secret is still valid: rotate again once its 7 days are over',
+                HttpStatus.CONFLICT,
+                undefined,
+                { fields: { retry_after: overlapEndsAt.toISOString() } }
+            );
+        }
     }
 
     /** Event Ingestion's read: the same active secrets, which it selects by the token's `kid`. */

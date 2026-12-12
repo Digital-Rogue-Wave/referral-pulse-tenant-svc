@@ -9,7 +9,6 @@ import { Public } from '@common/auth/public.decorator';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { RawWire } from '@common/http-contract/wire-case.interceptor';
 
-import { SUPER_ADMIN_TENANT_HEADER } from './super-admin-access';
 import { CredentialResolverService } from './credential-resolver.service';
 import { InternalTokenService, PublicJwk } from './internal-token.service';
 import { TokenExchangeCallerGuard, type TokenExchangeCaller } from './token-exchange-caller.guard';
@@ -55,9 +54,8 @@ export class IdentityGatewayController {
         @Res({ passthrough: true }) response: Response
     ): Promise<ValidateTokenResponse> {
         // Traefik forwardAuth passes the original request's headers plus X-Forwarded-Method / X-Forwarded-Uri: what a
-        // Super Admin request is audited with (v5.3 API §3.17).
+        // Super Admin request is audited with (v5.5 API §2).
         const resolved = await this.credentials.resolve(this.extractCredential(headers, request.tokenExchangeCaller), {
-            superAdminTenantId: headers[SUPER_ADMIN_TENANT_HEADER],
             method: headers['x-forwarded-method'],
             uri: headers['x-forwarded-uri']
         });

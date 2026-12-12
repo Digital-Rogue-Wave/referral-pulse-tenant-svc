@@ -25,11 +25,11 @@ Feature: A Connection turns active once proven, and announces every change and e
 @us-1.5.2
 @ac-us-1.5.2-2
   Scenario: The outbound test reports success or failure, and a passing test activates the Connection
-    Given the Owner has a "wise" connection, pending verification
-    And Wise refuses the connection's api key
+    Given the Owner has a "borderless" connection, pending verification
+    And Borderless refuses the connection's api key
     When the Owner tests the connection
-    Then the test answers 200, failed, with the provider's reason, and the connection stays "pending_verification"
-    Given Wise accepts the connection's api key
+    Then the test answers 200, failed with "invalid_credentials", and the connection stays "pending_verification"
+    Given Borderless accepts the connection's api key
     When the Owner tests the connection
     Then the test answers 200, passed, and the connection is "active"
     And connection.verified was emitted for it with source "test"
@@ -38,8 +38,9 @@ Feature: A Connection turns active once proven, and announces every change and e
 @ac-us-1.5.2-3
   Scenario: A failed job emits connection.sync_failed with the job and the reason, never a credential
     Given the Owner has a "hubspot" connection, pending verification
-    When notification-service reports that job "delivery-01" failed because "HubSpot answered 401 for token oauth-us152-hubspot-0001"
-    Then the report answers 200 and the connection is still "pending_verification"
+    And the Owner has authorised HubSpot through the connect link, and Event Ingestion reported it
+    When notification-service reports that job "delivery-01" failed because "HubSpot answered 401 for token hubspot-us152-access-token"
+    Then the report answers 200 and the connection is still "active"
     And connection.sync_failed was emitted with the connection's facts, the job "delivery-01" and the reason "HubSpot answered 401 for token [redacted]"
     And no outbox row of the tenant holds one of the connection's credentials
     When a service without the connection_status.write capability reports a failed job

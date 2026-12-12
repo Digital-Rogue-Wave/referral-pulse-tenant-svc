@@ -13,6 +13,8 @@ model Tenant {
   cardOnFileAt             DateTime? @map("card_on_file_at") @db.Timestamptz
   /// v5.3 DB Model §3: ok · trial_locked · cap_reached (CHECK in migration 20261206120000, R-ACT-09/10).
   planState                String    @default("ok") @map("plan_state") @db.VarChar(20)
+  /// v5.5 DB Model §3: when the trial lock began (R-ACT-09: campaigns end after 90 days locked); null once lifted.
+  trialLockedAt            DateTime? @map("trial_locked_at") @db.Timestamptz
   /// v5.3 DB Model §3: the trailing-12-month referral ARR in minor units, last value computed by Analytics.
   referralArr12m           BigInt?   @map("referral_arr_12m")
   referralArrComputedAt    DateTime? @map("referral_arr_computed_at") @db.Timestamptz
@@ -59,6 +61,10 @@ model Tenant {
   stripeSubscriptionId     String?   @map("stripe_subscription_id") @db.Text
   /// v5.3 DB Model §3: entered at signup, confirmed at "New campaign"; the input of the website analysis.
   websiteUrl               String?   @map("website_url") @db.Text
+  /// v5.5 DB Model §3: the client's privacy notice, linked from every invitation and shown at the claim (R-PRT-02).
+  privacyNoticeUrl         String?   @map("privacy_notice_url") @db.Text
+  /// v5.5 DB Model §3: the currency of cross-campaign totals; a campaign's own amounts are never converted.
+  reportingCurrency        String    @default("EUR") @map("reporting_currency") @db.Char(3)
   /// v5.3 DB Model §3: `{logo_url, primary_color, font}`, edited in Settings, used by the widget.
   brand                    Json?
   /// v5.3 DB Model §3: daily · weekly · manual — when the batch worker builds and sends payout batches (R-RWD-07).

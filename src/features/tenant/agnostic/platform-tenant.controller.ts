@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, VERSION_NEUTRAL } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { AdminCreateTenantDto, AdminTenantCreatedResponse, TenantClosureResponse, TenantResponse } from '@domains/tenant';
+import { AdminCreateTenantDto, AdminTenantCreatedResponse, OwnerSetupResponse, TenantClosureResponse, TenantResponse } from '@domains/tenant';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { PlatformAdmin } from '@common/auth/require-permission.decorator';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
@@ -46,9 +46,18 @@ export class PlatformTenantController {
         return await this.tenantService.closeAsAdmin(id, user);
     }
 
+    /** v5.5 US1.1.7: a new 7-day account-setup link for the Owner. */
+    @Post(':id/resend-setup-link')
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({ summary: 'Send the Owner a new account-setup link' })
+    @ApiOkResponse({ type: OwnerSetupResponse })
+    async resendSetupLink(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<OwnerSetupResponse> {
+        return await this.adminTenantService.resendSetupLink(id, user.userId);
+    }
+
     @Post()
     @HttpCode(HttpStatus.CREATED)
-    @ApiOperation({ summary: 'Create a tenant and invite its Owner by email' })
+    @ApiOperation({ summary: 'Create a tenant; its Owner receives an account-setup link by email' })
     @ApiCreatedResponse({ type: AdminTenantCreatedResponse })
     async create(@Body() dto: AdminCreateTenantDto, @CurrentUser() user: IAuthenticatedUser): Promise<AdminTenantCreatedResponse> {
         return await this.adminTenantService.create(dto, user.userId);

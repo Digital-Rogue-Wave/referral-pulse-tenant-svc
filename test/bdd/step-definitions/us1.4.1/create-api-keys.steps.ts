@@ -16,7 +16,6 @@ import { RoleEnum } from '../../../../src/common/enums/role.enum';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeHydraUserToken } from '../../support/jwt.helper';
 import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { API_KEYS } from '../common/api-key.steps';
 
@@ -30,6 +29,7 @@ interface Owner {
     tenantId: string;
     userId: string;
     token: string;
+    identityId: string;
 }
 
 let owner: Owner | null = null;
@@ -42,7 +42,7 @@ let deniedChecks = 0;
 
 After(
     {
-        tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections or @protected-credentials or @widget-signing-secrets'
+        tags: '@create-api-keys or @revoke-api-keys or @api-keys-refused or @create-connection or @connection-events or @manage-connections or @protected-credentials or @widget-signing-secrets or @fresh-tenant'
     },
     async function () {
         if (owner) {
@@ -85,17 +85,15 @@ Given("the Owner of a fresh tenant has signed in, Keto holding the owner role's 
     const body = response.body as { token?: string; data?: { token?: string } };
     const token = body.token ?? body.data?.token;
     assert.ok(token, 'No internal JWT in the exchange response');
-    owner = { tenantId, userId, token };
+    owner = { tenantId, userId, token, identityId: kratosIdentityId };
 });
 
 When('the Owner creates a {string} key labelled {string}', async function (this: BddWorldInterface, keyType: string, label: string) {
-    const response = await withPassword(theOwner().token, (password) =>
-        this.agent()
-            .post(API_KEYS)
-            .set('Authorization', `Bearer ${theOwner().token}`)
-            .set('Idempotency-Key', `us141-${ulid()}`)
-            .send({ label, key_type: keyType, password })
-    );
+    const response = await this.agent()
+        .post(API_KEYS)
+        .set('Authorization', `Bearer ${theOwner().token}`)
+        .set('Idempotency-Key', `us141-${ulid()}`)
+        .send({ label, key_type: keyType });
     created.push({ keyType, label, response });
 });
 

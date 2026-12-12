@@ -289,51 +289,89 @@ describe('CredentialResolverService', () => {
 
             expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
         });
+    });
 
-        describe('when a Super Admin acts on a tenant (X-RefRev-Tenant, v5.3 API §3.17)', () => {
-            it('then without the platform admin grant it is refused (403) and nothing is audited', async () => {
-                authorization.isPlatformAdmin.mockResolvedValue(false);
+    /** v5.5 US1.2.13: the token `POST /platform/v1/tenants/{id}/access-token` mints, sent on the ordinary endpoints. */
+    describe('given a platform access token', () => {
+        const tokens = new InternalTokenService(configWith());
+        const access = {
+            tenant_id: 't1',
+            identity_id: 'staff-1',
+            source: 'platform' as const,
+            actor: 'super_admin:staff-1',
+            perms: [...ALL_PERMISSIONS]
+        };
+        const accessToken = tokens.issuePlatformAccess('staff:staff-1', access).token;
 
-                const error = await resolver.resolve(consoleToken, { superAdminTenantId: 't1' }).catch((e: BaseException) => e);
+        it('then no service takes it directly: its audience is the gateway exchange only', () => {
+            expect(() => verify(accessToken)).toThrow(/audience/);
+        });
 
-                expect((error as BaseException).getStatus()).toBe(HttpStatus.FORBIDDEN);
-                expect(auditLog.record).not.toHaveBeenCalled();
+        it('then it is valid 15 minutes', () => {
+            const payload = jwt.decode(accessToken) as jwt.JwtPayload;
+            expect(payload.exp! - payload.iat!).toBe(900);
+            expect(payload).toMatchObject({ tenant_id: 't1', source: 'platform', actor: 'super_admin:staff-1' });
+        });
+
+        it('then without the platform admin grant it is refused (403) and nothing is audited', async () => {
+            authorization.isPlatformAdmin.mockResolvedValue(false);
+
+            const error = await resolver.resolve(accessToken).catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.FORBIDDEN);
+            expect(auditLog.record).not.toHaveBeenCalled();
+        });
+
+        it('then it becomes a token for that tenant with every permission, valid one minute at most and never cached', async () => {
+            const payload = verify((await resolver.resolve(accessToken)).token);
+
+            expect(authorization.isPlatformAdmin).toHaveBeenCalledWith('staff-1');
+            expect(payload).toMatchObject({ source: 'super_admin', tenant_id: 't1', user_id: null, identity_id: 'staff-1' });
+            expect([...payload.perms].sort()).toEqual([...ALL_PERMISSIONS].sort());
+            expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(60);
+            expect(redis.set).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['GET', 'super_admin.read'],
+            ['PATCH', 'super_admin.write']
+        ])('then a %s is written to the tenant audit trail as %s by super_admin:{id}', async (method, action) => {
+            await resolver.resolve(accessToken, { method, uri: '/api/v1/tenant/settings' });
+
+            expect(auditLog.record).toHaveBeenCalledWith(prisma, [
+                expect.objectContaining({
+                    tenantId: 't1',
+                    actor: 'super_admin:staff-1',
+                    action,
+                    targetType: 'tenant',
+                    targetId: 't1',
+                    after: { method, uri: '/api/v1/tenant/settings' }
+                })
+            ]);
+        });
+
+        it('then a closed tenant authenticates nobody, a Super Admin included', async () => {
+            findTenant.mockResolvedValue({ status: TenantStatus.CLOSED, deletedAt: new Date() });
+
+            const error = await resolver.resolve(accessToken).catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
+        });
+
+        it('then a token of another key or past its 15 minutes is refused (401)', async () => {
+            const forged = jwt.sign(access, generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey, {
+                algorithm: 'ES256',
+                audience: 'referralai-internal:platform-access',
+                issuer: 'referralai-tenant-svc',
+                expiresIn: 900
             });
+            const error = await resolver.resolve(forged).catch((e: BaseException) => e);
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
 
-            it('then it mints a token for that tenant with every permission, valid one minute at most', async () => {
-                const payload = verify((await resolver.resolve(consoleToken, { superAdminTenantId: 't1' })).token);
-
-                expect(authorization.isPlatformAdmin).toHaveBeenCalledWith('staff-1');
-                expect(payload).toMatchObject({ source: 'super_admin', tenant_id: 't1', user_id: null, identity_id: 'staff-1' });
-                expect([...payload.perms].sort()).toEqual([...ALL_PERMISSIONS].sort());
-                expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(60);
-            });
-
-            it.each([
-                ['GET', 'super_admin.read'],
-                ['PATCH', 'super_admin.write']
-            ])('then a %s is written to the tenant audit trail as %s by super_admin:{id}', async (method, action) => {
-                await resolver.resolve(consoleToken, { superAdminTenantId: 't1', method, uri: '/api/v1/tenant/settings' });
-
-                expect(auditLog.record).toHaveBeenCalledWith(prisma, [
-                    expect.objectContaining({
-                        tenantId: 't1',
-                        actor: 'super_admin:staff-1',
-                        action,
-                        targetType: 'tenant',
-                        targetId: 't1',
-                        after: { method, uri: '/api/v1/tenant/settings' }
-                    })
-                ]);
-            });
-
-            it('then a closed tenant authenticates nobody, a Super Admin included', async () => {
-                findTenant.mockResolvedValue({ status: TenantStatus.CLOSED, deletedAt: new Date() });
-
-                const error = await resolver.resolve(consoleToken, { superAdminTenantId: 't1' }).catch((e: BaseException) => e);
-
-                expect((error as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
-            });
+            jest.useFakeTimers({ now: Date.now() + 16 * 60_000, doNotFake: ['nextTick', 'setImmediate'] });
+            const expired = await resolver.resolve(accessToken).catch((e: BaseException) => e);
+            jest.useRealTimers();
+            expect((expired as BaseException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
         });
     });
 
@@ -520,15 +558,12 @@ describe('IdentityGatewayController', () => {
             expect(body.token).toBe('internal.jwt');
         });
 
-        it("then it forwards the Super Admin's tenant and the original method and path", async () => {
+        it('then it forwards the original method and path', async () => {
             credentials.resolve.mockResolvedValue({ token: 'internal.jwt', expiresAt: new Date(), claims: claims() });
 
-            await call(
-                { authorization: 'Bearer hydra.jwt', 'x-refrev-tenant': 't1', 'x-forwarded-method': 'GET', 'x-forwarded-uri': '/api/v1/users' },
-                'gateway'
-            );
+            await call({ authorization: 'Bearer hydra.jwt', 'x-forwarded-method': 'GET', 'x-forwarded-uri': '/api/v1/users' }, 'gateway');
 
-            expect(credentials.resolve).toHaveBeenCalledWith('hydra.jwt', { superAdminTenantId: 't1', method: 'GET', uri: '/api/v1/users' });
+            expect(credentials.resolve).toHaveBeenCalledWith('hydra.jwt', { method: 'GET', uri: '/api/v1/users' });
         });
 
         it('then it returns the internal JWT in the Authorization header for Traefik forwardAuth', async () => {

@@ -32,9 +32,9 @@ Feature: The Owner creates a Connection and gets its inbound URL (US1.5.1 extens
 
 @extension
   Scenario: A payout provider needs its outbound credential
-    When I connect "wise" without credentials
+    When I connect "borderless" without credentials
     Then the response status should be 400
-    And the error names the field "credentials.api_key"
+    And the error names the field "credentials.signing_secret"
 
 @extension
   Scenario: The old category names are refused

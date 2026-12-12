@@ -40,7 +40,8 @@ export enum ConsentSource {
     SIGNUP_FORM = 'signup_form',
     API = 'api',
     WIDGET = 'widget',
-    INHERITED = 'inherited'
+    INHERITED = 'inherited',
+    UNSUBSCRIBE_LINK = 'unsubscribe_link'
 }
 
 /** Per-service outcome. `pending` is a target that has not answered yet, so a retry resumes there. */

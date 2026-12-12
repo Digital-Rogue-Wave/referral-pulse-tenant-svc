@@ -190,6 +190,8 @@ export interface IPresignedUrlOptions {
     contentType?: string;
     /** Exact byte length the upload must have — signed into the URL, so S3 rejects any other size. */
     contentLength?: number;
+    /** Sign the content type too, so S3 rejects an upload of any other type. */
+    signContentType?: boolean;
     contentDisposition?: string;
 }
 
@@ -298,6 +300,8 @@ export interface IApiError {
     correlationId?: string;
     /** Per-field validation errors */
     details?: IValidationErrorDetail[];
+    /** What the contract names beside the code, as it goes on the wire */
+    fields?: Record<string, unknown>;
 }
 
 /** Standardized API error response: `{ error: {...} }`. */

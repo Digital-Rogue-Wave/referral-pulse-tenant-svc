@@ -16,6 +16,12 @@ export enum ApiKeyType {
     PUBLISHABLE = 'publishable'
 }
 
+/** What a key's value starts with, by type (API §2). */
+export const API_KEY_PREFIX: Readonly<Record<ApiKeyType, string>> = {
+    [ApiKeyType.SECRET]: 'rai_live_',
+    [ApiKeyType.PUBLISHABLE]: 'rai_pub_'
+};
+
 // ============================================================
 // Props (shape of the Prisma model)
 // ============================================================
@@ -56,6 +62,12 @@ export class CreateApiKeyDto {
     @ApiPropertyOptional({ enum: ApiKeyType, default: ApiKeyType.SECRET })
     @IsOptional()
     @IsEnum(ApiKeyType)
+    type?: ApiKeyType;
+
+    /** The name of `type` before v5.5, read until the dashboard sends `type`. */
+    @ApiPropertyOptional({ enum: ApiKeyType, deprecated: true })
+    @IsOptional()
+    @IsEnum(ApiKeyType)
     keyType?: ApiKeyType;
 
     @ApiPropertyOptional({ description: 'ISO 8601 expiry timestamp; omit for a non-expiring key' })
@@ -83,12 +95,12 @@ export class UpdateApiKeyDto {
 }
 
 /** Optional reason recorded on revocation and carried on `api_key.revoked`. */
-/** Which keys `GET /v1/api-keys` lists: live ones by default, revoked ones on request (E1 decision D6). */
+/** Which keys `GET /v1/api-keys` lists: all of them by default — a revoked key stays listed (v5.5 US1.4.5). */
 export const API_KEY_LIST_STATUSES = ['active', 'revoked', 'all'] as const;
 export type ApiKeyListStatus = (typeof API_KEY_LIST_STATUSES)[number];
 
 export class ApiKeyListQueryDto extends ListQueryDto {
-    @ApiPropertyOptional({ enum: API_KEY_LIST_STATUSES, default: 'active' })
+    @ApiPropertyOptional({ enum: API_KEY_LIST_STATUSES, default: 'all' })
     @IsOptional()
     @IsIn(API_KEY_LIST_STATUSES)
     status?: ApiKeyListStatus;
@@ -115,10 +127,22 @@ export class ApiKeyResponse {
     @ApiProperty()
     label!: string;
 
-    @ApiProperty()
+    @ApiProperty({ enum: ApiKeyType })
+    type!: string;
+
+    @ApiProperty({ example: 'rai_live_', description: 'What every key of this type starts with' })
+    prefix!: string;
+
+    @ApiProperty({ example: 'x7Qa', description: 'The last four characters of the value, the only part ever shown again' })
+    last4!: string;
+
+    @ApiProperty({ enum: ['active', 'revoked'] })
+    status!: 'active' | 'revoked';
+
+    @ApiProperty({ deprecated: true, description: 'The name of `last4` before v5.5' })
     keyPrefix!: string;
 
-    @ApiProperty({ enum: ApiKeyType })
+    @ApiProperty({ enum: ApiKeyType, deprecated: true, description: 'The name of `type` before v5.5' })
     keyType!: string;
 
     @ApiProperty()
@@ -159,7 +183,10 @@ export class ApiKeyResponse {
 }
 
 export class ApiKeyWithRawKeyResponse extends ApiKeyResponse {
-    @ApiProperty({ description: 'Raw API key — shown only once at creation' })
+    @ApiProperty({ description: 'The full value, in this response only' })
+    key!: string;
+
+    @ApiProperty({ deprecated: true, description: 'The name of `key` before v5.5' })
     rawKey!: string;
 }
 
@@ -178,6 +205,10 @@ class ApiKeyResponseMapper extends BaseResponseMapper<ApiKeyProps, ApiKeyRespons
             id: entity.id,
             tenantId: entity.tenantId,
             label: entity.label,
+            type: entity.keyType,
+            prefix: API_KEY_PREFIX[entity.keyType as ApiKeyType],
+            last4: entity.keyPrefix,
+            status: entity.revokedAt ? 'revoked' : 'active',
             keyPrefix: entity.keyPrefix,
             keyType: entity.keyType,
             createdBy: entity.createdBy,
@@ -197,7 +228,7 @@ class ApiKeyResponseMapper extends BaseResponseMapper<ApiKeyProps, ApiKeyRespons
 
     toResponseWithRawKey(entity: ApiKeyProps, rawKey: string): ApiKeyWithRawKeyResponse {
         const base = this.toResponse(entity);
-        return Object.assign(new ApiKeyWithRawKeyResponse(), base, { rawKey });
+        return Object.assign(new ApiKeyWithRawKeyResponse(), base, { key: rawKey, rawKey });
     }
 }
 

@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { HttpStatus, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import type { Prisma } from '@prisma-gen/generated/client';
 
@@ -26,6 +26,7 @@ import {
     InvitationCreatedEvent,
     InvitationResentEvent
 } from '@domains/invitation';
+import { TenantStatus } from '@domains/tenant/tenant.types';
 import { UserInvitedEvent, UserResponse, userResponseMapper } from '@domains/user';
 
 import { UsersService } from '@app/features/users/users.service';
@@ -64,9 +65,11 @@ export class InvitationService {
     async create(actor: IAuthenticatedUser, dto: CreateInvitationDto): Promise<InvitationResponse> {
         RoleGrantPolicy.assertCanGrant(await this.usersService.roleOf(actor), dto.role);
         const actingUserId = actor.userId;
+        await this.assertTenantNotClosing(actor.tenantId);
         const existing = await this.invitation.findFirst({ where: { email: dto.email, status: InvitationStatusEnum.PENDING } });
         if (existing) {
-            throw new ConflictException(`A pending invitation already exists for ${dto.email}`);
+            // v5.5 US1.3.13: inviting an address whose invitation is pending sends it again, at the role now asked for.
+            return this.resend(existing.id, actingUserId, dto.role);
         }
         const saved = await this.prisma.$transaction((tx) =>
             this.issue(tx, { tenantId: actor.tenantId, email: dto.email, role: dto.role, actingUserId })
@@ -78,7 +81,7 @@ export class InvitationService {
 
     /**
      * Writes a PENDING invitation inside the caller's transaction and queues its email. Callers check who may
-     * invite at which role; a platform admin uses it to invite a new tenant's Owner (US1.1.1).
+     * invite at which role; the Owner of a platform-created tenant is never invited (US1.1.7).
      */
     async issue(
         tx: Prisma.TransactionClient,
@@ -117,7 +120,7 @@ export class InvitationService {
         );
     }
 
-    async resend(id: string, actingUserId: string): Promise<InvitationResponse> {
+    async resend(id: string, actingUserId: string, role?: RoleEnum): Promise<InvitationResponse> {
         const existing = (await this.invitation.findUnique({ where: { id } })) as InvitationProps | null;
         if (!existing) {
             throw new NotFoundException(`Invitation with ID ${id} not found`);
@@ -126,6 +129,8 @@ export class InvitationService {
             throw new BadRequestException(`Only pending invitations can be resent (current status: ${existing.status})`);
         }
 
+        await this.assertTenantNotClosing(existing.tenantId);
+
         const token = this.generateToken();
         const newExpiresAt = this.expiry();
         // In a transaction, so the audit row commits with the new token (US1.9.1 F8). `existing` was read
@@ -133,8 +138,11 @@ export class InvitationService {
         const updated = await this.prisma.$transaction(async (tx) => {
             const row = (await tx.invitation.update({
                 where: { id },
-                data: { tokenHash: sha256Hex(token), expiresAt: newExpiresAt }
+                data: { tokenHash: sha256Hex(token), expiresAt: newExpiresAt, ...(role ? { role } : {}) }
             })) as InvitationProps;
+            if (role && role !== existing.role) {
+                await this.usersService.addInvited(tx, { tenantId: row.tenantId, email: row.email, role });
+            }
             this.txEventEmitter.emitAfterCommit(
                 'invitation.resent',
                 new InvitationResentEvent(
@@ -191,6 +199,7 @@ export class InvitationService {
         if (identity.email.toLowerCase() !== invitation.email.toLowerCase()) {
             throw new BaseException('authorization_error', 'This invitation was issued to a different email address', HttpStatus.FORBIDDEN);
         }
+        await this.assertTenantNotClosing(invitation.tenantId);
 
         // The invitee has no tenant yet: the invitation's tenant scopes the join (row-level security).
         const member = await this.inTenantOf(invitation, () =>
@@ -227,6 +236,14 @@ export class InvitationService {
             throw new BadRequestException('Invitation has expired');
         }
         return invitation;
+    }
+
+    /** v5.5 US1.3.13: nobody joins an account during its closure window. Privileged read: an invitee has no tenant yet. */
+    private async assertTenantNotClosing(tenantId: string): Promise<void> {
+        const tenant = await this.privileged.tenant.findUnique({ where: { id: tenantId }, select: { status: true } });
+        if (tenant?.status === TenantStatus.CLOSING) {
+            throw new BaseException('tenant_closing', 'This account is closing: nobody can join it', HttpStatus.CONFLICT);
+        }
     }
 
     private inTenantOf<T>(invitation: InvitationProps, work: () => Promise<T>): Promise<T> {

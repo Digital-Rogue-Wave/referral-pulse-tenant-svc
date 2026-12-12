@@ -13,7 +13,7 @@ export interface TenantPlanChange {
     stripeSubscriptionId?: string | null;
     /** A card is on file from now on (Stripe Billing webhook): it lifts the trial lock (R-ACT-09). */
     cardOnFileAt?: Date;
-    /** Minor units, in the tenant's billing currency. */
+    /** Minor units of EUR (v5.5 Event Model), the currency of the plan caps. */
     referralArr12m?: number;
     referralArrComputedAt?: Date;
     /** The trial ended with no card and no paid plan (the trial sweep decides). */
@@ -31,7 +31,10 @@ export class PlanStateService {
     constructor(private readonly txEventEmitter: TransactionEventEmitterService) {}
 
     async apply(tx: Prisma.TransactionClient, tenantId: string, change: TenantPlanChange): Promise<void> {
-        const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, planState: true, referralArr12m: true } });
+        const tenant = await tx.tenant.findUnique({
+            where: { id: tenantId },
+            select: { plan: true, planState: true, trialLockedAt: true, referralArr12m: true }
+        });
         if (!tenant) {
             return;
         }
@@ -42,7 +45,12 @@ export class PlanStateService {
         const next = nextPlanState(previous, { plan, referralArr12m, trialExpired: !!trialExpired, cardAdded: !!change.cardOnFileAt });
         await tx.tenant.update({
             where: { id: tenantId },
-            data: { ...columns, ...(newArr === undefined ? {} : { referralArr12m: BigInt(newArr) }), planState: next }
+            data: {
+                ...columns,
+                ...(newArr === undefined ? {} : { referralArr12m: BigInt(newArr) }),
+                planState: next,
+                trialLockedAt: lockedSince(next, tenant.trialLockedAt)
+            }
         });
         const planChanged = plan !== tenant.plan;
         if (next === previous && !planChanged) {
@@ -78,6 +86,11 @@ export function nextPlanState(
     }
     const cap = referralArrCapOf(input.plan);
     return cap !== null && input.referralArr12m !== null && input.referralArr12m >= cap ? PlanState.CAP_REACHED : PlanState.OK;
+}
+
+/** v5.5 R-ACT-09: the start of the 90 days after which the campaigns end; kept while locked, cleared by the card. */
+function lockedSince(next: PlanState, since: Date | null): Date | null {
+    return next === PlanState.TRIAL_LOCKED ? (since ?? new Date()) : null;
 }
 
 function reasonFor(previous: PlanState, next: PlanState, planChanged: boolean): PlanStateChangeReason {

@@ -22,7 +22,7 @@ import { TenantStatus } from '@domains/tenant/tenant.types';
 
 import type { AllConfigType } from '@config/config.type';
 
-import { InternalTokenService, IssuedToken } from './internal-token.service';
+import { InternalTokenService, IssuedToken, PlatformAccessClaims } from './internal-token.service';
 import { SUPER_ADMIN_TOKEN_TTL_SECONDS, superAdminAuditAction } from './super-admin-access';
 
 /** API-key exchanges are re-resolved at least this often so a revocation lands within a minute. */
@@ -40,8 +40,6 @@ export interface ResolvedCredential extends IssuedToken {
 
 /** What the gateway forwards about the request being authorized (Traefik forwardAuth `X-Forwarded-*`). */
 export interface ExchangeContext {
-    /** The tenant a Super Admin acts on (`X-RefRev-Tenant`). */
-    superAdminTenantId?: string;
     method?: string;
     uri?: string;
 }
@@ -112,9 +110,13 @@ export class CredentialResolverService {
         if (this.isApiKey(credential)) {
             return this.resolveApiKey(credential, context.uri);
         }
-        // Never cached: each Super Admin request is checked against the live platform grant and audited.
         if (this.isPlatformConsoleToken(credential)) {
-            return this.resolvePlatformToken(credential, context);
+            return this.resolvePlatformToken(credential);
+        }
+        const platformAccess = this.readPlatformAccess(credential);
+        if (platformAccess) {
+            // Never cached: each Super Admin request is checked against the live platform grant and audited.
+            return this.resolvePlatformAccess(platformAccess, context);
         }
 
         const tokenHash = createHash('sha256').update(credential).digest('hex');
@@ -197,40 +199,42 @@ export class CredentialResolverService {
 
     /**
      * ReferralAI staff (Product Spec R-ACT-02). A platform-console token never resolves to a tenant membership: it
-     * becomes a platform token with no tenant, usable only on `@PlatformAdmin` routes. With `X-RefRev-Tenant` it becomes
-     * a Super Admin token for that tenant (v5.3 API §3.17: permanent full access through the ordinary tenant endpoints,
-     * no break-glass, #112): every permission, valid one minute at most, issued only while the staff identity holds the
-     * platform admin grant, and each request is written to the tenant's audit trail as `super_admin.read|write`.
+     * becomes a platform token with no tenant, usable only on `@PlatformAdmin` routes.
      */
-    private async resolvePlatformToken(token: string, context: ExchangeContext): Promise<ResolvedCredential> {
+    private async resolvePlatformToken(token: string): Promise<ResolvedCredential> {
         const payload = await this.verifyHydraToken(token, this.platformConsoleClientId);
         if (payload.client_id !== this.platformConsoleClientId) {
             throw this.unauthenticated('expired_token', 'Invalid or expired token');
         }
-        const identityId = payload.sub;
-        const base: IInternalTokenClaims = {
-            tenant_id: null,
-            user_id: null,
-            identity_id: identityId,
-            email: payload.email ?? null,
-            source: 'platform',
-            key_type: null,
-            key_id: null,
-            perms: []
-        };
-        const tenantId = context.superAdminTenantId;
-        if (!tenantId) {
-            return { ...this.internalTokens.issue(`staff:${identityId}`, base, new Date(payload.exp * 1000)), claims: base };
-        }
+        const claims: IInternalTokenClaims = { ...staffClaims(payload.sub), email: payload.email ?? null };
+        return { ...this.internalTokens.issue(`staff:${payload.sub}`, claims, new Date(payload.exp * 1000)), claims };
+    }
+
+    /**
+     * A platform access token (v5.5 US1.2.13) becomes a Super Admin token for its tenant, valid one minute at most. Each
+     * call checks the live platform grant and the tenant again, and is written to the tenant's audit trail as
+     * `super_admin.read|write`. The services behind the gateway know this principal as `source: super_admin`, so the
+     * token they receive keeps that name until each of them reads `platform`.
+     */
+    private async resolvePlatformAccess(access: PlatformAccessClaims & { exp: number }, context: ExchangeContext): Promise<ResolvedCredential> {
+        const { identity_id: identityId, tenant_id: tenantId } = access;
         if (!(await this.authorization.isPlatformAdmin(identityId))) {
             throw new BaseException('authorization_error', 'Platform administrator access required', HttpStatus.FORBIDDEN);
         }
         await this.assertTenantOpen(tenantId);
         await this.recordSuperAdminAccess(identityId, tenantId, context);
 
-        const claims: IInternalTokenClaims = { ...base, tenant_id: tenantId, source: 'super_admin', perms: [...ALL_PERMISSIONS] };
-        const notAfter = new Date(Math.min(payload.exp * 1000, Date.now() + SUPER_ADMIN_TOKEN_TTL_SECONDS * 1000));
+        const claims: IInternalTokenClaims = { ...staffClaims(identityId), tenant_id: tenantId, source: 'super_admin', perms: [...ALL_PERMISSIONS] };
+        const notAfter = new Date(Math.min(access.exp * 1000, Date.now() + SUPER_ADMIN_TOKEN_TTL_SECONDS * 1000));
         return { ...this.internalTokens.issue(`staff:${identityId}`, claims, notAfter), claims };
+    }
+
+    private readPlatformAccess(credential: string): (PlatformAccessClaims & { exp: number }) | null {
+        try {
+            return this.internalTokens.readPlatformAccess(credential);
+        } catch {
+            throw this.unauthenticated('expired_token', 'Invalid or expired token');
+        }
     }
 
     /** v5.3 DB Model `audit_log`: every Super Admin access to tenant data, `actor = super_admin:{id}`. */
@@ -366,3 +370,15 @@ export class CredentialResolverService {
         return new BaseException(code, message, HttpStatus.UNAUTHORIZED);
     }
 }
+
+/** A ReferralAI staff principal: an identity, never a user of a tenant, with no permission of its own. */
+const staffClaims = (identityId: string): IInternalTokenClaims => ({
+    tenant_id: null,
+    user_id: null,
+    identity_id: identityId,
+    email: null,
+    source: 'platform',
+    key_type: null,
+    key_id: null,
+    perms: []
+});

@@ -5,8 +5,8 @@ Feature: The Super Admin is production support with permanent full access to eve
   audit-logged, and I never appear in tenant Keto tuples
 
   Super Admins sign in through the platform-console client; the gateway exchange turns their Hydra token into a
-  platform token, or — with the X-RefRev-Tenant header — a Super Admin token for that tenant: every permission,
-  valid one minute at most, each call written to the tenant's audit trail as super_admin.read or super_admin.write
+  platform token. With it they ask for a 15-minute platform access token for one tenant (v5.5 US1.2.13), which the
+  gateway exchanges on each call for a Super Admin token of that tenant: every permission, valid one minute at most, each call written to the tenant's audit trail as super_admin.read or super_admin.write
   (v5.3 Product Spec R-ACT-02, API §3.17: no break-glass request, approval or expiry). Keto is stood in for (nock);
   each Super Admin holds only platform:referralai#admin.
 
@@ -22,7 +22,7 @@ Feature: The Super Admin is production support with permanent full access to eve
     And that token lists the tenant's users
     When the second Super Admin calls POST "/api/v1/invitations" on the tenant
     Then the response status should be 200
-    And the tenant's audit log holds
+    And the tenant's audit log holds these calls
       | action            | actor  | method | uri                 |
       | super_admin.read  | first  | GET    | /api/v1/users       |
       | super_admin.write | second | POST   | /api/v1/invitations |

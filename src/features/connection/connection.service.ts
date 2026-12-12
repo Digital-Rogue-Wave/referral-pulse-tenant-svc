@@ -1,9 +1,13 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma-gen/generated/client';
+import { ulid } from 'ulid';
 
 import { DatabaseService } from '@app/database/database.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
+import type { IAuthenticatedUser } from '@app/types';
+import { AuthorizationService } from '@common/auth/authz/authorization.service';
+import type { NangoConnectLink } from '@common/clients/nango.client';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
@@ -16,6 +20,7 @@ import { cursorPage, CursorPage, ListQueryDto } from '@common/http-contract/curs
 import {
     ConnectionCreatedEvent,
     ConnectionCredentialReadEvent,
+    ConnectionDirection,
     ConnectionEvents,
     ConnectionProps,
     ConnectionProvider,
@@ -23,8 +28,10 @@ import {
     ConnectionRevokedEvent,
     ConnectionRotatedEvent,
     ConnectionStatus,
+    ConnectionSummaryResponse,
     ConnectionSyncFailedEvent,
     ConnectionSyncFailureDto,
+    ConnectionTestError,
     ConnectionTestResponse,
     ConnectionVerifiedEvent,
     CreateConnectionDto,
@@ -34,15 +41,20 @@ import {
     InternalConnectionVerifiedDto,
     OutboundCredentials,
     PREVIOUS_SIGNING_SECRET_GRACE_MS,
+    PURPOSE_OF,
+    receiverPath,
     receivesCallbacks,
     REVOKED_CONNECTION_MARKER_TTL_SECONDS,
     revokedConnectionMarkerKey,
     RotateConnectionDto,
-    toConnectionResponse
+    toConnectionResponse,
+    toConnectionSummary
 } from '@domains/connection';
 
-import { acceptCredentials } from './connection-credentials';
+import { invalidCredentials } from './connection-check';
+import { AcceptedCredentials, acceptCredentials } from './connection-credentials';
 import { ConnectionTester } from './connection-tester';
+import { isAuthorisedByLink, isHeldByNango, NangoConnections } from './nango-connections';
 import { ProviderSecretCipher } from './provider-secret.cipher';
 
 const LIVE = { not: ConnectionStatus.REVOKED } as const;
@@ -51,10 +63,11 @@ const LIVE = { not: ConnectionStatus.REVOKED } as const;
 const MIN_REDACTED_LENGTH = 6;
 
 /**
- * Connections (v5.2 API §3.16): a tenant's credentialed link to a provider. The connection's id is the
+ * Connections (v5.5 API §3.16): a tenant's credentialed link to a provider. The connection's id is the
  * `{connection_id}` in ingestion's `/inbound/{provider}/{connection_id}`, so the callback URL itself names the tenant
  * and the secret. Lifecycle: `pending_verification` → `active` on the first verified callback or a successful
- * outbound test → `revoked`. Credentials are sealed before they are stored and never returned to a tenant.
+ * outbound test → `revoked`. Credentials are never returned to a tenant: inbound secrets are sealed here,
+ * outbound ones are held by Nango or, for the providers it does not know, sealed here too.
  */
 @Injectable()
 export class ConnectionService {
@@ -66,6 +79,8 @@ export class ConnectionService {
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly cipher: ProviderSecretCipher,
         private readonly tester: ConnectionTester,
+        private readonly nango: NangoConnections,
+        private readonly authorization: AuthorizationService,
         private readonly logger: AppLoggerService,
         private readonly redis: RedisService,
         private readonly configService: ConfigService<AllConfigType>
@@ -80,20 +95,37 @@ export class ConnectionService {
 
     async create(userId: string, dto: CreateConnectionDto): Promise<ConnectionResponse> {
         const tenantId = this.tenantAware.getRequiredTenantId();
-        const direction = this.directionOf(dto);
         const credentials = acceptCredentials(dto.provider, dto.credentials, 'create');
+        const direction = this.directionOf(dto, !!credentials.outboundKey);
+        const config = dto.config ?? {};
+        if ('nangoConnectionId' in config) {
+            throw new BaseException('invalid_request', 'config.nango_connection_id is set by the platform', HttpStatus.BAD_REQUEST, 'config');
+        }
+        assertConfig(dto.provider, config, credentials);
+        // Checked before Nango is called, so a duplicate leaves nothing there; the index still decides between two at once.
+        if (await this.connection.findFirst({ where: { provider: dto.provider, status: LIVE } })) {
+            throw alreadyConnected(dto.provider);
+        }
+
+        const owner = { id: ulid(), tenantId };
+        const link = isAuthorisedByLink(dto.provider)
+            ? await this.nango.connectLink(dto.provider, config, owner, this.inboundUrlOf(dto.provider, owner.id))
+            : null;
+        const outbound = await this.storeKey(dto.provider, credentials.outboundKey, config, owner);
 
         try {
             const created = await this.prisma.$transaction(async (tx) => {
                 const row = (await tx.providerConnection.create({
                     data: {
+                        id: owner.id,
                         tenantId,
                         provider: dto.provider,
+                        purpose: PURPOSE_OF[dto.provider],
                         direction,
                         name: dto.name ?? null,
                         signingSecretEncrypted: credentials.signingSecret ? this.cipher.encrypt(credentials.signingSecret) : null,
-                        credentialsEncrypted: this.sealOutbound(credentials.outbound),
-                        config: (dto.config ?? {}) as Prisma.InputJsonValue,
+                        credentialsEncrypted: outbound.sealed,
+                        config: outbound.config as Prisma.InputJsonValue,
                         createdBy: userId
                     }
                 })) as ConnectionProps;
@@ -104,31 +136,35 @@ export class ConnectionService {
                 return row;
             });
             this.logger.log('Connection created', { connectionId: created.id, provider: created.provider });
-            return this.toResponse(created);
+            return this.toResponse(created, link);
         } catch (error) {
-            if (isUniqueViolation(error)) {
-                // `idx_connections_live` — one live connection per tenant per provider, so a second one cannot quietly
-                // take over the callbacks of the first.
-                throw new BaseException(
-                    'state_conflict',
-                    `A live ${dto.provider} connection already exists; revoke it before creating another`,
-                    HttpStatus.CONFLICT
-                );
-            }
-            throw error;
+            await this.forgetInNango(dto.provider, outbound.config);
+            // `idx_connections_live` — one live connection per tenant per provider, so a second one cannot quietly take
+            // over the callbacks of the first.
+            throw isUniqueViolation(error) ? alreadyConnected(dto.provider) : error;
         }
     }
 
-    async findAll(query: ListQueryDto): Promise<CursorPage<ConnectionResponse>> {
-        return cursorPage(this.connection, {}, query, (row) => this.toResponse(row as ConnectionProps));
+    /** The full view for who manages connections, the reduced one for who may read campaigns (v5.5 US1.5.10). */
+    async findAll(query: ListQueryDto, user: IAuthenticatedUser): Promise<CursorPage<ConnectionSummaryResponse>> {
+        const view = await this.viewFor(user);
+        return cursorPage(this.connection, {}, query, (row) => view(row as ConnectionProps));
     }
 
-    async findOne(id: string): Promise<ConnectionResponse> {
+    async findOne(id: string, user: IAuthenticatedUser): Promise<ConnectionSummaryResponse> {
         const row = (await this.connection.findFirst({ where: { id } })) as ConnectionProps | null;
         if (!row) {
             throw notFound(id);
         }
-        return this.toResponse(row);
+        return (await this.viewFor(user))(row);
+    }
+
+    private async viewFor(user: IAuthenticatedUser): Promise<(row: ConnectionProps) => ConnectionSummaryResponse> {
+        // A Super Admin holds every permission and is no Keto subject of the tenant (see PermissionGuard).
+        const manages =
+            user.source === 'super_admin' ||
+            (!user.isServiceToken && (await this.authorization.userHas(user.userId, user.tenantId, 'api_keys:manage')));
+        return manages ? (row) => this.toResponse(row) : toConnectionSummary;
     }
 
     /**
@@ -137,7 +173,15 @@ export class ConnectionService {
      */
     async rotate(id: string, userId: string, dto: RotateConnectionDto): Promise<ConnectionResponse> {
         const existing = await this.findLive(id);
-        const credentials = acceptCredentials(existing.provider as ConnectionProvider, dto.credentials, 'rotate');
+        const provider = existing.provider as ConnectionProvider;
+        const credentials = acceptCredentials(provider, dto.credentials, 'rotate');
+        assertConfig(provider, configOf(existing), credentials);
+        const link = isAuthorisedByLink(provider)
+            ? await this.nango.connectLink(provider, configOf(existing), existing, this.inboundUrlOf(provider, id))
+            : null;
+        const outbound = credentials.outboundKey
+            ? await this.storeKey(provider, credentials.outboundKey, withoutNangoId(configOf(existing)), existing)
+            : null;
         const rotatedAt = new Date();
         const oldSecretValidUntil = credentials.signingSecret ? new Date(rotatedAt.getTime() + PREVIOUS_SIGNING_SECRET_GRACE_MS) : null;
 
@@ -152,7 +196,14 @@ export class ConnectionService {
                               previousSecretValidUntil: existing.signingSecretEncrypted ? oldSecretValidUntil : null
                           }
                         : {}),
-                    ...(credentials.outbound ? { credentialsEncrypted: this.sealOutbound(credentials.outbound) } : {})
+                    ...(outbound
+                        ? {
+                              // A billing connection that receives its restricted key can now be called too.
+                              direction: ConnectionDirection.BOTH,
+                              credentialsEncrypted: outbound.sealed,
+                              config: outbound.config as Prisma.InputJsonValue
+                          }
+                        : {})
                 }
             })) as ConnectionProps;
             this.txEventEmitter.emitAfterCommit(
@@ -166,24 +217,54 @@ export class ConnectionService {
             );
             return row;
         });
-        this.logger.log('Connection rotated', { connectionId: id, signingSecret: !!credentials.signingSecret, outbound: !!credentials.outbound });
-        return this.toResponse(rotated);
+        if (outbound) {
+            await this.forgetInNango(provider, configOf(existing));
+        }
+        this.logger.log('Connection rotated', { connectionId: id, signingSecret: !!credentials.signingSecret, outbound: !!outbound });
+        return this.toResponse(rotated, link);
     }
 
-    /** The outbound connectivity check; success activates a pending connection. Inbound-only ones activate on a callback. */
+    /** The outbound connectivity check (v5.5 US1.5.9); success activates a pending connection. A failure is an answer. */
     async test(id: string, userId: string): Promise<ConnectionTestResponse> {
-        const existing = await this.findLive(id);
-        if (existing.direction === 'inbound') {
-            throw new BaseException(
-                'state_conflict',
-                'An inbound connection has no outbound check; it turns active on its first verified callback',
-                HttpStatus.CONFLICT
-            );
+        const existing = await this.bindIfAuthorised(await this.findLive(id));
+        const error = await this.check(existing);
+        if (!error) {
+            await this.activate(existing, 'test', userId);
         }
-        const failure = await this.tester.check(existing.provider as ConnectionProvider, this.openOutbound(existing), configOf(existing));
-        const status = failure ? existing.status : await this.activate(existing, 'test', userId);
-        this.logger.log('Connection tested', { connectionId: id, ok: !failure, failure });
-        return { connectionId: id, ok: !failure, failure, status, checkedAt: new Date() };
+        this.logger.log('Connection tested', { connectionId: id, ok: !error, code: error?.code });
+        return { ok: !error, checkedAt: new Date(), error };
+    }
+
+    private async check(row: ConnectionProps): Promise<ConnectionTestError | null> {
+        if (!isHeldByNango(row.provider)) {
+            return this.tester.check(row.provider as ConnectionProvider, this.openSealed(row).apiKey, configOf(row));
+        }
+        const ref = this.nango.refOf(row.provider, configOf(row));
+        if (ref) {
+            return this.nango.check(row.provider, ref);
+        }
+        return invalidCredentials(
+            isAuthorisedByLink(row.provider)
+                ? 'The account is not authorised yet: open the connect link'
+                : 'No restricted key is stored; the connection turns active on its first verified callback'
+        );
+    }
+
+    /** The tenant used the connect link and Nango's webhook has not told us, or never does (Tremendous): we look it up. */
+    private async bindIfAuthorised(row: ConnectionProps): Promise<ConnectionProps> {
+        if (!isAuthorisedByLink(row.provider) || this.nango.refOf(row.provider, configOf(row))) {
+            return row;
+        }
+        const nangoConnectionId = await this.nango.findAuthorised(row.provider, configOf(row), row.id);
+        return nangoConnectionId ? this.bind(row, nangoConnectionId) : row;
+    }
+
+    private async bind(row: ConnectionProps, nangoConnectionId: string): Promise<ConnectionProps> {
+        const config = { ...configOf(row), nangoConnectionId };
+        await this.prisma.$transaction((tx) =>
+            tx.providerConnection.updateMany({ where: { id: row.id, status: LIVE }, data: { config: config as Prisma.InputJsonValue } })
+        );
+        return { ...row, config };
     }
 
     /** Revokes a connection: its callbacks stop being accepted, its outbound use stops, its slot is freed. */
@@ -200,6 +281,7 @@ export class ConnectionService {
             );
         });
         await this.markRevoked(id);
+        await this.forgetInNango(existing.provider, configOf(existing));
         this.logger.log('Connection revoked', { connectionId: id, provider: existing.provider });
     }
 
@@ -230,13 +312,24 @@ export class ConnectionService {
         };
     }
 
-    /** Event Ingestion's report of a connection's first verified callback (v5.2 US1.5.2 AC1). Idempotent. */
-    async markVerifiedByCallback(connectionId: string, clientId: string): Promise<InternalConnectionVerifiedDto | null> {
+    /**
+     * Event Ingestion's report of a connection's first verified callback (v5.2 US1.5.2 AC1). Idempotent. For a CRM the
+     * callback is Nango's "authorised", and names the connection it created.
+     */
+    async markVerifiedByCallback(connectionId: string, clientId: string, nangoConnectionId?: string): Promise<InternalConnectionVerifiedDto | null> {
         const row = await this.liveById(connectionId);
         if (!row) {
             return null;
         }
-        const status = await this.inTenantOf(row, () => this.activate(row, 'callback', `service:${clientId}`));
+        if (nangoConnectionId && !(await this.nango.belongsTo(row.provider, configOf(row), nangoConnectionId, row.id))) {
+            throw new BaseException('invalid_request', 'This Nango connection was not created for this connection', HttpStatus.BAD_REQUEST);
+        }
+        const status = await this.inTenantOf(row, async () => {
+            if (nangoConnectionId && configOf(row).nangoConnectionId !== nangoConnectionId) {
+                await this.bind(row, nangoConnectionId);
+            }
+            return this.activate(row, 'callback', `service:${clientId}`);
+        });
         return { connectionId, status };
     }
 
@@ -250,6 +343,7 @@ export class ConnectionService {
         if (!found) {
             return null;
         }
+        const credentials = await this.outboundOf(found);
         return this.inTenantOf(found, () =>
             this.prisma.$transaction(async (tx) => {
                 const row = (await tx.providerConnection.findFirst({ where: { id: connectionId, status: LIVE } })) as ConnectionProps | null;
@@ -260,7 +354,7 @@ export class ConnectionService {
                     ConnectionEvents.CREDENTIAL_READ,
                     new ConnectionCredentialReadEvent(row.id, row.tenantId, `service:${clientId}`)
                 );
-                return { ...facts(row), tenantId: row.tenantId, credentials: this.openOutbound(row), config: configOf(row) };
+                return { ...facts(row), tenantId: row.tenantId, credentials, config: configOf(row) };
             })
         );
     }
@@ -280,7 +374,7 @@ export class ConnectionService {
         if (!row) {
             return null;
         }
-        const reason = this.withoutCredentials(row, failure.reason);
+        const reason = await this.withoutCredentials(row, failure.reason);
         await this.inTenantOf(row, () =>
             this.prisma.$transaction(async () => {
                 this.txEventEmitter.emitAfterCommit(
@@ -292,11 +386,11 @@ export class ConnectionService {
         return { connectionId, status: row.status };
     }
 
-    private withoutCredentials(row: ConnectionProps, reason: string): string {
+    private async withoutCredentials(row: ConnectionProps, reason: string): Promise<string> {
         const signing = row.signingSecretEncrypted ? this.cipher.decrypt(row.signingSecretEncrypted) : null;
-        const { apiKey, oauthCode } = this.openOutbound(row);
+        const { apiKey } = await this.outboundOf(row);
         // A Chargebee secret is `user:password`: either half may be quoted on its own.
-        const secrets = [signing, ...(signing?.split(':') ?? []), apiKey, oauthCode].filter(
+        const secrets = [signing, ...(signing?.split(':') ?? []), apiKey].filter(
             (secret): secret is string => typeof secret === 'string' && secret.length >= MIN_REDACTED_LENGTH
         );
         return secrets.reduce((text, secret) => text.split(secret).join('[redacted]'), reason);
@@ -340,9 +434,12 @@ export class ConnectionService {
         });
     }
 
-    /** The provider matrix fixes the direction (v5.2 US1.5.1 AC3); a client that sends another one is told so. */
-    private directionOf(dto: CreateConnectionDto): string {
-        const fixed = DIRECTION_OF[dto.provider];
+    /**
+     * The provider matrix fixes the direction (v5.5 API §3.16), and a restricted key opens the outbound side of a billing
+     * connection; a client that sends another one is told so.
+     */
+    private directionOf(dto: CreateConnectionDto, hasOutboundKey: boolean): string {
+        const fixed = hasOutboundKey ? ConnectionDirection.BOTH : DIRECTION_OF[dto.provider];
         if (dto.direction && dto.direction !== fixed) {
             throw new BaseException(
                 'invalid_request',
@@ -354,19 +451,51 @@ export class ConnectionService {
         return fixed;
     }
 
-    private sealOutbound(outbound: OutboundCredentials | undefined): string | null {
-        return outbound ? this.cipher.encrypt(JSON.stringify(outbound)) : null;
+    /** Where an outbound key goes: to Nango when it holds this provider's credentials, else sealed in our own row. */
+    private async storeKey(
+        provider: ConnectionProvider,
+        key: string | undefined,
+        config: Record<string, unknown>,
+        owner: { id: string; tenantId: string }
+    ): Promise<{ sealed: string | null; config: Record<string, unknown> }> {
+        if (!key) {
+            return { sealed: null, config };
+        }
+        if (!isHeldByNango(provider)) {
+            return { sealed: this.cipher.encrypt(JSON.stringify({ apiKey: key } satisfies OutboundCredentials)), config };
+        }
+        return { sealed: null, config: { ...config, nangoConnectionId: await this.nango.importKey(provider, key, config, owner) } };
     }
 
-    private openOutbound(row: ConnectionProps): OutboundCredentials {
+    private async forgetInNango(provider: string, config: Record<string, unknown>): Promise<void> {
+        const ref = this.nango.refOf(provider, config);
+        if (ref) {
+            await this.nango.remove(ref);
+        }
+    }
+
+    private async outboundOf(row: ConnectionProps): Promise<OutboundCredentials> {
+        const ref = this.nango.refOf(row.provider, configOf(row));
+        return ref ? this.nango.credentials(ref) : this.openSealed(row);
+    }
+
+    private openSealed(row: ConnectionProps): OutboundCredentials {
         return row.credentialsEncrypted ? (JSON.parse(this.cipher.decrypt(row.credentialsEncrypted)) as OutboundCredentials) : {};
     }
 
-    /** US1.5.1 F4: the inbound URL is absolute when the public base URL is configured, so it can be pasted as is. */
-    private toResponse(row: ConnectionProps): ConnectionResponse {
+    private toResponse(row: ConnectionProps, link: NangoConnectLink | null = null): ConnectionResponse {
         const response = toConnectionResponse(row);
-        const base = this.configService.get('connectionConfig.inboundPublicBaseUrl', { infer: true });
-        return base && response.inboundUrl ? { ...response, inboundUrl: `${base.replace(/\/+$/, '')}${response.inboundUrl}` } : response;
+        return {
+            ...response,
+            ...(response.inboundUrl ? { inboundUrl: this.inboundUrlOf(row.provider, row.id) } : {}),
+            ...(link ? { connectLink: link.url, connectLinkExpiresAt: link.expiresAt } : {})
+        };
+    }
+
+    /** US1.5.1 F4: absolute when the public base URL is configured, so it can be pasted as is. */
+    private inboundUrlOf(provider: string, id: string): string {
+        const base = this.configService.get('connectionConfig.inboundPublicBaseUrl', { infer: true }) ?? '';
+        return `${base.replace(/\/+$/, '')}${receiverPath(provider, id)}`;
     }
 
     /**
@@ -385,7 +514,7 @@ export class ConnectionService {
         }
     }
 
-    private async findLive(id: string): Promise<ConnectionProps> {
+    async findLive(id: string): Promise<ConnectionProps> {
         const row = (await this.connection.findFirst({ where: { id, status: LIVE } })) as ConnectionProps | null;
         if (!row) {
             throw notFound(id);
@@ -396,7 +525,21 @@ export class ConnectionService {
 
 const facts = (row: ConnectionProps) => ({ connectionId: row.id, provider: row.provider, direction: row.direction, status: row.status });
 
+const withoutNangoId = ({ nangoConnectionId: _replaced, ...config }: Record<string, unknown>): Record<string, unknown> => config;
+
 const configOf = (row: ConnectionProps): Record<string, unknown> => (row.config ?? {}) as Record<string, unknown>;
+
+/** What `config` must and must not hold before the provider is called. */
+function assertConfig(provider: ConnectionProvider, config: Record<string, unknown>, credentials: AcceptedCredentials): void {
+    const invalid = (param: string, message: string): BaseException => new BaseException('invalid_request', message, HttpStatus.BAD_REQUEST, param);
+    // The host the key is sent to is built from it.
+    if (provider === ConnectionProvider.CHARGEBEE && credentials.outboundKey && !/^[a-z0-9-]{1,63}$/i.test(String(config.site ?? ''))) {
+        throw invalid('config.site', 'config.site is the name of your Chargebee site (the first part of its address)');
+    }
+}
+
+const alreadyConnected = (provider: string): BaseException =>
+    new BaseException('connection_exists', `A ${provider} connection already exists; revoke it before creating another`, HttpStatus.CONFLICT);
 
 const notFound = (id: string): BaseException => new BaseException('not_found', `Connection not found: ${id}`, HttpStatus.NOT_FOUND);
 

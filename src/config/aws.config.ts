@@ -56,6 +56,8 @@ const schema = z.object({
     }),
     s3: z.object({
         bucketName: z.string().min(1).default('campaign-assets'),
+        /** Where browsers read the public assets of the bucket (CDN or bucket origin); S3's own URL when unset. */
+        publicBaseUrl: z.string().url().optional(),
         presignedUrlExpiry: z.coerce.number().int().positive().default(3600),
         uploadPartSize: z.coerce.number().int().positive().default(5242880),
         maxConcurrentUploads: z.coerce.number().int().positive().default(4)
@@ -93,6 +95,7 @@ export default registerAs('aws', (): AwsConfig => {
         },
         s3: {
             bucketName: process.env.S3_BUCKET_NAME,
+            publicBaseUrl: process.env.S3_PUBLIC_BASE_URL || undefined,
             presignedUrlExpiry: process.env.S3_PRESIGNED_URL_EXPIRY,
             uploadPartSize: process.env.S3_UPLOAD_PART_SIZE,
             maxConcurrentUploads: process.env.S3_MAX_CONCURRENT_UPLOADS

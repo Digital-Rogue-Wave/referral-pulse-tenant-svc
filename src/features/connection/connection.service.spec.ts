@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma-gen/generated/client';
 
 import { ConnectionProvider, ConnectionStatus, receiverPath } from '@domains/connection';
+import type { IAuthenticatedUser } from '@app/types';
 
 import { ConnectionService } from './connection.service';
 import { ProviderSecretCipher } from './provider-secret.cipher';
@@ -20,6 +21,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     id: CONNECTION_ID,
     tenantId: TENANT_ID,
     provider: ConnectionProvider.STRIPE,
+    purpose: 'billing',
     direction: 'inbound',
     status: ConnectionStatus.PENDING_VERIFICATION,
     name: null,
@@ -37,7 +39,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     ...overrides
 });
 
-const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: string | null } = {}) => {
+const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: { code: string; message: string }; manages?: boolean } = {}) => {
     const delegate = {
         create: jest.fn().mockImplementation(({ data }) => Promise.resolve(row(data))),
         update: jest.fn().mockImplementation(({ data }) => Promise.resolve(row(data))),
@@ -47,6 +49,20 @@ const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: string 
     const scopedFindFirst = jest.fn();
     const emitted: { name: string; event: { payload?: Record<string, unknown>; userId?: string } }[] = [];
     const check = jest.fn().mockResolvedValue(options.testFailure ?? null);
+    // The rule of which connection is bound is the real one; only the calls to Nango are stubbed.
+    const refOf = (provider: string, config: Record<string, unknown>) =>
+        config.nangoConnectionId ? { connectionId: config.nangoConnectionId, providerConfigKey: provider } : null;
+    const nango = {
+        refOf,
+        importKey: jest.fn().mockResolvedValue('nango-1'),
+        connectLink: jest.fn().mockResolvedValue({ url: 'https://connect.nango.dev/x', expiresAt: new Date('2026-12-12T10:30:00Z') }),
+        findAuthorised: jest.fn().mockResolvedValue(null),
+        belongsTo: jest.fn().mockResolvedValue(true),
+        credentials: jest.fn().mockResolvedValue({ apiKey: 'nango-held-key' }),
+        remove: jest.fn().mockResolvedValue(undefined),
+        check: jest.fn().mockResolvedValue(options.testFailure ?? null)
+    };
+    const userHas = jest.fn().mockResolvedValue(options.manages ?? true);
     const redisSet = jest.fn().mockResolvedValue('OK');
 
     const prisma = { providerConnection: delegate, $transaction: (fn: (tx: unknown) => unknown) => fn({ providerConnection: delegate }) };
@@ -61,18 +77,20 @@ const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: string 
         { emitAfterCommit: (name: string, event: never) => emitted.push({ name, event }) } as never,
         cipher,
         { check } as never,
+        nango as never,
+        { userHas } as never,
         { setContext: jest.fn(), log: jest.fn(), warn: jest.fn() } as never,
         { getClient: () => ({ set: redisSet }) } as never,
         { get: () => options.inboundPublicBaseUrl } as never
     );
-    return { service, delegate, scopedFindFirst, emitted, check, redisSet };
+    return { service, delegate, scopedFindFirst, emitted, check, nango, userHas, redisSet };
 };
 
 const expectBadRequest = async (promise: Promise<unknown>, param: string): Promise<void> => {
     await expect(promise).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST, param });
 };
 
-describe('Connections (v5.2 API §3.16)', () => {
+describe('Connections (v5.5 API §3.16)', () => {
     describe('when the Owner creates one', () => {
         it('then a Stripe connection is inbound, pending verification, with its inbound URL and a sealed secret', async () => {
             const { service, delegate, emitted } = harness({ inboundPublicBaseUrl: 'https://api.refrev.io/' });
@@ -80,11 +98,11 @@ describe('Connections (v5.2 API §3.16)', () => {
             const response = await service.create('user-1', { provider: ConnectionProvider.STRIPE, credentials: { signingSecret: STRIPE_SECRET } });
 
             const data = delegate.create.mock.calls[0][0].data;
-            expect(data).toMatchObject({ direction: 'inbound', credentialsEncrypted: null });
+            expect(data).toMatchObject({ direction: 'inbound', purpose: 'billing', credentialsEncrypted: null });
             expect(cipher.decrypt(data.signingSecretEncrypted)).toBe(STRIPE_SECRET);
             expect(response).toMatchObject({
                 status: 'pending_verification',
-                inboundUrl: `https://api.refrev.io${receiverPath('stripe', CONNECTION_ID)}`
+                inboundUrl: `https://api.refrev.io${receiverPath('stripe', data.id)}`
             });
             expect(JSON.stringify(response)).not.toContain(STRIPE_SECRET);
             expect(emitted[0]).toMatchObject({
@@ -142,7 +160,43 @@ describe('Connections (v5.2 API §3.16)', () => {
                 { provider: ConnectionProvider.PADDLE, credentials: { signingSecret: STRIPE_SECRET, apiKey: 'k-0000000001' } },
                 'credentials.api_key'
             ],
-            ['no outbound credential for Wise', { provider: ConnectionProvider.WISE, credentials: {} }, 'credentials.api_key'],
+            [
+                'no outbound credential for Borderless',
+                { provider: ConnectionProvider.BORDERLESS, credentials: { signingSecret: STRIPE_SECRET } },
+                'credentials.api_key'
+            ],
+            [
+                'a Stripe secret key',
+                { provider: ConnectionProvider.STRIPE, credentials: { signingSecret: STRIPE_SECRET, restrictedKey: 'sk_live_0000001' } },
+                'credentials.restricted_key'
+            ],
+            [
+                'a Chargebee key without its site',
+                {
+                    provider: ConnectionProvider.CHARGEBEE,
+                    credentials: { basicAuthUser: 'cb', basicAuthPassword: 'pa55word!', restrictedKey: 'live_key_01' }
+                },
+                'config.site'
+            ],
+            [
+                'a Chargebee site that is another host',
+                {
+                    provider: ConnectionProvider.CHARGEBEE,
+                    credentials: { basicAuthUser: 'cb', basicAuthPassword: 'pa55word!', restrictedKey: 'live_key_01' },
+                    config: { site: 'evil.test/x' }
+                },
+                'config.site'
+            ],
+            [
+                'an oauth code for HubSpot',
+                { provider: ConnectionProvider.HUBSPOT, credentials: { oauthCode: 'code-0001' } },
+                'credentials.oauth_code'
+            ],
+            [
+                'a Nango connection named by the client',
+                { provider: ConnectionProvider.HUBSPOT, config: { nangoConnectionId: 'someone-elses' } },
+                'config'
+            ],
             ['credentials on Zapier', { provider: ConnectionProvider.ZAPIER, credentials: { apiKey: 'k-0000000001' } }, 'credentials'],
             [
                 'half a Chargebee pair',
@@ -153,15 +207,80 @@ describe('Connections (v5.2 API §3.16)', () => {
             await expectBadRequest(harness().service.create('user-1', dto as never), param);
         });
 
-        it('then a second live connection for the same provider is a 409', async () => {
-            const { service, delegate } = harness();
+        const stripeWithKey = {
+            provider: ConnectionProvider.STRIPE,
+            credentials: { signingSecret: STRIPE_SECRET, restrictedKey: 'rk_live_0000001' }
+        };
+
+        it('then a second live connection for the same provider is a 409 connection_exists, before Nango is called', async () => {
+            const { service, scopedFindFirst, nango, delegate } = harness();
+            scopedFindFirst.mockResolvedValue(row());
+
+            await expect(service.create('user-1', stripeWithKey)).rejects.toMatchObject({ code: 'connection_exists', status: HttpStatus.CONFLICT });
+            expect(nango.importKey).not.toHaveBeenCalled();
+            expect(delegate.create).not.toHaveBeenCalled();
+        });
+
+        it('then of two created at once the loser is a 409 too, and its key leaves Nango', async () => {
+            const { service, delegate, nango } = harness();
             delegate.create.mockRejectedValue(uniqueViolation());
 
-            await expect(
-                service.create('user-1', { provider: ConnectionProvider.STRIPE, credentials: { signingSecret: STRIPE_SECRET } })
-            ).rejects.toMatchObject({
-                status: HttpStatus.CONFLICT
+            await expect(service.create('user-1', stripeWithKey)).rejects.toMatchObject({ code: 'connection_exists' });
+            expect(nango.remove).toHaveBeenCalledWith({ connectionId: 'nango-1', providerConfigKey: 'stripe' });
+        });
+
+        it('then a Stripe connection with a restricted key is both ways, and the key is in Nango, not here (US1.5.13)', async () => {
+            const { service, delegate, nango } = harness();
+
+            const response = await service.create('user-1', stripeWithKey);
+
+            const data = delegate.create.mock.calls[0][0].data;
+            expect(nango.importKey).toHaveBeenCalledWith('stripe', 'rk_live_0000001', {}, { id: data.id, tenantId: TENANT_ID });
+            expect(data).toMatchObject({ direction: 'both', credentialsEncrypted: null, config: { nangoConnectionId: 'nango-1' } });
+            expect(JSON.stringify(data)).not.toContain('rk_live_0000001');
+            expect(response.config).toEqual({});
+        });
+
+        it('then HubSpot answers with the page where the tenant authorises it, and needs no credential', async () => {
+            const { service, nango } = harness({ inboundPublicBaseUrl: 'https://api.refrev.io' });
+
+            const response = await service.create('user-1', { provider: ConnectionProvider.HUBSPOT });
+
+            expect(response).toMatchObject({ purpose: 'crm', direction: 'both', connectLink: 'https://connect.nango.dev/x' });
+            expect(nango.connectLink).toHaveBeenCalledWith('hubspot', {}, expect.objectContaining({ id: response.id }), response.inboundUrl);
+        });
+    });
+
+    describe('when someone lists the connections (US1.5.10)', () => {
+        const reader: IAuthenticatedUser = { userId: 'u2', tenantId: TENANT_ID, source: 'dashboard' };
+
+        it('then who manages them sees them in full, checked live', async () => {
+            const { service, scopedFindFirst, userHas } = harness();
+            scopedFindFirst.mockResolvedValue(row());
+
+            await expect(service.findOne(CONNECTION_ID, reader)).resolves.toHaveProperty('config');
+            expect(userHas).toHaveBeenCalledWith('u2', TENANT_ID, 'api_keys:manage');
+        });
+
+        it('then anyone else gets exactly five fields', async () => {
+            const { service, scopedFindFirst } = harness({ manages: false });
+            scopedFindFirst.mockResolvedValue(row({ config: { accountId: 'acct_1' } }));
+
+            await expect(service.findOne(CONNECTION_ID, reader)).resolves.toEqual({
+                id: CONNECTION_ID,
+                provider: 'stripe',
+                purpose: 'billing',
+                direction: 'inbound',
+                status: 'pending_verification'
             });
+        });
+
+        it('then a Super Admin sees them in full without a Keto grant in the tenant', async () => {
+            const { service, scopedFindFirst, userHas } = harness({ manages: false });
+            scopedFindFirst.mockResolvedValue(row());
+
+            await expect(service.findOne(CONNECTION_ID, { ...reader, userId: '', source: 'super_admin' })).resolves.toHaveProperty('config');
+            expect(userHas).not.toHaveBeenCalled();
         });
     });
 
@@ -187,12 +306,47 @@ describe('Connections (v5.2 API §3.16)', () => {
 
         it('then an outbound-only rotation replaces the credential with no grace period', async () => {
             const { service, delegate, scopedFindFirst, emitted } = harness();
-            scopedFindFirst.mockResolvedValue(row({ provider: 'wise', direction: 'both', signingSecretEncrypted: null }));
+            scopedFindFirst.mockResolvedValue(row({ provider: 'borderless', direction: 'both' }));
 
-            await service.rotate(CONNECTION_ID, 'user-1', { credentials: { apiKey: 'wise-key-000000002' } });
+            await service.rotate(CONNECTION_ID, 'user-1', { credentials: { apiKey: 'borderless-key-000000002' } });
 
             expect(delegate.update.mock.calls[0][0].data).not.toHaveProperty('previousSigningSecretEncrypted');
             expect(emitted[0]!.event.payload).toMatchObject({ oldSecretValidUntil: null });
+        });
+
+        it('then adding a restricted key to an inbound Stripe connection turns it both ways (US1.5.13)', async () => {
+            const { service, delegate, scopedFindFirst, emitted } = harness();
+            scopedFindFirst.mockResolvedValue(row({ status: 'active' }));
+
+            await service.rotate(CONNECTION_ID, 'user-1', { credentials: { restrictedKey: 'rk_live_0000002' } });
+
+            expect(delegate.update.mock.calls[0][0].data).toEqual({
+                direction: 'both',
+                credentialsEncrypted: null,
+                config: { nangoConnectionId: 'nango-1' }
+            });
+            expect(emitted[0]!.event.payload).toMatchObject({ direction: 'both' });
+        });
+
+        it('then the key it replaces leaves Nango only once the new one is stored', async () => {
+            const { service, delegate, scopedFindFirst, nango } = harness();
+            scopedFindFirst.mockResolvedValue(row({ direction: 'both', config: { nangoConnectionId: 'nango-0' } }));
+            delegate.update.mockRejectedValueOnce(new Error('database down'));
+
+            await expect(service.rotate(CONNECTION_ID, 'user-1', { credentials: { restrictedKey: 'rk_live_0000002' } })).rejects.toThrow();
+            expect(nango.remove).not.toHaveBeenCalledWith({ connectionId: 'nango-0', providerConfigKey: 'stripe' });
+
+            await service.rotate(CONNECTION_ID, 'user-1', { credentials: { restrictedKey: 'rk_live_0000002' } });
+            expect(nango.remove).toHaveBeenCalledWith({ connectionId: 'nango-0', providerConfigKey: 'stripe' });
+        });
+
+        it('then HubSpot gets a new link, with nothing to send', async () => {
+            const { service, scopedFindFirst } = harness();
+            scopedFindFirst.mockResolvedValue(row({ provider: 'hubspot', direction: 'both', signingSecretEncrypted: null }));
+
+            await expect(service.rotate(CONNECTION_ID, 'user-1', { credentials: {} })).resolves.toMatchObject({
+                connectLink: 'https://connect.nango.dev/x'
+            });
         });
 
         it('then an empty rotation is a 400 and a revoked connection a 404', async () => {
@@ -211,33 +365,50 @@ describe('Connections (v5.2 API §3.16)', () => {
         it('then a passing outbound check activates a pending connection once', async () => {
             const { service, scopedFindFirst, check, emitted } = harness();
             scopedFindFirst.mockResolvedValue(
-                row({ provider: 'wise', direction: 'both', credentialsEncrypted: cipher.encrypt('{"apiKey":"wise-key-1"}') })
+                row({ provider: 'borderless', direction: 'both', credentialsEncrypted: cipher.encrypt('{"apiKey":"borderless-key-1"}') })
             );
 
             const result = await service.test(CONNECTION_ID, 'user-1');
 
-            expect(check).toHaveBeenCalledWith('wise', { apiKey: 'wise-key-1' }, {});
-            expect(result).toMatchObject({ ok: true, status: 'active', failure: null });
+            expect(check).toHaveBeenCalledWith('borderless', 'borderless-key-1', {});
+            expect(result).toEqual({ ok: true, checkedAt: expect.any(Date), error: null });
             expect(emitted[0]).toMatchObject({ name: 'connection.verified', event: { payload: { source: 'test', status: 'active' } } });
         });
 
-        it('then a failing check reports why and leaves the status alone', async () => {
-            const { service, scopedFindFirst, emitted } = harness({ testFailure: 'provider answered HTTP 401' });
-            scopedFindFirst.mockResolvedValue(row({ provider: 'wise', direction: 'both' }));
+        it('then a failing check is an answer that says why, and the status stays', async () => {
+            const error = { code: 'invalid_credentials', message: 'The provider refused the credentials' };
+            const { service, scopedFindFirst, emitted } = harness({ testFailure: error });
+            scopedFindFirst.mockResolvedValue(row({ provider: 'borderless', direction: 'both' }));
 
-            await expect(service.test(CONNECTION_ID, 'user-1')).resolves.toMatchObject({
-                ok: false,
-                failure: 'provider answered HTTP 401',
-                status: 'pending_verification'
-            });
+            await expect(service.test(CONNECTION_ID, 'user-1')).resolves.toMatchObject({ ok: false, error });
             expect(emitted).toHaveLength(0);
         });
 
-        it('then an inbound-only connection is a 409: it activates on its first verified callback', async () => {
+        it('then an inbound Stripe connection answers that no key is stored', async () => {
             const { service, scopedFindFirst } = harness();
             scopedFindFirst.mockResolvedValue(row());
 
-            await expect(service.test(CONNECTION_ID, 'user-1')).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
+            await expect(service.test(CONNECTION_ID, 'user-1')).resolves.toMatchObject({ ok: false, error: { code: 'invalid_credentials' } });
+        });
+
+        it('then a connection the tenant authorised by link is found in Nango, kept and activated', async () => {
+            const { service, scopedFindFirst, delegate, nango, emitted } = harness();
+            scopedFindFirst.mockResolvedValue(row({ provider: 'tremendous', purpose: 'payout', direction: 'both' }));
+            nango.findAuthorised.mockResolvedValue('nango-7');
+
+            await expect(service.test(CONNECTION_ID, 'user-1')).resolves.toMatchObject({ ok: true });
+
+            expect(delegate.updateMany.mock.calls[0][0].data).toEqual({ config: { nangoConnectionId: 'nango-7' } });
+            expect(nango.check).toHaveBeenCalledWith('tremendous', { connectionId: 'nango-7', providerConfigKey: 'tremendous' });
+            expect(emitted[0]!.name).toBe('connection.verified');
+        });
+
+        it('then one whose link was never used says so', async () => {
+            const { service, scopedFindFirst, nango } = harness();
+            scopedFindFirst.mockResolvedValue(row({ provider: 'hubspot', purpose: 'crm', direction: 'both' }));
+
+            await expect(service.test(CONNECTION_ID, 'user-1')).resolves.toMatchObject({ ok: false, error: { code: 'invalid_credentials' } });
+            expect(nango.check).not.toHaveBeenCalled();
         });
     });
 
@@ -254,6 +425,25 @@ describe('Connections (v5.2 API §3.16)', () => {
                 name: 'connection.verified',
                 event: { userId: 'service:ingestion-svc', payload: { source: 'callback' } }
             });
+        });
+
+        it('then a CRM authorisation is kept with the connection it was made for', async () => {
+            const { service, delegate, nango } = harness();
+            delegate.findFirst.mockResolvedValue(row({ provider: 'hubspot', direction: 'both' }));
+
+            await service.markVerifiedByCallback(CONNECTION_ID, 'ingestion-svc', 'nango-7');
+
+            expect(nango.belongsTo).toHaveBeenCalledWith('hubspot', {}, 'nango-7', CONNECTION_ID);
+            expect(delegate.updateMany.mock.calls[0][0].data).toEqual({ config: { nangoConnectionId: 'nango-7' } });
+        });
+
+        it('then an authorisation made for another connection is refused and nothing changes', async () => {
+            const { service, delegate, nango } = harness();
+            delegate.findFirst.mockResolvedValue(row({ provider: 'hubspot', direction: 'both' }));
+            nango.belongsTo.mockResolvedValue(false);
+
+            await expect(service.markVerifiedByCallback(CONNECTION_ID, 'ingestion-svc', 'nango-7')).rejects.toMatchObject({ status: 400 });
+            expect(delegate.updateMany).not.toHaveBeenCalled();
         });
 
         it('then a later report changes nothing and announces nothing', async () => {
@@ -300,9 +490,9 @@ describe('Connections (v5.2 API §3.16)', () => {
             await expect(service.findForReceiver(ConnectionProvider.ZAPIER, CONNECTION_ID)).resolves.toBeNull();
 
             delegate.findFirst.mockResolvedValueOnce(
-                row({ provider: 'wise', direction: 'both', credentialsEncrypted: cipher.encrypt('{"apiKey":"wise-key-1"}') })
+                row({ provider: 'borderless', direction: 'both', credentialsEncrypted: cipher.encrypt('{"apiKey":"borderless-key-1"}') })
             );
-            expect(JSON.stringify(await service.findForReceiver(ConnectionProvider.WISE, CONNECTION_ID))).not.toContain('wise-key-1');
+            expect(JSON.stringify(await service.findForReceiver(ConnectionProvider.BORDERLESS, CONNECTION_ID))).not.toContain('borderless-key-1');
         });
     });
 
@@ -310,14 +500,27 @@ describe('Connections (v5.2 API §3.16)', () => {
         it('then it gets the outbound credential and the read is audited under the calling service', async () => {
             const { service, delegate, emitted } = harness();
             delegate.findFirst.mockResolvedValue(
-                row({ provider: 'wise', direction: 'both', status: 'active', credentialsEncrypted: cipher.encrypt('{"apiKey":"wise-key-1"}') })
+                row({
+                    provider: 'borderless',
+                    direction: 'both',
+                    status: 'active',
+                    credentialsEncrypted: cipher.encrypt('{"apiKey":"borderless-key-1"}')
+                })
             );
 
             await expect(service.credentialFor(CONNECTION_ID, 'payout-worker')).resolves.toMatchObject({
-                credentials: { apiKey: 'wise-key-1' },
+                credentials: { apiKey: 'borderless-key-1' },
                 status: 'active'
             });
             expect(emitted[0]).toMatchObject({ name: 'connection.credential_read', event: { userId: 'service:payout-worker' } });
+        });
+
+        it('then a credential Nango holds is read there, through the same audited route', async () => {
+            const { service, delegate, emitted } = harness();
+            delegate.findFirst.mockResolvedValue(row({ direction: 'both', status: 'active', config: { nangoConnectionId: 'nango-1' } }));
+
+            await expect(service.credentialFor(CONNECTION_ID, 'reward-svc')).resolves.toMatchObject({ credentials: { apiKey: 'nango-held-key' } });
+            expect(emitted[0]!.name).toBe('connection.credential_read');
         });
 
         it('then a revoked connection is unknown and nothing is audited', async () => {
@@ -336,7 +539,7 @@ describe('Connections (v5.2 API §3.16)', () => {
                 direction: 'both',
                 status: 'active',
                 signingSecretEncrypted: cipher.encrypt('hubspot_secret_000001'),
-                credentialsEncrypted: cipher.encrypt('{"oauthCode":"oauth-code-hubspot-01"}')
+                credentialsEncrypted: cipher.encrypt('{"apiKey":"oauth-code-hubspot-01"}')
             });
 
         it('then connection.sync_failed carries the job and the reason, and the status stays', async () => {
@@ -409,6 +612,15 @@ describe('Connections (v5.2 API §3.16)', () => {
             expect(delegate.update.mock.calls[0][0].data).toMatchObject({ status: 'revoked', revokedAt: expect.any(Date) });
             expect(emitted[0]).toMatchObject({ name: 'connection.revoked', event: { payload: { status: 'revoked', direction: 'inbound' } } });
             expect(redisSet).toHaveBeenCalledWith(`connection-revoked:${CONNECTION_ID}`, '1', 'EX', 3600);
+        });
+
+        it('then the credential Nango holds is deleted there', async () => {
+            const { service, scopedFindFirst, nango } = harness();
+            scopedFindFirst.mockResolvedValue(row({ config: { nangoConnectionId: 'nango-1' } }));
+
+            await service.revoke(CONNECTION_ID, 'user-1');
+
+            expect(nango.remove).toHaveBeenCalledWith({ connectionId: 'nango-1', providerConfigKey: 'stripe' });
         });
     });
 });

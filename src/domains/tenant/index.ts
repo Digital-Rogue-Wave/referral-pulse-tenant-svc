@@ -21,7 +21,6 @@ import { Type } from 'class-transformer';
 
 import { BillingPlanEnum } from '@common/enums/billing.enum';
 import { BaseResponseMapper } from '@common/helper';
-import { InvitationResponse } from '@domains/invitation';
 
 // ============================================================
 // Enums (canonical definition lives in tenant.types.ts)
@@ -198,6 +197,17 @@ export class UpdateTenantSettingsDto {
     @MaxLength(2048)
     websiteUrl?: string | null;
 
+    @ApiPropertyOptional({
+        type: String,
+        nullable: true,
+        description: "v5.5: the client's privacy notice, linked from every invitation and shown at the claim"
+    })
+    @IsOptional()
+    @ValidateIf((_dto, value) => value !== null)
+    @IsUrl({ protocols: ['https'], require_protocol: true })
+    @MaxLength(2048)
+    privacyNoticeUrl?: string | null;
+
     @ApiPropertyOptional({ type: TenantBrandDto, nullable: true, description: 'v5.3: the widget brand' })
     @IsOptional()
     @ValidateIf((_dto, value) => value !== null)
@@ -205,16 +215,10 @@ export class UpdateTenantSettingsDto {
     @Type(() => TenantBrandDto)
     brand?: TenantBrandDto | null;
 
-    @ApiPropertyOptional({ enum: PAYOUT_SCHEDULES, description: 'v5.3: money configuration — needs `password`' })
+    @ApiPropertyOptional({ enum: PAYOUT_SCHEDULES, description: 'Money configuration: changing it needs a sign-in from the last five minutes' })
     @IsOptional()
     @IsIn(PAYOUT_SCHEDULES)
     payoutSchedule?: PayoutSchedule;
-
-    @ApiPropertyOptional({ description: 'v5.3 R-ACT-08: asked again to change the payout schedule (money configuration)' })
-    @IsOptional()
-    @IsString()
-    @IsNotEmpty()
-    password?: string;
 }
 
 /** `GET` and `PATCH /v1/tenant/settings`: the settings the Owner changes there. */
@@ -234,11 +238,44 @@ export class TenantSettingsResponse {
     @ApiProperty({ type: String, nullable: true })
     websiteUrl!: string | null;
 
+    @ApiProperty({ type: String, nullable: true })
+    privacyNoticeUrl!: string | null;
+
     @ApiProperty({ type: TenantBrandDto, nullable: true })
     brand!: TenantBrandDto | null;
 
     @ApiProperty({ enum: PAYOUT_SCHEDULES })
     payoutSchedule!: PayoutSchedule;
+}
+
+/** v5.5 API §3.17: the logo formats the widget shows, and the extension each is stored under. */
+export const LOGO_TYPES = { 'image/png': 'png', 'image/svg+xml': 'svg', 'image/jpeg': 'jpg' } as const;
+export type LogoContentType = keyof typeof LOGO_TYPES;
+export const MAX_LOGO_BYTES = 1024 * 1024;
+
+/** `POST /v1/tenant/brand/logo-upload` (US1.7.7). */
+export class LogoUploadDto {
+    @ApiProperty({ enum: Object.keys(LOGO_TYPES) })
+    @IsIn(Object.keys(LOGO_TYPES))
+    contentType!: LogoContentType;
+
+    @ApiProperty({ minimum: 1, maximum: MAX_LOGO_BYTES })
+    @IsInt()
+    @Min(1)
+    @Max(MAX_LOGO_BYTES)
+    sizeBytes!: number;
+}
+
+/** Where to PUT the file, and what to send as `brand.logo_url` afterwards. */
+export class LogoUploadResponse {
+    @ApiProperty()
+    uploadUrl!: string;
+
+    @ApiProperty()
+    publicUrl!: string;
+
+    @ApiProperty()
+    expiresAt!: Date;
 }
 
 export class TransferOwnershipDto {
@@ -490,14 +527,6 @@ export class DeletionScheduledResponse {
     deletionReason?: string | null;
 }
 
-/** v5.3 API §3.17 `POST /v1/tenant/close`: the Owner's password is asked again (R-ACT-12). */
-export class CloseTenantDto {
-    @ApiProperty({ description: "The acting user's password, re-confirmed before closing the account" })
-    @IsString()
-    @IsNotEmpty()
-    password!: string;
-}
-
 /** A closing account: read and export only until `exportWindowEndsAt`, then its data is deleted (`tenant.closed`). */
 export class TenantClosureResponse {
     @ApiProperty()
@@ -580,13 +609,25 @@ class TenantResponseMapper extends BaseResponseMapper<TenantProps, TenantRespons
 
 export const tenantResponseMapper = new TenantResponseMapper();
 
-/** US1.1.1: the tenant a platform admin created, and the invitation its Owner joins through. */
+/** v5.5 US1.1.7: the Owner of a tenant a platform admin created, and how long their account-setup link lasts. */
+export class OwnerSetupResponse {
+    @ApiProperty()
+    ownerUserId!: string;
+
+    @ApiProperty()
+    ownerEmail!: string;
+
+    @ApiProperty({ description: 'The link itself is only ever in the email to the Owner' })
+    setupLinkExpiresAt!: Date;
+}
+
+/** US1.1.1: the tenant a platform admin created, and its Owner. */
 export class AdminTenantCreatedResponse {
     @ApiProperty({ type: () => TenantResponse })
     tenant!: TenantResponse;
 
-    @ApiProperty({ type: () => InvitationResponse })
-    ownerInvitation!: InvitationResponse;
+    @ApiProperty({ type: () => OwnerSetupResponse })
+    owner!: OwnerSetupResponse;
 }
 
 /** One active widget signing secret (v5.2 API §3.17, US1.5.5). */
@@ -645,8 +686,14 @@ export class TenantRecordResponse {
     @ApiProperty({ description: 'A card is on file (Stripe Billing)' })
     cardOnFile!: boolean;
 
+    @ApiProperty({ description: 'ISO 4217: the currency of cross-campaign totals' })
+    reportingCurrency!: string;
+
     @ApiProperty({ type: String, nullable: true })
     websiteUrl!: string | null;
+
+    @ApiProperty({ type: String, nullable: true })
+    privacyNoticeUrl!: string | null;
 
     @ApiProperty({ type: TenantBrandDto, nullable: true })
     brand!: TenantBrandDto | null;

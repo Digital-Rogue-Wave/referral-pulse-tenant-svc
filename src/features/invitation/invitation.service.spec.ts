@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { mock, MockProxy } from 'jest-mock-extended';
-import { ConflictException, BadRequestException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '@app/database/database.service';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
@@ -25,6 +25,7 @@ describe('InvitationService', () => {
     let txEventEmitter: MockProxy<TransactionEventEmitterService>;
     let usersService: MockProxy<UsersService>;
     let delegate: { findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    let findTenant: jest.Mock;
     let tx: { invitation: { updateMany: jest.Mock; create: jest.Mock; update: jest.Mock } };
 
     const tenantId = 'tenant-123';
@@ -55,6 +56,8 @@ describe('InvitationService', () => {
         tx.invitation.create = delegate.create;
         tenantAware.withTenantFilter.mockImplementation((w) => ({ ...w, tenantId }) as never);
         prisma.invitation = { findUnique: jest.fn(), update: jest.fn() } as never;
+        findTenant = jest.fn().mockResolvedValue({ status: 'active' });
+        (prisma as unknown as { tenant: unknown }).tenant = { findUnique: findTenant };
         (prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx));
         usersService.roleOf.mockResolvedValue(RoleEnum.OWNER);
 
@@ -106,9 +109,26 @@ describe('InvitationService', () => {
             await expect(service.create(admin, { email: 'x@acme.com', role: RoleEnum.OWNER })).rejects.toBeInstanceOf(BaseException);
         });
 
-        it('then a duplicate pending invitation for the same email is rejected', async () => {
+        it('then inviting an address that is already pending sends the same invitation again, at the role now asked for (v5.5 US1.3.13)', async () => {
             delegate.findFirst.mockResolvedValue(pending);
-            await expect(service.create(admin, { email: 'invitee@acme.com', role: RoleEnum.OPERATOR })).rejects.toBeInstanceOf(ConflictException);
+            delegate.findUnique.mockResolvedValue(pending);
+            tx.invitation.update.mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ ...pending, ...data }));
+
+            const result = await service.create(admin, { email: 'invitee@acme.com', role: RoleEnum.VIEWER });
+
+            expect(result).toMatchObject({ id: 'inv-1', role: RoleEnum.VIEWER });
+            expect(delegate.create).not.toHaveBeenCalled();
+            expect(usersService.addInvited).toHaveBeenCalledWith(tx, { tenantId, email: pending.email, role: RoleEnum.VIEWER });
+            expect(txEventEmitter.emitAfterCommit).toHaveBeenCalledWith('invitation.resent', expect.anything());
+        });
+
+        it('then nobody is invited while the account is closing (409 tenant_closing)', async () => {
+            findTenant.mockResolvedValue({ status: 'closing' });
+            await expect(service.create(admin, { email: 'x@acme.com', role: RoleEnum.OPERATOR })).rejects.toMatchObject({
+                code: 'tenant_closing',
+                status: HttpStatus.CONFLICT
+            });
+            expect(delegate.create).not.toHaveBeenCalled();
         });
     });
 
@@ -151,6 +171,12 @@ describe('InvitationService', () => {
             usersService.identityOf.mockResolvedValue({ identityId: 'kratos-1', email: 'someone@else.com' });
             const error = await service.accept(TOKEN, invitee).catch((e: BaseException) => e);
             expect((error as BaseException).getStatus()).toBe(HttpStatus.FORBIDDEN);
+            expect(usersService.joinByInvitation).not.toHaveBeenCalled();
+        });
+
+        it('then nobody joins while the account is closing (409 tenant_closing)', async () => {
+            findTenant.mockResolvedValue({ status: 'closing' });
+            await expect(service.accept(TOKEN, invitee)).rejects.toMatchObject({ code: 'tenant_closing', status: HttpStatus.CONFLICT });
             expect(usersService.joinByInvitation).not.toHaveBeenCalled();
         });
 

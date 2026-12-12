@@ -15,6 +15,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { randomBytes } from 'crypto';
 
 import { internalPrivateKeyBase64 } from './jwt.helper';
+import { NANGO_BASE, NANGO_KEY } from './nango.fake';
 
 // Set env overrides BEFORE AppModule is imported so ConfigModule picks them up
 process.env['NODE_ENV'] = 'test';
@@ -31,6 +32,10 @@ process.env['ORY_WEBHOOK_API_KEY'] = randomBytes(32).toString('hex');
 process.env['API_KEY_HASH_PEPPER'] = randomBytes(32).toString('hex');
 // US1.5.1 F4: the receivers' public origin, so `receiver_url` is absolute in the scenarios.
 process.env['INBOUND_PUBLIC_BASE_URL'] = 'https://in.bdd.example';
+process.env['S3_PUBLIC_BASE_URL'] = 'https://cdn.bdd.example';
+process.env['NANGO_BASE_URL'] = NANGO_BASE;
+process.env['NANGO_API_KEY'] = NANGO_KEY;
+process.env['AUTH_PLATFORM_SIGN_IN_AAL'] = 'aal2';
 
 import { AppModule } from '../../../src/app.module';
 import { requestIdMiddleware } from '../../../src/common/http-contract/request-id.middleware';

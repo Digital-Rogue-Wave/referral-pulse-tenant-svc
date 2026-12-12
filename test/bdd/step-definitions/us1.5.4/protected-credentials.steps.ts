@@ -11,6 +11,7 @@ import { ulid } from 'ulid';
 
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
+import { heldByNango } from '../../support/nango.fake';
 import { clearKetoTuples, setKetoTuples } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
@@ -65,10 +66,25 @@ Then("the lookup answers 200 with the connection's signing secret and no OAuth t
     const [lookup] = answers;
     assert.strictEqual(lookup?.status, 200, JSON.stringify(lookup?.body));
     const view = lookup.body as ReceiverView;
-    assert.deepStrictEqual([view.connection_id, view.signing_secret], [theConnection().id, CREDENTIALS['hubspot']!['signing_secret']]);
+    assert.deepStrictEqual([view.connection_id, view.signing_secret], [theConnection().id, CREDENTIALS['paypal']!['signing_secret']]);
     const shown = JSON.stringify(lookup.body);
-    assert.ok(!shown.includes(CREDENTIALS['hubspot']!['oauth_code']!), 'The lookup carries the OAuth code');
+    assert.ok(!shown.includes(CREDENTIALS['paypal']!['api_key']!), 'The lookup carries the outbound credential');
     assert.ok(!/oauth_code"|api_key"|credentials"/.test(shown), `The lookup carries an outbound field: ${shown}`);
+});
+
+Then("the lookup answers 200 without the CRM's token, which tenant_db does not hold either", async function () {
+    const [lookup] = answers;
+    assert.strictEqual(lookup?.status, 200, JSON.stringify(lookup?.body));
+    const row = await fixturesPrisma.providerConnection.findUniqueOrThrow({ where: { id: theConnection().id } });
+    assert.strictEqual(row.credentialsEncrypted, null);
+    assert.ok(!JSON.stringify([lookup.body, row]).includes(heldByNango(theConnection().id)!.credentials['access_token']!));
+});
+
+Then("each read gave the CRM's token {string}", function (token: string) {
+    assert.deepStrictEqual(
+        answers.map((answer) => (answer.body as { credentials: unknown }).credentials),
+        [{ api_key: token }, { api_key: token }]
+    );
 });
 
 Then('the credential read is refused with 403', function () {
@@ -98,7 +114,7 @@ Then(
     "Event Ingestion's next lookup gives the new signing secret, the old one only until old_secret_valid_until",
     async function (this: BddWorldInterface) {
         const view = (await receiverLookup(this)).body as ReceiverView;
-        assert.deepStrictEqual([view.signing_secret, view.previous_signing_secret], [theRotatedSecret(), CREDENTIALS['hubspot']!['signing_secret']]);
+        assert.deepStrictEqual([view.signing_secret, view.previous_signing_secret], [theRotatedSecret(), CREDENTIALS['paypal']!['signing_secret']]);
         const row = await fixturesPrisma.providerConnection.findUniqueOrThrow({ where: { id: theConnection().id } });
         assert.strictEqual(Date.parse(view.previous_secret_valid_until!), row.previousSecretValidUntil!.getTime());
     }
@@ -107,7 +123,7 @@ Then(
 // ─── AC3 ─────────────────────────────────────────────────────────────────────
 
 Then("tenant_db holds the connection's api key only sealed, and no outbox row carries it", async function () {
-    const apiKey = CREDENTIALS['wise']!['api_key']!;
+    const apiKey = CREDENTIALS['borderless']!['api_key']!;
     const row = await fixturesPrisma.providerConnection.findUniqueOrThrow({ where: { id: theConnection().id } });
     assert.ok(row.credentialsEncrypted, 'No sealed credential is stored');
     assert.ok(!JSON.stringify(row).includes(apiKey), 'The connection row holds the api key in clear');
@@ -124,7 +140,7 @@ Then("the read answers 200 with the api key in clear and the connection's config
     const [read] = answers;
     assert.strictEqual(read?.status, 200, JSON.stringify(read?.body));
     const body = read.body as { connection_id: string; credentials: unknown; config: unknown };
-    assert.deepStrictEqual([body.connection_id, body.credentials], [theConnection().id, { api_key: CREDENTIALS['wise']!['api_key'] }]);
+    assert.deepStrictEqual([body.connection_id, body.credentials], [theConnection().id, { api_key: CREDENTIALS['borderless']!['api_key'] }]);
     assert.ok(body.config && typeof body.config === 'object', `No config: ${JSON.stringify(read.body)}`);
 });
 

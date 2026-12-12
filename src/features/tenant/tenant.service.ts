@@ -14,12 +14,14 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { DateService } from '@common/helper/date.service';
 import { KratosService } from '@common/auth/kratos.service';
+import { RecentAuthenticationService } from '@common/auth/recent-authentication.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
 
 import { SubdomainService } from '../dns/subdomain.service';
 import { DnsVerificationService } from '../dns/dns-verification.service';
 import { FilesService } from '../files/files.service';
 import { UsersService, MemberIdentity } from '../users/users.service';
+import { BrandLogoService } from './brand-logo.service';
 import { WidgetSecretVault } from './widget-secret.vault';
 import { BillingPlanEnum } from '@common/enums/billing.enum';
 
@@ -43,7 +45,6 @@ import {
     TenantRecordResponse,
     PayoutSchedule,
     SignupSource,
-    CloseTenantDto,
     TenantClosureResponse,
     CLOSURE_EXPORT_WINDOW_DAYS
 } from '@domains/tenant';
@@ -87,7 +88,9 @@ export class TenantService {
         private readonly kratos: KratosService,
         private readonly usersService: UsersService,
         private readonly config: ConfigService<AllConfigType>,
-        private readonly widgetSecretVault: WidgetSecretVault
+        private readonly widgetSecretVault: WidgetSecretVault,
+        private readonly recentAuthentication: RecentAuthenticationService,
+        private readonly brandLogos: BrandLogoService
     ) {
         this.logger.setContext(TenantService.name);
     }
@@ -145,7 +148,9 @@ export class TenantService {
                 planState: true,
                 trialEndsAt: true,
                 cardOnFileAt: true,
+                reportingCurrency: true,
                 websiteUrl: true,
+                privacyNoticeUrl: true,
                 brand: true,
                 payoutSchedule: true
             }
@@ -436,7 +441,11 @@ export class TenantService {
             return toTenantSettings(tenant);
         }
         if (changes.payoutSchedule) {
-            await this.assertMoneyChangeConfirmed(user, tenantId, dto.password);
+            // v5.5 API §2: the payout schedule decides when batches are sent, so it needs a recent sign-in.
+            await this.recentAuthentication.assertRecent(user);
+        }
+        if (changes.brand && dto.brand?.logoUrl) {
+            await this.brandLogos.publish(dto.brand.logoUrl);
         }
         const updateData = Object.fromEntries(
             Object.entries(changes).map(([field, change]) => [field, change.to === null && JSON_SETTINGS.has(field) ? Prisma.DbNull : change.to])
@@ -451,6 +460,7 @@ export class TenantService {
                     billingCountry: row.billingCountry,
                     retentionMonths: row.retentionMonths,
                     websiteUrl: row.websiteUrl,
+                    privacyNoticeUrl: row.privacyNoticeUrl,
                     brand: (row.brand as TenantSettingsUpdatedEvent['snapshot']['brand']) ?? null,
                     payoutSchedule: row.payoutSchedule
                 },
@@ -549,13 +559,11 @@ export class TenantService {
     // =========================================================
 
     /**
-     * `POST /v1/tenant/close`: the Owner closes the account, password asked again. The status becomes `closing` and a
+     * `POST /v1/tenant/close`: the Owner closes the account (recent sign-in, checked by the route). The status becomes `closing` and a
      * 30-day read-and-export window opens; when it ends the deletion sweep removes the data and emits `tenant.closed`.
      */
-    async close(dto: CloseTenantDto, user: IAuthenticatedUser): Promise<TenantClosureResponse> {
-        const tenantId = this.tenantContext.getTenantId()!;
-        await this.assertPasswordConfirmed(user, tenantId, dto.password);
-        return this.startClosure(tenantId, user);
+    async close(user: IAuthenticatedUser): Promise<TenantClosureResponse> {
+        return this.startClosure(this.tenantContext.getTenantId()!, user);
     }
 
     /** `POST /platform/v1/tenants/{id}/close`: a Super Admin closes an account on the client's request — the same flow. */
@@ -668,19 +676,6 @@ export class TenantService {
      * The JWT carries the application user id, not the Kratos identity id, so the
      * identity has to be resolved from `users.kratos_identity_id` first.
      */
-    /** v5.3 Product Spec R-ACT-08: changing money configuration (here the payout schedule) asks for the password again. */
-    private async assertMoneyChangeConfirmed(user: IAuthenticatedUser, tenantId: string, password: string | undefined): Promise<void> {
-        if (!password) {
-            throw new BaseException(
-                'missing_required_field',
-                'Changing the payout schedule asks for your password again',
-                HttpStatus.BAD_REQUEST,
-                'password'
-            );
-        }
-        await this.assertPasswordConfirmed(user, tenantId, password);
-    }
-
     private async assertPasswordConfirmed(user: IAuthenticatedUser, tenantId: string, password: string): Promise<void> {
         const record = await this.prisma.user.findFirst({
             where: { id: user.userId, tenantId, deletedAt: null },
@@ -817,6 +812,7 @@ function toTenantSettings(tenant: Tenant): TenantSettingsResponse {
         vatId: tenant.vatId,
         retentionMonths: tenant.retentionMonths,
         websiteUrl: tenant.websiteUrl,
+        privacyNoticeUrl: tenant.privacyNoticeUrl,
         brand: (tenant.brand as TenantSettingsResponse['brand']) ?? null,
         payoutSchedule: tenant.payoutSchedule as PayoutSchedule
     });
@@ -847,6 +843,7 @@ function settingsChanges(tenant: Tenant, dto: UpdateTenantSettingsDto): Record<s
         vatId: dto.vatId,
         retentionMonths: dto.retentionMonths,
         websiteUrl: dto.websiteUrl,
+        privacyNoticeUrl: dto.privacyNoticeUrl,
         brand: dto.brand === undefined ? undefined : dto.brand && { ...dto.brand },
         payoutSchedule: dto.payoutSchedule
     };

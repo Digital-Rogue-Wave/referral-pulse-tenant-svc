@@ -16,6 +16,7 @@ import { cursorPage, CursorPage, ListQueryDto } from '@common/http-contract/curs
 import type { AllConfigType } from '@config/config.type';
 
 import {
+    API_KEY_PREFIX,
     ApiKeyProps,
     CreateApiKeyDto,
     UpdateApiKeyDto,
@@ -90,7 +91,7 @@ export class ApiKeyService {
 
     /** Issues a new key; the raw key is in the response and nowhere else. */
     async create(userId: string, dto: CreateApiKeyDto): Promise<ApiKeyWithRawKeyResponse> {
-        const keyType = dto.keyType ?? ApiKeyType.SECRET;
+        const keyType = dto.type ?? dto.keyType ?? ApiKeyType.SECRET;
         const tenantId = this.tenantAware.getRequiredTenantId();
         // The key row and its `api_key.created` outbox row commit together.
         const { saved, rawKey } = await this.withFreshKey(keyType, (secret) =>
@@ -123,9 +124,9 @@ export class ApiKeyService {
         return apiKeyResponseMapper.toResponseWithRawKey(saved, rawKey);
     }
 
-    /** Live keys by default; `status=revoked` or `all` shows who revoked what, when and why (E1 decision D6). */
+    /** Every key, revoked ones included (v5.5 US1.4.5); `status` narrows the list. */
     async findAll(query: ApiKeyListQueryDto): Promise<CursorPage<ApiKeyResponse>> {
-        const { status = 'active', ...page } = query;
+        const { status = 'all', ...page } = query;
         const revoked = { active: { revokedAt: null }, revoked: { revokedAt: { not: null } }, all: {} }[status];
         return cursorPage(this.prisma.apiKey, this.tenantAware.withTenantFilter({ deletedAt: null, ...revoked }), page, (row) =>
             apiKeyResponseMapper.toResponse(row as ApiKeyProps)
@@ -349,7 +350,7 @@ export class ApiKeyService {
         persist: (secret: { keyHash: string; keyPrefix: string }) => Promise<ApiKeyProps>
     ): Promise<{ saved: ApiKeyProps; rawKey: string }> {
         for (let attempt = 1; ; attempt++) {
-            const rawKey = `${keyType === ApiKeyType.PUBLISHABLE ? 'rai_pub_' : 'rai_live_'}${randomBytes(32).toString('base64url')}`;
+            const rawKey = `${API_KEY_PREFIX[keyType]}${randomBytes(32).toString('base64url')}`;
             try {
                 const saved = await persist({ keyHash: this.hash(rawKey), keyPrefix: rawKey.slice(-4) });
                 return { saved, rawKey };

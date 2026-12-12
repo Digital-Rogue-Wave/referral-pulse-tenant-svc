@@ -1,10 +1,10 @@
 /**
  * Account closure (v5.3 R-ACT-12). Reuses the signed-up company of `billing-plan.steps.ts` (same Before/After clean-up).
- * The routes run through the real HTTP stack and the real Postgres; Kratos (the password re-check and the identity
+ * The routes run through the real HTTP stack and the real Postgres; Kratos (the Owner's latest sign-in and the identity
  * deletion of the saga) is stood in for with nock. The sweep is run directly, at a time past the export window.
  */
 
-import { Then, When } from '@cucumber/cucumber';
+import { Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import nock from 'nock';
 import { ulid } from 'ulid';
@@ -12,10 +12,10 @@ import { ulid } from 'ulid';
 import { TenantDeletionService } from '../../../../src/features/tenant-deletion/tenant-deletion.service';
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
+import { lastSignedIn } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 import { theCompany } from '../common/billing-plan.steps';
 
-const KRATOS_PUBLIC = 'http://localhost:4433';
 const KRATOS_ADMIN = 'http://localhost:4434';
 const DAY_MS = 86_400_000;
 
@@ -24,29 +24,12 @@ async function ownerIdentity(): Promise<string> {
     return owner.kratosIdentityId!;
 }
 
-/** Kratos answers the password re-check: the identity's email, a login flow, and the login itself. */
-async function kratosConfirms(correct: boolean): Promise<void> {
-    const identityId = await ownerIdentity();
-    nock(KRATOS_ADMIN)
-        .get(`/admin/identities/${identityId}`)
-        .reply(200, { id: identityId, traits: { email: `${identityId}@acme.com` } });
-    nock(KRATOS_PUBLIC).get('/self-service/login/api').reply(200, { id: 'flow-bdd-close' });
-    const login = nock(KRATOS_PUBLIC).post('/self-service/login').query({ flow: 'flow-bdd-close' });
-    if (correct) {
-        login.reply(200, { session: { id: 'session-bdd-close' } });
-        nock(KRATOS_ADMIN).delete('/admin/sessions/session-bdd-close').reply(204);
-    } else {
-        login.reply(400, { error: { id: 'invalid_credentials' } });
-    }
-}
-
 async function close(world: BddWorldInterface): Promise<void> {
     world.response = await world
         .agent()
         .post('/api/v1/tenant/close')
         .set('Authorization', `Bearer ${world.currentToken}`)
-        .set('Idempotency-Key', `bdd-close-${ulid()}`)
-        .send({ password: 'pw' });
+        .set('Idempotency-Key', `bdd-close-${ulid()}`);
 }
 
 const tenantRow = () => fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: theCompany().tenantId } });
@@ -59,13 +42,11 @@ async function outboxProperties(eventType: string): Promise<Record<string, unkno
 
 // ─── When ────────────────────────────────────────────────────────────────────
 
-When('I close the account with my password', async function (this: BddWorldInterface) {
-    await kratosConfirms(true);
-    await close(this);
+Given('I last signed in {int} minute(s) ago', async function (minutes: number) {
+    lastSignedIn(await ownerIdentity(), minutes);
 });
 
-When('I close the account with the wrong password', async function (this: BddWorldInterface) {
-    await kratosConfirms(false);
+When('I close the account', async function (this: BddWorldInterface) {
     await close(this);
 });
 

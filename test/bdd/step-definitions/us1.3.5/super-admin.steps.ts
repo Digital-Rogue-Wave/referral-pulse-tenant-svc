@@ -7,6 +7,7 @@
 import { After, DataTable, Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
 import * as jwt from 'jsonwebtoken';
+import type { Response } from 'supertest';
 import { ulid } from 'ulid';
 
 import { membershipTuple, tenantGrantTuples } from '../../../../src/common/auth/authz/keto-tuples';
@@ -14,7 +15,7 @@ import { ALL_PERMISSIONS } from '../../../../src/common/auth/authz/permission-ca
 import { RoleEnum } from '../../../../src/common/enums/role.enum';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma, purgeAuditRows } from '../../support/db.fixtures';
 import { makeActiveUserToken, makeHydraUserToken, makePlatformConsoleHydraToken } from '../../support/jwt.helper';
-import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
+import { ketoChecksFor, lastSignedIn, setKetoTuples } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 
 type Admin = 'first' | 'second';
@@ -26,15 +27,18 @@ interface Scene {
 }
 
 let scene: Scene | null = null;
+let accessToken = '';
 
 After({ tags: '@super-admin' }, async function () {
     if (scene) {
+        await fixturesPrisma.eventOutbox.deleteMany({ where: { tenantId: scene.tenantId } });
         await purgeAuditRows([scene.tenantId]);
         await fixturesPrisma.userRole.deleteMany({ where: { userId: scene.ownerId } });
         await fixturesPrisma.user.deleteMany({ where: { tenantId: scene.tenantId } });
         await cleanupTenant(scene.tenantId);
     }
     scene = null;
+    accessToken = '';
 });
 
 function theScene(): Scene {
@@ -42,17 +46,30 @@ function theScene(): Scene {
     return scene;
 }
 
-/** The gateway's exchange of a platform-console token for a tenant request, as Traefik forwardAuth calls it. */
-function exchange(world: BddWorldInterface, admin: Admin, method: string, uri: string) {
+function gateway(world: BddWorldInterface, token: string) {
     return world
         .agent()
         .get('/internal/validate-token')
         .set('X-Gateway-Secret', process.env['GATEWAY_SHARED_SECRET']!)
-        .set('Authorization', `Bearer ${makePlatformConsoleHydraToken(theScene().staff[admin])}`)
-        .set('X-Forwarded-Method', method)
-        .set('X-Forwarded-Uri', uri)
-        .set('X-RefRev-Tenant', theScene().tenantId);
+        .set('Authorization', `Bearer ${token}`);
 }
+
+/** The platform console's two steps (v5.5 US1.2.13): sign in, then ask for the tenant's platform access token. */
+async function askAccess(world: BddWorldInterface, admin: Admin): Promise<Response> {
+    const signIn = await gateway(world, makePlatformConsoleHydraToken(theScene().staff[admin]));
+    if (signIn.status !== 200) {
+        return signIn;
+    }
+    return world
+        .agent()
+        .post(`/api/platform/v1/tenants/${theScene().tenantId}/access-token`)
+        .set('Authorization', `Bearer ${(signIn.body as { token: string }).token}`)
+        .set('Idempotency-Key', `us1213-${ulid()}`);
+}
+
+/** The gateway exchanges that token on every tenant request, as Traefik forwardAuth calls it. */
+const exchange = (world: BddWorldInterface, token: string, method: string, uri: string) =>
+    gateway(world, token).set('X-Forwarded-Method', method).set('X-Forwarded-Uri', uri);
 
 // ─── Given / When ────────────────────────────────────────────────────────────
 
@@ -84,9 +101,35 @@ Given(/^the (first|second) Super Admin loses the platform admin grant$/, functio
 When(
     /^the (first|second) Super Admin calls (GET|POST|PATCH|PUT|DELETE) "([^"]+)" on the tenant$/,
     async function (this: BddWorldInterface, admin: Admin, method: string, uri: string) {
-        this.response = await exchange(this, admin, method, uri);
+        const access = await askAccess(this, admin);
+        this.response = access.status === 200 ? await exchange(this, (access.body as { token: string }).token, method, uri) : access;
     }
 );
+
+When('the first Super Admin asks for an access token for the tenant', async function (this: BddWorldInterface) {
+    this.response = await askAccess(this, 'first');
+    accessToken = (this.response.body as { token?: string }).token ?? accessToken;
+});
+
+Given('the first Super Admin signed in without a second factor', function () {
+    lastSignedIn(theScene().staff.first, 0, 'aal1');
+});
+
+When('the tenant is closed', async function () {
+    await fixturesPrisma.tenant.update({ where: { id: theScene().tenantId }, data: { status: 'closed' } });
+});
+
+When('the trial of the tenant is locked', async function () {
+    await fixturesPrisma.tenant.update({ where: { id: theScene().tenantId }, data: { planState: 'trial_locked', trialLockedAt: new Date() } });
+});
+
+When(/^that access token is used for (GET|POST) "([^"]+)"$/, async function (this: BddWorldInterface, method: string, uri: string) {
+    this.response = await exchange(this, accessToken, method, uri);
+});
+
+When('that access token is sent to tenant-service without the gateway', async function (this: BddWorldInterface) {
+    this.response = await this.agent().get('/api/v1/users').set('Authorization', `Bearer ${accessToken}`);
+});
 
 When('the first Super Admin signs in through the tenant dashboard client', async function (this: BddWorldInterface) {
     const response = await this.agent()
@@ -99,6 +142,24 @@ When('the first Super Admin signs in through the tenant dashboard client', async
 });
 
 // ─── Then ────────────────────────────────────────────────────────────────────
+
+Then('it is a 15-minute token carrying the tenant and the Super Admin as actor', function (this: BddWorldInterface) {
+    assert.strictEqual(this.response!.status, 200, JSON.stringify(this.response!.body));
+    const claims = jwt.decode(accessToken) as { tenant_id: string; actor: string; source: string; iat: number; exp: number };
+    assert.deepStrictEqual(
+        [claims.tenant_id, claims.actor, claims.source, claims.exp - claims.iat],
+        [theScene().tenantId, `super_admin:${theScene().staff.first}`, 'platform', 900]
+    );
+    assert.strictEqual(Date.parse((this.response!.body as { expires_at: string }).expires_at), claims.exp * 1000);
+});
+
+Then('platform.access_granted is queued for the tenant, naming the Super Admin and the end of the token', async function () {
+    const rows = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: theScene().tenantId, eventType: 'platform.access_granted' } });
+    const [granted, ...more] = rows.map((row) => (row.payload as { properties: Record<string, unknown> }).properties);
+    assert.strictEqual(more.length, 0);
+    assert.strictEqual(granted?.['super_admin_id'], theScene().staff.first);
+    assert.strictEqual(Date.parse(String(granted?.['expires_at'])), (jwt.decode(accessToken) as { exp: number }).exp * 1000);
+});
 
 Then(
     'the gateway answers with a Super Admin token for the tenant holding every permission, valid at most one minute',
@@ -129,9 +190,12 @@ Then("that token lists the tenant's users", async function (this: BddWorldInterf
     );
 });
 
-Then("the tenant's audit log holds", async function (table: DataTable) {
+Then("the tenant's audit log holds these calls", async function (table: DataTable) {
     const { tenantId, staff } = theScene();
-    const rows = await fixturesPrisma.auditLog.findMany({ where: { tenantId }, orderBy: { occurredAt: 'asc' } });
+    const rows = await fixturesPrisma.auditLog.findMany({
+        where: { tenantId, action: { startsWith: 'super_admin.' } },
+        orderBy: { occurredAt: 'asc' }
+    });
     assert.deepStrictEqual(
         rows.map((row) => {
             const after = row.after as { method?: string; uri?: string } | null;

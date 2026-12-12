@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsEnum, IsNotEmpty, IsObject, IsOptional, IsString, Length, MaxLength, ValidateNested } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsObject, IsOptional, IsString, Length, MaxLength, ValidateNested } from 'class-validator';
 
 import { BaseDomainEvent } from '@domains/common/events';
 
@@ -9,8 +9,8 @@ import { BaseDomainEvent } from '@domains/common/events';
 // ============================================================
 
 /**
- * The providers a Connection may be for (v5.2 API §3.16, DB §3 `connections.provider`). Real vendors, not categories:
- * the platform calls each provider's own API, so it must know which one it is. The eight that send callbacks are
+ * The providers a Connection may be for (v5.5 API §3.16, DB §3 `connections.provider`). Real vendors, not categories:
+ * the platform calls each provider's own API, so it must know which one it is. The ten that send callbacks are
  * mirrored by event-svc's `InboundProvider`; `zapier` has no receiver (it is outbound through webhook subscriptions).
  */
 export enum ConnectionProvider {
@@ -18,8 +18,10 @@ export enum ConnectionProvider {
     PADDLE = 'paddle',
     CHARGEBEE = 'chargebee',
     PAYPAL = 'paypal',
-    WISE = 'wise',
     TREMENDOUS = 'tremendous',
+    BORDERLESS = 'borderless',
+    RUNA = 'runa',
+    TANGO = 'tango',
     HUBSPOT = 'hubspot',
     SALESFORCE = 'salesforce',
     ZAPIER = 'zapier'
@@ -39,9 +41,32 @@ export enum ConnectionStatus {
     REVOKED = 'revoked'
 }
 
+/** v5.5 DB §3 `connections.purpose`: what the tenant uses the provider for. Tremendous also serves gift cards. */
+export enum ConnectionPurpose {
+    BILLING = 'billing',
+    PAYOUT = 'payout',
+    GIFT_CARD = 'gift_card',
+    CRM = 'crm',
+    AUTOMATION = 'automation'
+}
+
+export const PURPOSE_OF: Readonly<Record<ConnectionProvider, ConnectionPurpose>> = {
+    [ConnectionProvider.STRIPE]: ConnectionPurpose.BILLING,
+    [ConnectionProvider.PADDLE]: ConnectionPurpose.BILLING,
+    [ConnectionProvider.CHARGEBEE]: ConnectionPurpose.BILLING,
+    [ConnectionProvider.PAYPAL]: ConnectionPurpose.PAYOUT,
+    [ConnectionProvider.TREMENDOUS]: ConnectionPurpose.PAYOUT,
+    [ConnectionProvider.BORDERLESS]: ConnectionPurpose.PAYOUT,
+    [ConnectionProvider.RUNA]: ConnectionPurpose.GIFT_CARD,
+    [ConnectionProvider.TANGO]: ConnectionPurpose.GIFT_CARD,
+    [ConnectionProvider.HUBSPOT]: ConnectionPurpose.CRM,
+    [ConnectionProvider.SALESFORCE]: ConnectionPurpose.CRM,
+    [ConnectionProvider.ZAPIER]: ConnectionPurpose.AUTOMATION
+};
+
 /**
- * The provider matrix fixes the direction (v5.2 tracker US1.5.1 AC3, API §3.16): billing providers send webhooks;
- * payout providers are called and send status callbacks; CRMs send contacts and receive leads; Zapier only receives,
+ * The provider matrix fixes the direction (v5.5 API §3.16): billing providers send webhooks, and are also called once
+ * their restricted key is there (`both`); payout and gift-card providers are called and send status callbacks; CRMs send contacts and receive leads; Zapier only receives,
  * through `POST /v1/webhooks`.
  */
 export const DIRECTION_OF: Readonly<Record<ConnectionProvider, ConnectionDirection>> = {
@@ -49,8 +74,10 @@ export const DIRECTION_OF: Readonly<Record<ConnectionProvider, ConnectionDirecti
     [ConnectionProvider.PADDLE]: ConnectionDirection.INBOUND,
     [ConnectionProvider.CHARGEBEE]: ConnectionDirection.INBOUND,
     [ConnectionProvider.PAYPAL]: ConnectionDirection.BOTH,
-    [ConnectionProvider.WISE]: ConnectionDirection.BOTH,
     [ConnectionProvider.TREMENDOUS]: ConnectionDirection.BOTH,
+    [ConnectionProvider.BORDERLESS]: ConnectionDirection.BOTH,
+    [ConnectionProvider.RUNA]: ConnectionDirection.BOTH,
+    [ConnectionProvider.TANGO]: ConnectionDirection.BOTH,
     [ConnectionProvider.HUBSPOT]: ConnectionDirection.BOTH,
     [ConnectionProvider.SALESFORCE]: ConnectionDirection.BOTH,
     [ConnectionProvider.ZAPIER]: ConnectionDirection.OUTBOUND
@@ -71,6 +98,7 @@ export interface ConnectionProps {
     id: string;
     tenantId: string;
     provider: string;
+    purpose: string;
     direction: string;
     status: string;
     name?: string | null;
@@ -87,10 +115,9 @@ export interface ConnectionProps {
     revokedAt?: Date | null;
 }
 
-/** What `credentials_encrypted` holds once opened: the outbound credentials, never the inbound signing secret. */
+/** The outbound credentials of a connection, opened; never the inbound signing secret. */
 export interface OutboundCredentials {
     apiKey?: string;
-    oauthCode?: string;
 }
 
 // ============================================================
@@ -98,11 +125,12 @@ export interface OutboundCredentials {
 // ============================================================
 
 /**
- * v5.2 API §3.16 `credentials`: write-only, never returned. Which fields a provider takes:
- * - `signing_secret`: the inbound webhook secret (Stripe, Paddle, Tremendous; the CRM bearer token; the PayPal app
- *   secret its verify API needs);
+ * v5.5 API §3.16 `credentials`: write-only, never returned. Which fields a provider takes:
+ * - `signing_secret`: the inbound webhook secret of the billing, payout and gift-card providers;
  * - `basic_auth_user` + `basic_auth_password`: Chargebee (with the provider IP allowlist in `config.allowed_ips`);
- * - `api_key` or `oauth_code`: the outbound credential of a payout provider or a CRM.
+ * - `restricted_key`: what a billing provider is called with (Paddle, Chargebee: an API key with the same permissions);
+ * - `api_key`: the outbound credential of PayPal, Borderless, Runa and Tango.
+ * HubSpot, Salesforce and Tremendous are authorised through `connect_link` in the response and take no outbound credential.
  */
 export class ConnectionCredentialsDto {
     @ApiPropertyOptional({ minLength: 16, maxLength: 500 })
@@ -130,6 +158,12 @@ export class ConnectionCredentialsDto {
     apiKey?: string;
 
     @ApiPropertyOptional({ maxLength: 2000 })
+    @IsOptional()
+    @IsString()
+    @Length(8, 2000)
+    restrictedKey?: string;
+
+    @ApiPropertyOptional({ maxLength: 2000, description: 'Not used: the authorisation goes through `connect_link`' })
     @IsOptional()
     @IsString()
     @Length(8, 2000)
@@ -163,7 +197,8 @@ export class CreateConnectionDto {
     credentials?: ConnectionCredentialsDto;
 
     @ApiPropertyOptional({
-        description: 'Provider settings that are not secrets — e.g. PayPal client_id / webhook_id, Chargebee allowed_ips',
+        description:
+            'Provider settings that are not secrets — e.g. environment, PayPal and Borderless client_id, Tango platform_name, Chargebee site / allowed_ips',
         type: 'object',
         additionalProperties: true
     })
@@ -184,21 +219,27 @@ export class RotateConnectionDto {
 // Responses
 // ============================================================
 
-export class ConnectionResponse {
+/** What a caller with `campaigns:read` sees (v5.5 US1.5.10): which connections exist, nothing about how they are set up. */
+export class ConnectionSummaryResponse {
     @ApiProperty()
     id!: string;
 
-    @ApiProperty()
-    tenantId!: string;
-
     @ApiProperty({ enum: ConnectionProvider })
     provider!: string;
+
+    @ApiProperty({ enum: ConnectionPurpose })
+    purpose!: string;
 
     @ApiProperty({ enum: ConnectionDirection })
     direction!: string;
 
     @ApiProperty({ enum: ConnectionStatus })
     status!: string;
+}
+
+export class ConnectionResponse extends ConnectionSummaryResponse {
+    @ApiProperty()
+    tenantId!: string;
 
     @ApiPropertyOptional()
     name?: string | null;
@@ -207,6 +248,14 @@ export class ConnectionResponse {
         description: 'Inbound and both only: where the provider sends its callbacks; absolute when INBOUND_PUBLIC_BASE_URL is set'
     })
     inboundUrl?: string;
+
+    @ApiPropertyOptional({
+        description: 'HubSpot, Salesforce and Tremendous, on create and rotate only: the page where the tenant authorises the connection'
+    })
+    connectLink?: string;
+
+    @ApiPropertyOptional()
+    connectLinkExpiresAt?: Date;
 
     @ApiProperty({ type: 'object', additionalProperties: true })
     config!: Record<string, unknown>;
@@ -230,22 +279,63 @@ export class ConnectionResponse {
     revokedAt?: Date | null;
 }
 
-/** `POST /v1/connections/{id}/test`: the outbound check's outcome. */
-export class ConnectionTestResponse {
-    @ApiProperty()
-    connectionId!: string;
+export const CONNECTION_TEST_ERROR_CODES = ['invalid_credentials', 'provider_unavailable', 'insufficient_scope', 'account_not_enabled'] as const;
+export type ConnectionTestErrorCode = (typeof CONNECTION_TEST_ERROR_CODES)[number];
 
+export class ConnectionTestError {
+    @ApiProperty({ enum: CONNECTION_TEST_ERROR_CODES })
+    code!: ConnectionTestErrorCode;
+
+    @ApiProperty({ description: 'For the operator; never a credential' })
+    message!: string;
+}
+
+/** `POST /v1/connections/{id}/test` (v5.5 US1.5.9): always `200`, a failed test is a result. */
+export class ConnectionTestResponse {
     @ApiProperty()
     ok!: boolean;
 
-    @ApiPropertyOptional({ nullable: true, description: 'Why the check failed (provider status, missing setting); never a credential' })
-    failure?: string | null;
-
-    @ApiProperty({ enum: ConnectionStatus })
-    status!: string;
-
     @ApiProperty()
     checkedAt!: Date;
+
+    @ApiProperty({ type: () => ConnectionTestError, nullable: true })
+    error!: ConnectionTestError | null;
+}
+
+/** `GET /v1/connections/{id}/lists` (v5.5 US1.5.11): one contact list of the tenant's CRM. */
+export class CrmListResponse {
+    @ApiProperty()
+    id!: string;
+
+    @ApiProperty()
+    name!: string;
+
+    @ApiProperty({ type: Number, nullable: true, description: 'Null when the CRM does not give it' })
+    size!: number | null;
+}
+
+/** `POST /v1/connections/{id}/sync` (v5.5 US1.5.11). */
+export class CrmSyncDto {
+    @ApiProperty({ maxLength: 64 })
+    @IsString()
+    @Length(1, 64)
+    listId!: string;
+
+    @ApiProperty()
+    @IsString()
+    @Length(26, 26)
+    campaignId!: string;
+
+    /** Optional here so that leaving it out is the contract's `422 lawful_basis_required`, not a validation error. */
+    @ApiProperty({ description: 'Must be true' })
+    @IsOptional()
+    @IsBoolean()
+    lawfulBasisConfirmed?: boolean;
+}
+
+export class CrmSyncResponse {
+    @ApiProperty({ description: 'Read the progress on the import record (`GET /v1/participant-imports`)' })
+    importId!: string;
 }
 
 /**
@@ -298,14 +388,26 @@ export class InternalConnectionCredentialDto {
     @ApiProperty({ enum: ConnectionStatus })
     status!: string;
 
-    @ApiProperty({ description: 'Decrypted outbound credentials (`api_key` and/or `oauth_code`)', type: 'object', additionalProperties: true })
+    @ApiProperty({
+        description: 'The outbound credential as `api_key`: the stored key, or the current OAuth access token',
+        type: 'object',
+        additionalProperties: true
+    })
     credentials!: OutboundCredentials;
 
     @ApiProperty({ type: 'object', additionalProperties: true })
     config!: Record<string, unknown>;
 }
 
-/** `POST /internal/connections/{id}/verified`: what Event Ingestion learns back. */
+/** `POST /internal/connections/{id}/verified`. */
+export class ConnectionVerifiedDto {
+    @ApiPropertyOptional({ maxLength: 255, description: 'CRM connections: the id Nango gave the authorisation that was just completed' })
+    @IsOptional()
+    @IsString()
+    @Length(1, 255)
+    nangoConnectionId?: string;
+}
+
 /** What a service reports when an outbound job on a connection failed (US1.5.2 AC3). */
 export class ConnectionSyncFailureDto {
     @ApiProperty({ description: 'The failed job: a CRM delivery, a payout batch, …', maxLength: 64 })
@@ -321,6 +423,7 @@ export class ConnectionSyncFailureDto {
     reason!: string;
 }
 
+/** `POST /internal/connections/{id}/verified`: what Event Ingestion learns back. */
 export class InternalConnectionVerifiedDto {
     @ApiProperty()
     connectionId!: string;
@@ -339,17 +442,27 @@ export class TrackingTokenKeyDto {
 // Mapper
 // ============================================================
 
+export const toConnectionSummary = ({ id, provider, purpose, direction, status }: ConnectionProps): ConnectionSummaryResponse => ({
+    id,
+    provider,
+    purpose,
+    direction,
+    status
+});
+
 /** Explicit field list: no secret or credential column is ever part of a response. */
 export function toConnectionResponse(entity: ConnectionProps): ConnectionResponse {
+    const { nangoConnectionId: _internal, ...config } = (entity.config ?? {}) as Record<string, unknown>;
     return Object.assign(new ConnectionResponse(), {
         id: entity.id,
         tenantId: entity.tenantId,
         provider: entity.provider,
+        purpose: entity.purpose,
         direction: entity.direction,
         status: entity.status,
         name: entity.name ?? null,
         ...(receivesCallbacks(entity.direction) ? { inboundUrl: receiverPath(entity.provider, entity.id) } : {}),
-        config: (entity.config ?? {}) as Record<string, unknown>,
+        config,
         lastVerifiedAt: entity.lastVerifiedAt ?? null,
         lastSyncAt: entity.lastSyncAt ?? null,
         previousSecretValidUntil: entity.previousSecretValidUntil ?? null,

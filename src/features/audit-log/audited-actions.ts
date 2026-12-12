@@ -41,6 +41,8 @@ const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEn
     'user.enabled': (e) => ({ action: 'user.enabled', targetType: 'user', targetId: e.aggregateId }),
     // v5.3 R-ACT-12: cancelling a closure during the export window names no event on the bus, only the trail.
     'tenant.closure_cancelled': (e) => ({ action: 'tenant.closure_cancelled', targetType: 'tenant', targetId: e.aggregateId }),
+    // v5.5 US1.1.7: that a setup link was sent, never the link.
+    'tenant.owner_setup_link_issued': (e) => ({ action: 'tenant.owner_setup_link_sent', targetType: 'tenant', targetId: e.aggregateId }),
     // US1.5.4 F2: every Owner read of the widget-token secret is on the trail.
     'tenant.widget_secret_revealed': (e) => ({ action: 'tenant.widget_secret_revealed', targetType: 'tenant', targetId: e.aggregateId }),
     // v5.2 US1.5.4 AC2: every service read of a connection's outbound credential is on the trail.

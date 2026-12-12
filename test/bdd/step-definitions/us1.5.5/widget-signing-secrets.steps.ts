@@ -13,7 +13,6 @@ import { WidgetSecretVault } from '../../../../src/features/tenant/widget-secret
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
@@ -56,10 +55,8 @@ function call(world: BddWorldInterface, method: 'get' | 'post', token: string | 
         const read = world.agent().get(WIDGET_SECRET);
         return token ? read.set('Authorization', `Bearer ${token}`) : read;
     }
-    return withPassword(token, (password) => {
-        const rotate = world.agent().post(`${WIDGET_SECRET}/rotate`).set('Idempotency-Key', `us155-${ulid()}`);
-        return (token ? rotate.set('Authorization', `Bearer ${token}`) : rotate).send({ password });
-    });
+    const rotate = world.agent().post(`${WIDGET_SECRET}/rotate`).set('Idempotency-Key', `us155-${ulid()}`);
+    return token ? rotate.set('Authorization', `Bearer ${token}`) : rotate;
 }
 
 function assertShownInFull(response: Response | undefined, count: number): void {
@@ -184,4 +181,19 @@ Then("tenant.widget_secret_rotated is queued with the new kid and the previous o
     );
     const payload = JSON.stringify(rows[0]!.payload);
     assert.ok(!payload.includes(newest!.secret) && !payload.includes(previous!.secret), 'A secret is in the event');
+});
+
+// ─── US1.7.8 ─────────────────────────────────────────────────────────────────
+
+Then('that rotation is refused with 409 until the previous secret ends, and the secrets are unchanged', async function () {
+    const refusal = lastAnswer();
+    assert.strictEqual(refusal?.status, 409, JSON.stringify(refusal?.body));
+    const { error } = refusal.body as { error: { code: string; retry_after?: string } };
+    assert.strictEqual(error.code, 'widget_secret_rotation_in_progress');
+    assert.strictEqual(Date.parse(error.retry_after ?? ''), Date.parse(rotation()[1]!.expires_at!));
+    assert.strictEqual(await storedColumn(), storedBefore);
+});
+
+Then('the rotation is accepted', function () {
+    assert.strictEqual(lastAnswer()?.status, 200, JSON.stringify(lastAnswer()?.body));
 });

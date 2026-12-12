@@ -116,6 +116,8 @@ export class GlobalExceptionsFilter implements ExceptionFilter {
             envelope.error.details = apiError.details.map((detail) => ({ param: toSnakeCase(detail.field), message: detail.message }));
             envelope.error.param ??= envelope.error.details[0]?.param;
         }
+        // What the contract names beside a code, e.g. `widget_secret_rotation_in_progress { retry_after }`.
+        Object.assign(envelope.error, apiError.fields);
         return envelope;
     }
 
@@ -141,6 +143,10 @@ export class GlobalExceptionsFilter implements ExceptionFilter {
         // Handle validation details array
         if (exceptionResponse.details?.errors && Array.isArray(exceptionResponse.details.errors)) {
             apiError.details = exceptionResponse.details.errors as IValidationErrorDetail[];
+        }
+
+        if (exceptionResponse.details?.fields) {
+            apiError.fields = exceptionResponse.details.fields as Record<string, unknown>;
         }
 
         return { status: exception.getStatus(), apiError };

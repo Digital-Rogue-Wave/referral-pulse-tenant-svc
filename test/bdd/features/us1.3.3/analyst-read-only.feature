@@ -2,7 +2,7 @@
 Feature: The Analyst is strictly read-only (US1.3.3)
   As an Analyst (viewer)
   I have strictly read-only access (programs, campaigns, variants, referrals, rewards, payouts, analytics:read) — never
-  analytics:query, never Connections, never a recommendation dismiss; no separate Viewer role exists
+  analytics:query, never a Connection's configuration (v5.5), never a recommendation dismiss; no separate Viewer role exists
 
   The Analyst signs in through tenant-service's own exchange, so their internal JWT carries what Keto (stood in for by
   nock) holds for the viewer role, and the live checks ask the same stand-in. Each scenario has its own tenant.
@@ -24,7 +24,7 @@ Feature: The Analyst is strictly read-only (US1.3.3)
 
 @us-1.3.3
 @ac-us-1.3.3-2
-  Scenario: The Analyst reads exactly the seven catalogue reads, and Connections are refused
+  Scenario: The Analyst reads exactly the seven catalogue reads; of Connections they may see which exist (v5.5 US1.5.10)
     Given an Analyst of a fresh tenant has signed in, Keto holding the viewer role's tuples for them
     Then the Analyst's internal JWT carries exactly these permissions
       | permission     |
@@ -39,7 +39,7 @@ Feature: The Analyst is strictly read-only (US1.3.3)
     Then the response status should be 200
     And the profile says the role is "viewer"
     When the Analyst lists the tenant's Connections
-    Then the response status should be 403
+    Then the response status should be 200
 
 @us-1.3.3
 @ac-us-1.3.3-3

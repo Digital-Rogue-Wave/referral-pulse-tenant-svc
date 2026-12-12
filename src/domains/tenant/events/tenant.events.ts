@@ -59,6 +59,7 @@ export class TenantSettingsUpdatedEvent extends BaseDomainEvent {
             billingCountry: string | null;
             retentionMonths: number;
             websiteUrl: string | null;
+            privacyNoticeUrl: string | null;
             brand: { logoUrl?: string; primaryColor?: string; font?: string } | null;
             payoutSchedule: string;
         },
@@ -299,6 +300,39 @@ export class TenantClosureCancelledEvent extends BaseDomainEvent {
     }
 }
 
+/**
+ * In-process only (v5.5 US1.1.7): the Owner of a platform-created tenant gets their account-setup link by email. The
+ * link sets a password, so this event is never published and the audit trail records only that it was sent.
+ */
+export class TenantOwnerSetupLinkIssuedEvent extends BaseDomainEvent {
+    readonly eventType = 'tenant.owner_setup_link_issued' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly recipient: { email: string; setupLink: string; expiresAt: Date; companyName: string },
+        public readonly userId?: string
+    ) {
+        super();
+    }
+}
+
+/** v5.5 Event Model `platform.access_granted`: a platform access token was minted for this tenant. Audit-only. */
+export class PlatformAccessGrantedEvent extends BaseDomainEvent {
+    readonly eventType = 'platform.access_granted' as const;
+
+    constructor(
+        public readonly aggregateId: string,
+        public readonly tenantId: string,
+        public readonly superAdminId: string,
+        public readonly expiresAt: Date,
+        public readonly grantedAt: Date,
+        public readonly userId: string
+    ) {
+        super();
+    }
+}
+
 export const TenantEvents = {
     CLOSING: 'tenant.closing',
     CLOSED: 'tenant.closed',
@@ -317,5 +351,7 @@ export const TenantEvents = {
     OWNERSHIP_TRANSFERRED: 'tenant.ownership-transferred',
     DOMAIN_VERIFIED: 'tenant.domain-verified',
     WIDGET_SECRET_REVEALED: 'tenant.widget_secret_revealed',
-    WIDGET_SECRET_ROTATED: 'tenant.widget_secret_rotated'
+    WIDGET_SECRET_ROTATED: 'tenant.widget_secret_rotated',
+    OWNER_SETUP_LINK_ISSUED: 'tenant.owner_setup_link_issued',
+    PLATFORM_ACCESS_GRANTED: 'platform.access_granted'
 } as const;

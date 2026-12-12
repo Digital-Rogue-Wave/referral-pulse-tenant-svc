@@ -71,7 +71,7 @@ describe('TrialLifecycleService', () => {
         expect(prisma.billing.update.mock.calls[0]![0].data).toMatchObject({ plan: 'trial', status: 'none', stripeSubscriptionId: null });
         expect(prisma.tenant.update).toHaveBeenCalledWith({
             where: { id: 't1' },
-            data: { plan: 'trial', stripeSubscriptionId: null, planState: 'trial_locked' }
+            data: { plan: 'trial', stripeSubscriptionId: null, planState: 'trial_locked', trialLockedAt: expect.any(Date) }
         });
         expect(emitted()).toEqual(['subscription.changed', 'tenant.plan_state_changed', 'trial.expired']);
         expect(events.emitAfterCommit.mock.calls[1]![1]).toMatchObject({
@@ -113,7 +113,10 @@ describe('TrialLifecycleService', () => {
         await service.runDailyLifecycle(NOW);
 
         expect(prisma.billing.create).toHaveBeenCalled();
-        expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { planState: 'trial_locked' } });
+        expect(prisma.tenant.update).toHaveBeenCalledWith({
+            where: { id: 't1' },
+            data: { planState: 'trial_locked', trialLockedAt: expect.any(Date) }
+        });
         expect(emitted()).toEqual(['tenant.plan_state_changed']);
     });
 });

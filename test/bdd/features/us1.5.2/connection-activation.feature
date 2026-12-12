@@ -22,14 +22,16 @@ Feature: Connection activation (US1.5.2 extensions)
 
 @extension
   Scenario: A passing outbound test activates a payout connection
-    Given that company has a "wise" connection
-    And Wise accepts that connection's api key
+    Given that company has a "borderless" connection
+    And Borderless accepts that connection's api key
     When I test that connection
     Then the response status should be 200
-    And the test passed and the connection is "active"
+    And the test passed
+    And that connection is "active" in the database
 
 @extension
-  Scenario: An inbound connection has no outbound test
+  Scenario: Testing a connection without an outbound key is answered, not refused (v5.5 US1.5.9)
     Given that company has a "stripe" connection
     When I test that connection
-    Then the response status should be 409
+    Then the response status should be 200
+    And the response should contain a "ok" field with value "false"

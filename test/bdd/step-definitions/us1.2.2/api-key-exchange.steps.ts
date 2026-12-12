@@ -11,7 +11,6 @@ import { ulid } from 'ulid';
 
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { BDD_OWNER, makeActiveUserToken } from '../../support/jwt.helper';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 
 interface CreatedKey {
@@ -53,13 +52,11 @@ Given(
     /^the Owner of tenant "([^"]+)" has created a "(secret|publishable)" API key$/,
     async function (this: BddWorldInterface, tenantId: string, keyType: string) {
         const token = makeActiveUserToken(tenantId);
-        const response = await withPassword(token, (password) =>
-            this.agent()
-                .post('/api/v1/api-keys')
-                .set('Authorization', `Bearer ${token}`)
-                .set('Idempotency-Key', `us122-${ulid()}`)
-                .send({ label: `US1.2.2 ${keyType}`, key_type: keyType, password })
-        );
+        const response = await this.agent()
+            .post('/api/v1/api-keys')
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `us122-${ulid()}`)
+            .send({ label: `US1.2.2 ${keyType}`, key_type: keyType });
         assert.strictEqual(response.status, 201, JSON.stringify(response.body));
         const body = response.body as { id: string; raw_key: string };
         key = { id: body.id, tenantId, rawKey: body.raw_key };
@@ -100,13 +97,10 @@ When('the gateway exchanges that API key', async function (this: BddWorldInterfa
 When('the Owner revokes that API key', async function (this: BddWorldInterface) {
     const { id, tenantId } = theKey();
     const token = makeActiveUserToken(tenantId);
-    const response = await withPassword(token, (password) =>
-        this.agent()
-            .delete(`/api/v1/api-keys/${id}`)
-            .set('Authorization', `Bearer ${token}`)
-            .set('Idempotency-Key', `us122-revoke-${ulid()}`)
-            .send({ password })
-    );
+    const response = await this.agent()
+        .delete(`/api/v1/api-keys/${id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('Idempotency-Key', `us122-revoke-${ulid()}`);
     assert.ok([200, 204].includes(response.status), `Revoke answered ${response.status}: ${JSON.stringify(response.body)}`);
 });
 

@@ -10,11 +10,13 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { DateService } from '@common/helper/date.service';
 import { KratosService } from '@common/auth/kratos.service';
+import { RecentAuthenticationService } from '@common/auth/recent-authentication.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { SubdomainService } from '../dns/subdomain.service';
 import { DnsVerificationService } from '../dns/dns-verification.service';
 import { FilesService } from '../files/files.service';
 import { UsersService } from '../users/users.service';
+import { BrandLogoService } from './brand-logo.service';
 import { WidgetSecretVault } from './widget-secret.vault';
 
 import moment from 'moment';
@@ -64,6 +66,8 @@ describe('TenantService.create — tenant onboarding', () => {
                 { provide: FilesService, useValue: mock<FilesService>() },
                 { provide: KratosService, useValue: mock<KratosService>() },
                 { provide: ConfigService, useValue: mock<ConfigService>() },
+                { provide: RecentAuthenticationService, useValue: mock<RecentAuthenticationService>() },
+                { provide: BrandLogoService, useValue: mock<BrandLogoService>() },
                 { provide: UsersService, useValue: users },
                 {
                     provide: WidgetSecretVault,

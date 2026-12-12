@@ -12,20 +12,30 @@ import { ulid } from 'ulid';
 
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
+import { authoriseByLink } from '../../support/nango.fake';
 import { clearKetoTuples, setKetoTuples } from '../../support/nock.setup';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
-const WISE_SANDBOX = 'https://api.sandbox.transferwise.tech';
+const BORDERLESS_SANDBOX = 'https://sandbox-api.borderless.xyz';
+const HUBSPOT_TOKEN = 'hubspot-us152-access-token';
 /** A service holding no capability in the stand-in Keto. */
 const UNGRANTED_SERVICE = 'us152-ungranted-svc';
 
-export const CREDENTIALS: Record<string, Record<string, string>> = {
+export const CREDENTIALS: Record<string, Record<string, string> | undefined> = {
     stripe: { signing_secret: 'whsec_us152_stripe_0123456789' },
-    wise: { api_key: 'wise-us152-api-key-0001' },
-    hubspot: { signing_secret: 'hubspot_us152_secret_01234', oauth_code: 'oauth-us152-hubspot-0001' }
+    borderless: { signing_secret: 'borderless_us152_0123456789', api_key: 'borderless-us152-secret-01' },
+    paypal: { signing_secret: 'paypal_us152_0123456789', api_key: 'paypal-us152-secret-0001' },
+    tremendous: { signing_secret: 'tremendous_us152_0123456789' },
+    hubspot: undefined
 };
+const CONFIG: Record<string, Record<string, string>> = {
+    borderless: { client_id: 'borderless-us152-client' },
+    paypal: { client_id: 'paypal-us152-client' }
+};
+
+/** What the Owner sends to connect a provider. */
+export const connectionBody = (provider: string): object => ({ provider, credentials: CREDENTIALS[provider], config: CONFIG[provider] });
 
 let connection: { id: string; provider: string } | null = null;
 let report: Response | null = null;
@@ -58,13 +68,11 @@ function reportSyncFailure(world: BddWorldInterface, clientId: string, jobId: st
 // ─── Given / When ────────────────────────────────────────────────────────────
 
 Given('the Owner has a {string} connection, pending verification', async function (this: BddWorldInterface, provider: string) {
-    const response = await withPassword(theOwner().token, (password) =>
-        this.agent()
-            .post('/api/v1/connections')
-            .set('Authorization', `Bearer ${theOwner().token}`)
-            .set('Idempotency-Key', `us152-${ulid()}`)
-            .send({ provider, credentials: CREDENTIALS[provider], password })
-    );
+    const response = await this.agent()
+        .post('/api/v1/connections')
+        .set('Authorization', `Bearer ${theOwner().token}`)
+        .set('Idempotency-Key', `us152-${ulid()}`)
+        .send(connectionBody(provider));
     assert.strictEqual(response.status, 201, JSON.stringify(response.body));
     assert.strictEqual((response.body as { status: string }).status, 'pending_verification');
     connection = { id: (response.body as { id: string }).id, provider };
@@ -76,11 +84,27 @@ When("Event Ingestion reports a verified callback for the Owner's connection", a
         .set('Authorization', `Bearer ${makeServiceToken('ingestion-svc')}`);
 });
 
-Given(/^Wise (accepts|refuses) the connection's api key$/, function (answer: string) {
-    nock(WISE_SANDBOX)
-        .get('/v1/profiles')
-        .matchHeader('authorization', `Bearer ${CREDENTIALS['wise']!['api_key']}`)
-        .reply(answer === 'accepts' ? 200 : 401, answer === 'accepts' ? [] : { error: 'invalid_token' });
+Given(/^Borderless (accepts|refuses) the connection's api key$/, function (answer: string) {
+    const signIn = nock(BORDERLESS_SANDBOX).post('/v1/auth/m2m/token', {
+        clientId: CONFIG['borderless']!['client_id']!,
+        clientSecret: CREDENTIALS['borderless']!['api_key']!
+    });
+    if (answer === 'refuses') {
+        signIn.reply(401, { error: 'invalid_client' });
+        return;
+    }
+    signIn.reply(200, { accessToken: 'borderless-us152-token' });
+    nock(BORDERLESS_SANDBOX).get('/v1/accounts').query({ limit: 1 }).matchHeader('authorization', 'Bearer borderless-us152-token').reply(200, {});
+});
+
+Given('the Owner has authorised HubSpot through the connect link, and Event Ingestion reported it', async function (this: BddWorldInterface) {
+    const nangoConnectionId = authoriseByLink(theConnection().id, HUBSPOT_TOKEN);
+    report = await this.agent()
+        .post(`/api/v1/internal/connections/${theConnection().id}/verified`)
+        .set('Authorization', `Bearer ${makeServiceToken('ingestion-svc')}`)
+        .send({ nango_connection_id: nangoConnectionId });
+    assert.strictEqual(report.status, 200, JSON.stringify(report.body));
+    assert.strictEqual(await statusOf(), 'active');
 });
 
 When('the Owner tests the connection', async function (this: BddWorldInterface) {
@@ -132,19 +156,18 @@ Then('connection.verified was emitted for it only once', async function () {
     assert.strictEqual((await outbox('connection.verified')).length, 1);
 });
 
-Then("the test answers 200, failed, with the provider's reason, and the connection stays {string}", async function (status: string) {
+Then('the test answers 200, failed with {string}, and the connection stays {string}', async function (code: string, status: string) {
     assert.strictEqual(report?.status, 200, JSON.stringify(report?.body));
-    const body = report?.body as { ok: boolean; failure: string | null; status: string };
-    assert.strictEqual(body.ok, false);
-    assert.ok(body.failure && body.failure.length > 0, 'No failure reason');
-    assert.deepStrictEqual([body.status, await statusOf()], [status, status]);
+    const body = report?.body as { ok: boolean; checked_at: string; error: { code: string; message: string } };
+    assert.deepStrictEqual([body.ok, body.error.code, await statusOf()], [false, code, status]);
+    assert.ok(body.error.message.length > 0 && !Number.isNaN(Date.parse(body.checked_at)), JSON.stringify(body));
     assert.strictEqual((await outbox('connection.verified')).length, 0);
 });
 
 Then('the test answers 200, passed, and the connection is {string}', async function (status: string) {
     assert.strictEqual(report?.status, 200, JSON.stringify(report?.body));
-    const body = report?.body as { ok: boolean; failure: string | null; status: string };
-    assert.deepStrictEqual([body.ok, body.failure, body.status, await statusOf()], [true, null, status, status]);
+    const body = report?.body as { ok: boolean; error: unknown };
+    assert.deepStrictEqual([body.ok, body.error, await statusOf()], [true, null, status]);
 });
 
 Then(
@@ -152,14 +175,14 @@ Then(
     async function (jobId: string, reason: string) {
         const { id, provider } = theConnection();
         assert.deepStrictEqual(await outbox('connection.sync_failed'), [
-            { connection_id: id, tenant_id: theOwner().tenantId, provider, direction: 'both', status: 'pending_verification', job_id: jobId, reason }
+            { connection_id: id, tenant_id: theOwner().tenantId, provider, direction: 'both', status: await statusOf(), job_id: jobId, reason }
         ]);
     }
 );
 
 Then("no outbox row of the tenant holds one of the connection's credentials", async function () {
     const rows = JSON.stringify(await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: theOwner().tenantId } }));
-    for (const credential of Object.values(CREDENTIALS[theConnection().provider]!)) {
+    for (const credential of [...Object.values(CREDENTIALS[theConnection().provider] ?? {}), HUBSPOT_TOKEN]) {
         assert.ok(!rows.includes(credential), `The outbox holds ${credential}`);
     }
 });

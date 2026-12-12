@@ -10,10 +10,12 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { DateService } from '@common/helper/date.service';
 import { KratosService } from '@common/auth/kratos.service';
+import { RecentAuthenticationService } from '@common/auth/recent-authentication.service';
 import { SubdomainService } from '../dns/subdomain.service';
 import { DnsVerificationService } from '../dns/dns-verification.service';
 import { FilesService } from '../files/files.service';
 import { UsersService } from '../users/users.service';
+import { BrandLogoService } from './brand-logo.service';
 import { WidgetSecretVault } from './widget-secret.vault';
 
 import type { IAuthenticatedUser } from '@app/types';
@@ -70,8 +72,19 @@ describe('TenantService — password confirmation on destructive actions', () =>
                 { provide: FilesService, useValue: mock<FilesService>() },
                 { provide: KratosService, useValue: kratos },
                 { provide: ConfigService, useValue: mock<ConfigService>() },
+                { provide: RecentAuthenticationService, useValue: mock<RecentAuthenticationService>() },
+                { provide: BrandLogoService, useValue: mock<BrandLogoService>() },
                 { provide: UsersService, useValue: mock<UsersService>() },
-                { provide: WidgetSecretVault, useValue: { mint: (createdAt: Date) => ({ raw: 'a'.repeat(64), stored: { kid: 'kid-1', secret_encrypted: 'sealed-secret', created_at: createdAt } }), toColumn: () => [] } }
+                {
+                    provide: WidgetSecretVault,
+                    useValue: {
+                        mint: (createdAt: Date) => ({
+                            raw: 'a'.repeat(64),
+                            stored: { kid: 'kid-1', secret_encrypted: 'sealed-secret', created_at: createdAt }
+                        }),
+                        toColumn: () => []
+                    }
+                }
             ]
         }).compile();
 

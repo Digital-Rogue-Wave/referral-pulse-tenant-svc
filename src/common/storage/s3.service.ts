@@ -60,7 +60,9 @@ export class S3Service implements OnModuleInit {
             region,
             endpoint: endpoint || undefined,
             credentials,
-            forcePathStyle: !!endpoint
+            forcePathStyle: !!endpoint,
+            // By default the SDK signs the checksum of the body it is given: none in a pre-signed URL, so S3 refuses the file.
+            requestChecksumCalculation: 'WHEN_REQUIRED'
         });
     }
 
@@ -216,7 +218,9 @@ export class S3Service implements OnModuleInit {
             ContentLength: options?.contentLength
         });
         return getSignedUrl(this.client, command, {
-            expiresIn: options?.expiresIn || this.presignedUrlExpiry
+            expiresIn: options?.expiresIn || this.presignedUrlExpiry,
+            // Left unsigned by default: the uploader could then store any type under this name.
+            ...(options?.signContentType ? { signableHeaders: new Set(['content-type']) } : {})
         });
     }
 

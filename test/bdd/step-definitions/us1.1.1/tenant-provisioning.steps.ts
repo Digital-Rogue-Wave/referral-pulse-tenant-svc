@@ -8,10 +8,12 @@
 
 import { After, Before, Given, Then, When } from '@cucumber/cucumber';
 import assert from 'assert';
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 
-import { BDD_STAFF_IDENTITY, makeActiveUserToken, makeInviteeToken, makePlatformToken } from '../../support/jwt.helper';
-import { denyKetoFor, stubKratosIdentity } from '../../support/nock.setup';
+import { SideEffectService } from '../../../../src/common/side-effects/side-effect.service';
+import { getTestApp } from '../../support/app.bootstrap';
+import { BDD_STAFF_IDENTITY, makeActiveUserToken, makePlatformToken } from '../../support/jwt.helper';
+import { denyKetoFor, setupLinksOf } from '../../support/nock.setup';
 import { fixturesPrisma, purgeAuditRows } from '../../support/db.fixtures';
 import type { BddWorldInterface } from '../../support/world';
 
@@ -36,13 +38,28 @@ async function removeProvisionedTenants(): Promise<void> {
     await fixturesPrisma.tenant.deleteMany({ where: { id: { in: ids } } });
 }
 
+/** What was queued for notification-service: the setup link is a secret, so no table of ours holds it. */
+let queuedEmails: string[] = [];
+let stopRecording = (): void => undefined;
+
 Before({ tags: '@tenant-provisioning' }, async function () {
+    const sideEffects = getTestApp().get(SideEffectService);
+    const original = sideEffects.createSqsSideEffect;
+    queuedEmails = [];
+    sideEffects.createSqsSideEffect = function (...args) {
+        queuedEmails.push(JSON.stringify(args));
+        return original.apply(sideEffects, args);
+    };
+    stopRecording = () => {
+        sideEffects.createSqsSideEffect = original;
+    };
     createdTenant = null;
     signedUp = [];
     await removeProvisionedTenants();
 });
 
 After({ tags: '@tenant-provisioning' }, async function () {
+    stopRecording();
     await removeProvisionedTenants();
 });
 
@@ -76,18 +93,6 @@ Given('I am signed in as a tenant Owner without the platform grant', function (t
     const userId = `user-bdd-${randomUUID()}`;
     denyKetoFor(`user:${userId}`);
     this.currentToken = makeActiveUserToken(ADMIN_TENANT_ID, userId);
-});
-
-Given("the Owner's invitation link carries the token {string}", async function (token: string) {
-    // The raw token exists only in the invitation email; the test pins a known one by its stored hash.
-    const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
-    const updated = await fixturesPrisma.invitation.updateMany({ where: { tenantId: newTenant().id }, data: { tokenHash } });
-    assert.strictEqual(updated.count, 1, 'Expected exactly one invitation on the new tenant');
-});
-
-Given('{string} is signed in with the Ory identity {string}', function (this: BddWorldInterface, email: string, identityId: string) {
-    stubKratosIdentity(identityId, email);
-    this.currentToken = makeInviteeToken(email, identityId);
 });
 
 // ─── When ────────────────────────────────────────────────────────────────────
@@ -156,21 +161,6 @@ Then('the response holds an active tenant {string}', function (this: BddWorldInt
     assert.ok(String(tenant['slug']).startsWith(SLUG_PREFIX));
 });
 
-Then('the response holds a pending {string} invitation for {string}', function (this: BddWorldInterface, role: string, email: string) {
-    const invitation = (this.response?.body as { owner_invitation?: Record<string, unknown> }).owner_invitation;
-    assert.ok(invitation, `No owner_invitation in the response: ${JSON.stringify(this.response?.body)}`);
-    assert.strictEqual(invitation['email'], email);
-    assert.strictEqual(invitation['role'], role);
-    assert.strictEqual(invitation['status'], 'pending');
-    assert.strictEqual(invitation['tenant_id'], newTenant().id);
-});
-
-Then('the response carries neither the widget token secret nor the invitation token hash', function (this: BddWorldInterface) {
-    const body = this.response?.body as { tenant: Record<string, unknown>; owner_invitation: Record<string, unknown> };
-    assert.ok(!('widget_token_secret' in body.tenant), 'tenant.widget_token_secret leaked');
-    assert.ok(!('token_hash' in body.owner_invitation), 'owner_invitation.token_hash leaked');
-});
-
 Then('both sign-ups created a tenant', function () {
     assert.strictEqual(signedUp.length, 2);
     assert.ok(
@@ -203,15 +193,6 @@ Then(
     }
 );
 
-Then('the new tenant has exactly one user: an invited {string} {string} with no Ory identity', async function (role: string, email: string) {
-    const users = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
-    assert.strictEqual(users.length, 1, `Expected one user, found ${users.length}`);
-    assert.deepStrictEqual(
-        { email: users[0]!.email, role: users[0]!.role, status: users[0]!.status, kratosIdentityId: users[0]!.kratosIdentityId },
-        { email, role, status: 'invited', kratosIdentityId: null }
-    );
-});
-
 Then(
     /^"tenant\.created" is queued exactly once for the new tenant, keyed on its id, with plan "([a-z]+)" and billing country "([A-Z]{2})"$/,
     async function (plan: string, country: string) {
@@ -224,14 +205,11 @@ Then(
     }
 );
 
-Then('that tenant.created names the invited Owner and the platform source', async function () {
+Then('that tenant.created names the Owner and the platform source', async function () {
     const [row] = await fixturesPrisma.eventOutbox.findMany({ where: { tenantId: newTenant().id, eventType: 'tenant.created' } });
-    const [invitedOwner] = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
+    const [owner] = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
     const properties = (row!.payload as { properties: Record<string, unknown> }).properties;
-    assert.deepStrictEqual(
-        [properties['owner_user_id'], properties['signup_source'], properties['website_url']],
-        [invitedOwner!.id, 'platform', null]
-    );
+    assert.deepStrictEqual([properties['owner_user_id'], properties['signup_source'], properties['website_url']], [owner!.id, 'platform', null]);
     const tenant = await fixturesPrisma.tenant.findUniqueOrThrow({ where: { id: newTenant().id }, select: { signupSource: true } });
     assert.strictEqual(tenant.signupSource, 'platform');
 });
@@ -240,14 +218,6 @@ Then('the sign-up was refused with status {int}', function (status: number) {
     assert.strictEqual(signedUp.length, 1);
     assert.strictEqual(signedUp[0]!.status, status);
     assert.strictEqual(signedUp[0]!.tenantId, null);
-});
-
-Then('the new tenant has exactly one pending {string} invitation for {string}', async function (role: string, email: string) {
-    const invitations = await fixturesPrisma.invitation.findMany({ where: { tenantId: newTenant().id } });
-    assert.strictEqual(invitations.length, 1, `Expected one invitation, found ${invitations.length}`);
-    assert.strictEqual(invitations[0]!.email, email);
-    assert.strictEqual(invitations[0]!.role, role);
-    assert.strictEqual(invitations[0]!.status, 'pending');
 });
 
 Then('{string} is queued in the outbox for the new tenant', async function (eventType: string) {
@@ -261,14 +231,51 @@ Then('the creation of the new tenant is audit-logged with the Super Admin as act
     assert.strictEqual(rows[0]!.actor, `super_admin:${BDD_STAFF_IDENTITY}`);
 });
 
-Then('{string} is the active {string} of the new tenant and still its only user', async function (email: string, role: string) {
-    const users = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id, deletedAt: null } });
-    assert.strictEqual(users.length, 1, `Expected the invited row to be activated, found ${users.length} users`);
-    assert.deepStrictEqual({ email: users[0]!.email, role: users[0]!.role, status: users[0]!.status }, { email, role, status: 'active' });
-    assert.ok(users[0]!.kratosIdentityId, 'The Ory identity was not linked on acceptance');
+Then('no account and no setup link exist for {string}', async function (email: string) {
+    assert.strictEqual(await fixturesPrisma.user.count({ where: { email } }), 0);
+    assert.strictEqual(setupLinksOf(email).length, 0);
 });
 
-Then('no invitation exists for {string}', async function (email: string) {
-    const invitations = await fixturesPrisma.invitation.count({ where: { email } });
-    assert.strictEqual(invitations, 0);
+Then('the new tenant has exactly one user: the active {string} {string}, with an identity in Kratos', async function (role: string, email: string) {
+    const users = await fixturesPrisma.user.findMany({ where: { tenantId: newTenant().id } });
+    assert.deepStrictEqual(
+        users.map((user) => [user.email, user.role, user.status, user.kratosIdentityId]),
+        [[email, role, 'active', setupLinksOf(email)[0]?.identityId]]
+    );
+    assert.strictEqual(await fixturesPrisma.invitation.count({ where: { tenantId: newTenant().id } }), 0, 'The Owner was invited as a team member');
+});
+
+Then(
+    'the response names the Owner {string}, whose link ends in 7 days, and holds no link and no secret',
+    async function (this: BddWorldInterface, email: string) {
+        const { tenant, owner } = this.response?.body as { tenant: Record<string, unknown>; owner: Record<string, string> };
+        const user = await fixturesPrisma.user.findFirstOrThrow({ where: { tenantId: newTenant().id } });
+        assert.deepStrictEqual([owner['owner_user_id'], owner['owner_email']], [user.id, email]);
+        const days = (Date.parse(owner['setup_link_expires_at']!) - Date.now()) / 86_400_000;
+        assert.ok(days > 6.9 && days <= 7, `The link ends in ${days} days`);
+        assert.ok(!('widget_token_secret' in tenant), 'tenant.widget_token_secret leaked');
+        assert.ok(!JSON.stringify(this.response?.body).includes(setupLinksOf(email)[0]!.link), 'The setup link is in the response');
+    }
+);
+
+Then('Kratos made {int} setup link(s) of 7 days for {string}, each queued as an account-setup email', function (count: number, email: string) {
+    const links = setupLinksOf(email);
+    assert.deepStrictEqual(
+        links.map(({ expiresIn }) => expiresIn),
+        Array.from({ length: count }, () => '168h')
+    );
+    for (const { link } of links) {
+        const mail = queuedEmails.find((payload) => payload.includes(link));
+        assert.ok(
+            mail?.includes('account-setup-email') && mail.includes(email),
+            `No account-setup email carries ${link}: ${queuedEmails.join('\n')}`
+        );
+    }
+});
+
+When('I resend the setup link of the new tenant', async function (this: BddWorldInterface) {
+    this.response = await this.agent()
+        .post(`/api/platform/v1/tenants/${newTenant().id}/resend-setup-link`)
+        .set('Authorization', `Bearer ${this.currentToken}`)
+        .set('Idempotency-Key', `bdd-${randomUUID()}`);
 });

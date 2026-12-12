@@ -14,20 +14,21 @@ import { RoleEnum } from '../../../../src/common/enums/role.enum';
 import { ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeHydraUserToken } from '../../support/jwt.helper';
 import { ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
-/** What each provider needs on create (v5.2 API §3.16): the inbound secret its direction needs, the outbound credential. */
+/** What each provider needs on create (v5.5 API §3.16): its inbound secret, its outbound key. Tremendous and the CRMs are authorised by link. */
 const CREDENTIALS: Record<string, Record<string, string> | undefined> = {
     stripe: { signing_secret: 'whsec_us151_stripe_0123456789' },
     paddle: { signing_secret: 'pdl_us151_0123456789abcdef' },
     chargebee: { basic_auth_user: 'cb-us151', basic_auth_password: 'cb-us151-password' },
     paypal: { signing_secret: 'paypal_us151_0123456789', api_key: 'paypal-us151-secret-0001' },
-    wise: { api_key: 'wise-us151-api-key-0001' },
-    tremendous: { signing_secret: 'trem_us151_0123456789ab', api_key: 'tremendous-us151-key-0001' },
-    hubspot: { signing_secret: 'hubspot_us151_0123456789', oauth_code: 'oauth-us151-hubspot-01' },
-    salesforce: { signing_secret: 'sf_us151_0123456789abcdef', oauth_code: 'oauth-us151-salesforce-01' },
+    tremendous: { signing_secret: 'trem_us151_0123456789ab' },
+    borderless: { signing_secret: 'borderless_us151_0123456789', api_key: 'borderless-us151-secret-01' },
+    runa: { signing_secret: 'runa_us151_0123456789ab', api_key: 'runa-us151-api-key-0001' },
+    tango: { signing_secret: 'tango_us151_0123456789a', api_key: 'tango-us151-api-key-0001' },
+    hubspot: undefined,
+    salesforce: undefined,
     zapier: undefined
 };
 const PROVIDERS = Object.keys(CREDENTIALS);
@@ -40,14 +41,12 @@ let reads: { who: string; route: string; response: Response }[] = [];
 const members: Record<string, { userId: string; token: string }> = {};
 
 function post(world: BddWorldInterface, body: Record<string, unknown>): Promise<Response> {
-    return withPassword(theOwner().token, (password) =>
-        world
-            .agent()
-            .post('/api/v1/connections')
-            .set('Authorization', `Bearer ${theOwner().token}`)
-            .set('Idempotency-Key', `us151-${ulid()}`)
-            .send({ ...body, password })
-    );
+    return world
+        .agent()
+        .post('/api/v1/connections')
+        .set('Authorization', `Bearer ${theOwner().token}`)
+        .set('Idempotency-Key', `us151-${ulid()}`)
+        .send(body);
 }
 
 async function create(
@@ -91,24 +90,28 @@ Given('the Owner has created a {string} and a {string} connection', async functi
     }
 });
 
-Given("an Analyst and a Support Agent of the tenant have signed in, Keto holding their roles' tuples", async function (this: BddWorldInterface) {
-    const { tenantId } = theOwner();
-    for (const [who, role] of [
-        ['Analyst', RoleEnum.VIEWER],
-        ['Support Agent', RoleEnum.SUPPORT]
-    ] as const) {
-        const userId = ulid();
-        const kratosIdentityId = `kratos-us151-${userId.toLowerCase()}`;
-        await ensureMember({ tenantId, userId, kratosIdentityId, email: `us151-${userId.toLowerCase()}@acme.com`, role });
-        setKetoTuples(`user:${userId}`, tenantId, ROLE_GRANTS[role]);
-        const response = await this.agent()
-            .get('/internal/validate-token')
-            .set('X-Gateway-Secret', process.env['GATEWAY_SHARED_SECRET']!)
-            .set('Authorization', `Bearer ${makeHydraUserToken(kratosIdentityId)}`);
-        assert.strictEqual(response.status, 200, `Exchange failed: ${JSON.stringify(response.body)}`);
-        members[who] = { userId, token: (response.body as { token: string }).token };
+Given(
+    "an Analyst, a Campaign Manager and a Support Agent of the tenant have signed in, Keto holding their roles' tuples",
+    async function (this: BddWorldInterface) {
+        const { tenantId } = theOwner();
+        for (const [who, role] of [
+            ['Analyst', RoleEnum.VIEWER],
+            ['Campaign Manager', RoleEnum.OPERATOR],
+            ['Support Agent', RoleEnum.SUPPORT]
+        ] as const) {
+            const userId = ulid();
+            const kratosIdentityId = `kratos-us151-${userId.toLowerCase()}`;
+            await ensureMember({ tenantId, userId, kratosIdentityId, email: `us151-${userId.toLowerCase()}@acme.com`, role });
+            setKetoTuples(`user:${userId}`, tenantId, ROLE_GRANTS[role]);
+            const response = await this.agent()
+                .get('/internal/validate-token')
+                .set('X-Gateway-Secret', process.env['GATEWAY_SHARED_SECRET']!)
+                .set('Authorization', `Bearer ${makeHydraUserToken(kratosIdentityId)}`);
+            assert.strictEqual(response.status, 200, `Exchange failed: ${JSON.stringify(response.body)}`);
+            members[who] = { userId, token: (response.body as { token: string }).token };
+        }
     }
-});
+);
 
 async function readAll(world: BddWorldInterface, who: string, token: string): Promise<void> {
     const list = await world.agent().get('/api/v1/connections').set('Authorization', `Bearer ${token}`);
@@ -128,9 +131,9 @@ When('the Owner lists the connections and retrieves each one', async function (t
     await readAll(this, 'Owner', theOwner().token);
 });
 
-When('the Analyst and the Support Agent list the connections and retrieve one', async function (this: BddWorldInterface) {
+When('each of them lists the connections and retrieves each one', async function (this: BddWorldInterface) {
     reads = [];
-    for (const who of ['Analyst', 'Support Agent']) {
+    for (const who of Object.keys(members)) {
         await readAll(this, who, members[who]!.token);
     }
 });
@@ -182,13 +185,27 @@ Then('every read answered 200 and none holds a credential, a signing secret or a
     }
 });
 
-Then('each of their reads is refused with 403', function () {
-    const passed = reads.filter(({ response }) => response.status !== 403).map(({ who, route, response }) => `${who} ${route} → ${response.status}`);
-    assert.deepStrictEqual(passed, [], passed.join('\n'));
+Then('the Support Agent is refused with 403', function () {
+    const passed = reads.filter(({ who, response }) => who === 'Support Agent' && response.status !== 403);
+    assert.deepStrictEqual(
+        passed.map(({ route, response }) => `${route} → ${response.status}`),
+        []
+    );
 });
 
-Then('neither of their tokens lists api_keys:manage', function () {
-    for (const who of ['Analyst', 'Support Agent']) {
+Then(/^the (Analyst|Campaign Manager) is shown only the id, provider, purpose, direction and status of each connection$/, function (who: string) {
+    const [list, ...ones] = reads.filter((read) => read.who === who).map(({ response }) => response.body as unknown);
+    const expected = creations.map(({ provider, response }) => {
+        const { id, purpose, direction, status } = response.body as Connection & { purpose: string };
+        return { id, provider, purpose, direction, status };
+    });
+    const byId = (a: { id: string }, b: { id: string }): number => a.id.localeCompare(b.id);
+    assert.deepStrictEqual((list as { data: { id: string }[] }).data.sort(byId), [...expected].sort(byId));
+    assert.deepStrictEqual(ones, expected);
+});
+
+Then('none of their tokens lists api_keys:manage', function () {
+    for (const who of Object.keys(members)) {
         const perms = (jwt.decode(members[who]!.token) as { perms: string[] }).perms;
         assert.ok(!perms.includes('api_keys:manage'), `${who} holds api_keys:manage`);
     }
@@ -214,12 +231,12 @@ Then("asking for another direction than the provider's is refused with 400 on di
     const asked: string[] = [];
     for (const [provider, direction] of [
         ['paddle', 'outbound'],
-        ['wise', 'inbound'],
+        ['borderless', 'inbound'],
         ['zapier', 'both']
     ]) {
         const response = await post(this, { provider, direction, ...(CREDENTIALS[provider] ? { credentials: CREDENTIALS[provider] } : {}) });
         const error = (response.body as { error?: { param?: string } }).error;
         asked.push(`${provider}/${direction} → ${response.status} ${error?.param}`);
     }
-    assert.deepStrictEqual(asked, ['paddle/outbound → 400 direction', 'wise/inbound → 400 direction', 'zapier/both → 400 direction']);
+    assert.deepStrictEqual(asked, ['paddle/outbound → 400 direction', 'borderless/inbound → 400 direction', 'zapier/both → 400 direction']);
 });

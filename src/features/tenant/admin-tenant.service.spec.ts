@@ -6,91 +6,130 @@ import { PrivilegedDatabaseService } from '@app/database/privileged-database.ser
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
-import { RoleEnum } from '@common/enums/role.enum';
+import { KratosService } from '@common/auth/kratos.service';
+import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { BillingPlanEnum } from '@common/enums/billing.enum';
 
-import { InvitationService } from '../invitation/invitation.service';
+import { UsersService } from '../users/users.service';
 import { AdminTenantService } from './admin-tenant.service';
 import { TenantService } from './tenant.service';
 
-/** US1.1.1: a Super Admin creates a client tenant from the platform console and invites its Owner. */
-describe('AdminTenantService.create — tenant provisioning by a platform admin', () => {
+/** v5.5 US1.1.7: a Super Admin creates a client tenant; its Owner is a member at once and sets a password by link. */
+describe('AdminTenantService — tenant provisioning by a platform admin', () => {
     const tx = { marker: 'tx' };
-    const now = new Date('2026-11-09T00:00:00Z');
+    const now = new Date('2026-12-12T00:00:00Z');
+    const expiresAt = new Date('2026-12-19T00:00:00Z');
+    const LINK = 'https://auth.refrev.io/self-service/recovery?token=secret-link';
     let service: AdminTenantService;
     let tenants: MockProxy<TenantService>;
-    let invitations: MockProxy<InvitationService>;
+    let users: MockProxy<UsersService>;
+    let kratos: MockProxy<KratosService>;
     let events: MockProxy<TransactionEventEmitterService>;
+    let platform: { tenant: { findFirst: jest.Mock }; user: { findFirst: jest.Mock } };
 
     beforeEach(() => {
         const prisma = mock<DatabaseService>();
         (prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx));
         tenants = mock<TenantService>();
-        invitations = mock<InvitationService>();
+        users = mock<UsersService>();
+        kratos = mock<KratosService>();
         events = mock<TransactionEventEmitterService>();
+        platform = { tenant: { findFirst: jest.fn() }, user: { findFirst: jest.fn().mockResolvedValue(null) } };
         tenants.freeSlug.mockResolvedValue('acme');
         tenants.insertTenant.mockImplementation(async (_tx, params) => ({
             tenant: { id: params.id, name: params.name, slug: params.slug, status: 'active', createdAt: now, updatedAt: now } as never
         }));
-        invitations.issue.mockImplementation(
-            async (_tx, params) =>
-                ({
-                    id: 'inv-1',
-                    tenantId: params.tenantId,
-                    email: params.email,
-                    role: params.role,
-                    status: 'pending',
-                    tokenHash: 'hash',
-                    expiresAt: now,
-                    createdAt: now
-                }) as never
+        kratos.createIdentityForSetup.mockResolvedValue('kratos-9');
+        kratos.createRecoveryLink.mockResolvedValue({ link: LINK, expiresAt });
+        kratos.deleteIdentity.mockResolvedValue(undefined as never);
+        const context = { snapshot: () => ({}), runWithContext: (_: unknown, work: () => Promise<unknown>) => work() };
+        service = new AdminTenantService(
+            prisma,
+            platform as unknown as PrivilegedDatabaseService,
+            tenants,
+            users,
+            kratos,
+            context as unknown as TenantContextService,
+            events,
+            mock<AppLoggerService>()
         );
-        service = new AdminTenantService(prisma, mock<PrivilegedDatabaseService>(), tenants, invitations, events, mock<AppLoggerService>());
     });
 
-    it('creates the tenant from the platform with an OWNER invitation in one transaction, the invited Owner keeping the announced user id', async () => {
-        const result = await service.create(
-            { companyName: 'Acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE', websiteUrl: 'https://acme.com' },
-            'admin-1'
-        );
+    const body = { companyName: 'Acme', ownerEmail: 'owner@acme.com' };
+
+    it('creates the tenant and its Owner in one transaction, with the user id the tenant announces', async () => {
+        const result = await service.create({ ...body, billingCountry: 'DE', websiteUrl: 'https://acme.com' }, 'admin-1');
 
         const [insertTx, inserted] = tenants.insertTenant.mock.calls[0]!;
         expect(insertTx).toBe(tx);
-        expect(inserted).toMatchObject({
-            name: 'Acme',
-            slug: 'acme',
-            websiteUrl: 'https://acme.com',
-            signupSource: 'platform',
-            actingUserId: 'admin-1'
-        });
-        expect(invitations.issue).toHaveBeenCalledWith(tx, {
-            tenantId: inserted.id,
-            email: 'owner@acme.com',
-            role: RoleEnum.OWNER,
-            actingUserId: 'admin-1',
-            invitedUserId: inserted.ownerUserId
-        });
+        expect(inserted).toMatchObject({ name: 'Acme', slug: 'acme', signupSource: 'platform', actingUserId: 'admin-1' });
+        expect(users.createOwner).toHaveBeenCalledWith(tx, inserted.id, { identityId: 'kratos-9', email: 'owner@acme.com' }, inserted.ownerUserId);
         expect(result.tenant).toMatchObject({ id: inserted.id, name: 'Acme', slug: 'acme' });
-        expect(result.ownerInvitation).toMatchObject({ email: 'owner@acme.com', role: RoleEnum.OWNER, status: 'pending' });
+        expect(result.owner).toEqual({ ownerUserId: inserted.ownerUserId, ownerEmail: 'owner@acme.com', setupLinkExpiresAt: expiresAt });
     });
 
-    it('takes the v5.3 body: the plan is passed on, and no billing country is left for Stripe or Settings', async () => {
-        await service.create({ companyName: 'Acme', ownerEmail: 'owner@acme.com', plan: BillingPlanEnum.GROW }, 'admin-1');
+    it('sends the 7-day link by email only: never in the answer', async () => {
+        const result = await service.create(body, 'admin-1');
 
-        const [, inserted] = tenants.insertTenant.mock.calls[0]!;
-        expect(inserted).toMatchObject({ name: 'Acme', plan: 'grow', billingCountry: null });
+        expect(kratos.createRecoveryLink).toHaveBeenCalledWith('kratos-9', '168h');
+        expect(JSON.stringify(result)).not.toContain('secret-link');
+        expect(events.emitAfterCommit).toHaveBeenCalledWith(
+            'tenant.owner_setup_link_issued',
+            expect.objectContaining({ recipient: { email: 'owner@acme.com', setupLink: LINK, expiresAt, companyName: 'Acme' } })
+        );
     });
 
-    it('writes nothing when the slug is taken', async () => {
+    it('passes the plan on, and no billing country is left for Stripe or Settings', async () => {
+        await service.create({ ...body, plan: BillingPlanEnum.GROW }, 'admin-1');
+
+        expect(tenants.insertTenant.mock.calls[0]![1]).toMatchObject({ name: 'Acme', plan: 'grow', billingCountry: null });
+    });
+
+    it('refuses an email that is a member of a tenant, or has an identity, with 409 owner_email_in_use', async () => {
+        platform.user.findFirst.mockResolvedValueOnce({ id: 'u1' });
+        await expect(service.create(body, 'admin-1')).rejects.toMatchObject({ code: 'owner_email_in_use', status: HttpStatus.CONFLICT });
+        expect(kratos.createIdentityForSetup).not.toHaveBeenCalled();
+
+        kratos.createIdentityForSetup.mockResolvedValueOnce(null);
+        await expect(service.create(body, 'admin-1')).rejects.toMatchObject({ code: 'owner_email_in_use' });
+        expect(tenants.insertTenant).not.toHaveBeenCalled();
+        expect(kratos.deleteIdentity).not.toHaveBeenCalled();
+    });
+
+    it('removes the identity again when the tenant could not be written', async () => {
+        tenants.insertTenant.mockRejectedValue(new Error('database down'));
+
+        await expect(service.create(body, 'admin-1')).rejects.toThrow('database down');
+        expect(kratos.deleteIdentity).toHaveBeenCalledWith('kratos-9');
+    });
+
+    it('creates nothing when the slug is taken', async () => {
         tenants.freeSlug.mockRejectedValue(new BaseException('duplicate_resource', 'Slug "acme" is already in use', HttpStatus.CONFLICT, 'slug'));
 
-        await expect(
-            service.create({ companyName: 'Acme', slug: 'acme', ownerEmail: 'owner@acme.com', billingCountry: 'DE' }, 'admin-1')
-        ).rejects.toMatchObject({
-            status: HttpStatus.CONFLICT
-        });
+        await expect(service.create({ ...body, slug: 'acme' }, 'admin-1')).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
+        expect(kratos.createIdentityForSetup).not.toHaveBeenCalled();
         expect(tenants.insertTenant).not.toHaveBeenCalled();
-        expect(invitations.issue).not.toHaveBeenCalled();
+    });
+
+    it('sends the Owner a new link on request', async () => {
+        platform.tenant.findFirst.mockResolvedValue({ id: 't1', name: 'Acme' });
+        platform.user.findFirst.mockResolvedValue({ id: 'u1', email: 'owner@acme.com', kratosIdentityId: 'kratos-9' });
+
+        await expect(service.resendSetupLink('t1', 'admin-1')).resolves.toEqual({
+            ownerUserId: 'u1',
+            ownerEmail: 'owner@acme.com',
+            setupLinkExpiresAt: expiresAt
+        });
+        expect(events.emitAfterCommit).toHaveBeenCalledWith('tenant.owner_setup_link_issued', expect.objectContaining({ tenantId: 't1' }));
+    });
+
+    it('answers 404 for an unknown tenant and 409 for one whose Owner has no identity', async () => {
+        platform.tenant.findFirst.mockResolvedValueOnce(null);
+        await expect(service.resendSetupLink('nope', 'admin-1')).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
+
+        platform.tenant.findFirst.mockResolvedValueOnce({ id: 't1', name: 'Acme' });
+        await expect(service.resendSetupLink('t1', 'admin-1')).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
+        expect(kratos.createRecoveryLink).not.toHaveBeenCalled();
     });
 });
 
@@ -107,7 +146,9 @@ describe('AdminTenantService — platform tenant reads', () => {
             mock<DatabaseService>(),
             platformPrisma as unknown as PrivilegedDatabaseService,
             mock<TenantService>(),
-            mock<InvitationService>(),
+            mock<UsersService>(),
+            mock<KratosService>(),
+            mock<TenantContextService>(),
             mock<TransactionEventEmitterService>(),
             mock<AppLoggerService>()
         );

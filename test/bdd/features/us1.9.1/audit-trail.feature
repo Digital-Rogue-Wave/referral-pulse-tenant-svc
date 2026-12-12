@@ -28,7 +28,7 @@ Feature: Every sensitive action writes an append-only audit record (US1.9.1)
     Given a tenant with an Owner, and two Super Admins on the platform console
     When the first Super Admin calls GET "/api/v1/users" on the tenant
     Then the response status should be 200
-    And the tenant's audit log holds
+    And the tenant's audit log holds these calls
       | action           | actor | method | uri           |
       | super_admin.read | first | GET    | /api/v1/users |
 

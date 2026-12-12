@@ -93,9 +93,15 @@ describe('Resolving a connection for the inbound receiver', () => {
             await expect(controller.credential(CONNECTION_ID, caller)).rejects.toBeInstanceOf(NotFoundException);
         });
 
+        it('then a report from Nango passes on the connection it created', async () => {
+            markVerifiedByCallback.mockResolvedValue({ connectionId: CONNECTION_ID, status: 'active' });
+            await controller.verified(CONNECTION_ID, { nangoConnectionId: 'nango-1' }, caller);
+            expect(markVerifiedByCallback).toHaveBeenCalledWith(CONNECTION_ID, 'payout-worker', 'nango-1');
+        });
+
         it('then a verified report for an unknown connection is a 404', async () => {
             markVerifiedByCallback.mockResolvedValue(null);
-            await expect(controller.verified(CONNECTION_ID, caller)).rejects.toBeInstanceOf(NotFoundException);
+            await expect(controller.verified(CONNECTION_ID, {}, caller)).rejects.toBeInstanceOf(NotFoundException);
         });
     });
 });

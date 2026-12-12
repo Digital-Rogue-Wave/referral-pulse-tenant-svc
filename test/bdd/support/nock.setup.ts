@@ -5,20 +5,24 @@
  *  - Internal JWKS (tenant-service's own key, as every service fetches it) — the test EC public key
  *  - Hydra JWKS — the test RSA public key (client-credentials tokens)
  *  - Keto read API — `/relation-tuples/check/openapi` answers { allowed: true } by default
- *  - Kratos admin — identities registered per scenario with `stubKratosIdentity`
+ *  - Kratos admin — identities registered per scenario with `stubKratosIdentity`; every member just signed in unless
+ *    `lastSignedIn` says otherwise
+ *  - Nango — see nango.fake.ts
  *
  * Stripe is mocked per-scenario via billing.steps.ts.
  */
 
+import { randomUUID } from 'crypto';
+
 import nock from 'nock';
 
 import { buildHydraJwks, buildInternalJwks } from './jwt.helper';
+import { setupNango } from './nango.fake';
 
 const HYDRA_BASE = 'http://localhost:4444';
 const INTERNAL_JWKS_BASE = 'http://localhost:5002';
 const KETO_READ_BASE = 'http://localhost:4466';
 const KRATOS_ADMIN_BASE = 'http://localhost:4434';
-const KRATOS_PUBLIC_BASE = 'http://localhost:4433';
 const KETO_CHECK_PATH = '/relation-tuples/check/openapi';
 
 let jwksScope: nock.Scope;
@@ -64,6 +68,9 @@ export function setupNock(): void {
         .persist()
         .post(KETO_CHECK_PATH)
         .reply(200, (_uri, body) => ({ allowed: answerCheck(body as KetoCheck) }));
+
+    setupKratosAdmin();
+    setupNango();
 }
 
 /**
@@ -122,25 +129,66 @@ export function stubKratosIdentity(identityId: string, email: string): void {
     nock(KRATOS_ADMIN_BASE).persist().get(`/admin/identities/${identityId}`).reply(200, { id: identityId, schema_id: 'default', traits: { email } });
 }
 
-/** The password every BDD member confirms a money configuration change with (v5.3 R-ACT-08). */
-export const BDD_PASSWORD = 'bdd-password';
-let passwordFlows = 0;
+/** Minutes since an identity's latest sign-in, and its assurance level; by default it just signed in with a second factor. */
+const sessions = new Map<string, { minutesAgo: number; aal: string }>();
 
-/**
- * Kratos confirms `BDD_PASSWORD` once for this identity: its email, a login flow, the login. Returns what removes the
- * interceptors the request did not use (a request refused before the check), so none is left for a later scenario.
- */
-export function kratosConfirmsPassword(identityId: string): () => void {
-    const flow = `flow-bdd-password-${++passwordFlows}`;
-    const identity = nock(KRATOS_ADMIN_BASE).get(`/admin/identities/${identityId}`);
-    const start = nock(KRATOS_PUBLIC_BASE).get('/self-service/login/api');
-    const login = nock(KRATOS_PUBLIC_BASE).post('/self-service/login').query({ flow });
-    identity.reply(200, { id: identityId, schema_id: 'default', traits: { email: `${identityId}@bdd.test` } });
-    start.reply(200, { id: flow });
-    login.reply((_uri, body) =>
-        (body as { password?: string }).password === BDD_PASSWORD ? [200, {}] : [400, { error: { id: 'invalid_credentials' } }]
-    );
-    return () => [identity, start, login].forEach((interceptor) => nock.removeInterceptor(interceptor));
+export function lastSignedIn(identityId: string, minutesAgo: number, aal = 'aal2'): void {
+    sessions.set(identityId, { minutesAgo, aal });
+}
+
+function activeSessions(uri: string): object[] {
+    const identityId = decodeURIComponent(uri.split('/')[3]!);
+    const { minutesAgo, aal } = sessions.get(identityId) ?? { minutesAgo: 0, aal: 'aal2' };
+    return [
+        {
+            id: `session-${identityId}`,
+            active: true,
+            authenticated_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+            authenticator_assurance_level: aal
+        }
+    ];
+}
+
+interface SetupLink {
+    identityId: string;
+    expiresIn: string;
+    link: string;
+}
+
+const setupLinks: SetupLink[] = [];
+const identityByEmail = new Map<string, string>();
+
+/** The account-setup links Kratos made for this address, oldest first. */
+export const setupLinksOf = (email: string): SetupLink[] => setupLinks.filter(({ identityId }) => identityId === identityByEmail.get(email));
+
+/** A scenario starts with no address known from an earlier one. */
+export function forgetSetupIdentities(): void {
+    identityByEmail.clear();
+    setupLinks.length = 0;
+}
+
+/** Kratos lists the sessions of any identity, creates one identity per address (409 for a known one) and recovery links. */
+function setupKratosAdmin(): void {
+    const admin = nock(KRATOS_ADMIN_BASE).persist();
+    admin
+        .get(/^\/admin\/identities\/[^/]+\/sessions/)
+        .query({ active: 'true' })
+        .reply(200, (uri) => activeSessions(uri));
+    admin.post('/admin/identities').reply((_uri, body) => {
+        const { email } = (body as { traits: { email: string } }).traits;
+        if (identityByEmail.has(email)) {
+            return [409, { error: { code: 409 } }];
+        }
+        const id = randomUUID();
+        identityByEmail.set(email, id);
+        return [201, { id, schema_id: 'default', traits: { email } }];
+    });
+    admin.post('/admin/recovery/link').reply(200, (_uri, body) => {
+        const asked = body as { identity_id: string; expires_in: string };
+        const link = `https://auth.bdd.example/self-service/recovery?token=${randomUUID()}`;
+        setupLinks.push({ identityId: asked.identity_id, expiresIn: asked.expires_in, link });
+        return { recovery_link: link, expires_at: new Date(Date.now() + parseInt(asked.expires_in, 10) * 3_600_000).toISOString() };
+    });
 }
 
 export { jwksScope, ketoScope };

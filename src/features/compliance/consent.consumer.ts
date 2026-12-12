@@ -4,6 +4,7 @@ import type { Message } from '@aws-sdk/client-sqs';
 import { SqsConsumerEventHandler, SqsMessageHandler } from '@ssut/nestjs-sqs';
 
 import { TENANT_SVC_FIFO } from '@app/types';
+import { PLAN_CAP_CURRENCY } from '@common/enums/billing.enum';
 import { hashEmail } from '@common/helper/hashing';
 import { JsonService } from '@common/helper/json.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
@@ -32,10 +33,13 @@ interface IngestionEvent {
     /** `analytics.referral_arr_computed` (v5.3 Event Model): flat, or under `properties` in the canonical envelope. */
     tenant_id?: string;
     referral_arr_12m?: number;
+    /** v5.5: always `EUR`, converted at the rate of `fx_date`. */
+    currency?: string;
     computed_at?: string;
     properties?: {
         tenant_id?: string;
         referral_arr_12m?: number;
+        currency?: string;
         computed_at?: string;
         /** `sdk.script_loaded` (v5.3 Event Model). */
         publishable_key_id?: string;
@@ -124,7 +128,7 @@ export class ConsentConsumer {
     private async recordReferralArr(event: IngestionEvent): Promise<void> {
         const signal = toReferralArrSignal(event);
         if (!signal) {
-            this.logger.warn(`An ${REFERRAL_ARR_COMPUTED} event without a tenant, an ARR or a computation time was ignored`);
+            this.logger.warn(`An ${REFERRAL_ARR_COMPUTED} event without a tenant, an ARR in euros or a computation time was ignored`);
             return;
         }
         const outcome = await this.tenantContext.runWithContext({ tenantId: signal.tenantId }, () => this.referralArr.record(signal));
@@ -167,8 +171,16 @@ export class ConsentConsumer {
 function toReferralArrSignal(event: IngestionEvent): ReferralArrSignal | null {
     const tenantId = event.tenant?.tenant_id ?? event.properties?.tenant_id ?? event.tenant_id;
     const referralArr12m = event.properties?.referral_arr_12m ?? event.referral_arr_12m;
+    const currency = event.properties?.currency ?? event.currency ?? PLAN_CAP_CURRENCY;
     const computedAt = new Date(event.properties?.computed_at ?? event.computed_at ?? '');
-    if (!tenantId || !Number.isSafeInteger(referralArr12m) || referralArr12m! < 0 || Number.isNaN(computedAt.getTime())) {
+    // The plan caps are in euros: an amount in anything else cannot be compared with them (v5.5 Event Model).
+    if (
+        currency !== PLAN_CAP_CURRENCY ||
+        !tenantId ||
+        !Number.isSafeInteger(referralArr12m) ||
+        referralArr12m! < 0 ||
+        Number.isNaN(computedAt.getTime())
+    ) {
         return null;
     }
     return { tenantId, referralArr12m: referralArr12m!, computedAt };
