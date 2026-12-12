@@ -12,7 +12,7 @@ import { ALL_PERMISSIONS, LIVE_CHECK_PERMISSIONS, PERMISSION_CATALOG, RETIRED_NA
 describe('Permission catalog (Product Spec v5.2 §4)', () => {
     it('holds exactly the thirteen v5.2 namespaces with their relations', () => {
         expect(PERMISSION_CATALOG).toEqual({
-            programs: ['read', 'write', 'archive'],
+            programs: ['read', 'write'],
             campaigns: ['read', 'write', 'activate', 'pause', 'complete'],
             variants: ['read', 'write'],
             segments: ['read', 'write', 'delete'],
@@ -327,7 +327,7 @@ describe('KetoProvisioningService', () => {
         expect(patches.filter((p) => p.action === 'insert')).toHaveLength(tenantGrantTuples('t1').length);
     });
 
-    it('retires the referrers, dsr, connections, tenants, billing and audit namespaces and the payouts confirm relation, and survives a namespace already gone from Keto', async () => {
+    it('retires the referrers, dsr, connections, tenants, billing and audit namespaces, the payouts confirm and programs archive relations, and survives a namespace already gone from Keto', async () => {
         keto.deleteTuples.mockRejectedValueOnce(new Error('unknown namespace')).mockResolvedValue(undefined);
         await provisioning.retireNamespaces();
         expect(keto.deleteTuples.mock.calls.map(([query]) => query)).toEqual([
@@ -337,7 +337,8 @@ describe('KetoProvisioningService', () => {
             { namespace: 'tenants' },
             { namespace: 'billing' },
             { namespace: 'audit' },
-            { namespace: 'payouts', relation: 'confirm' }
+            { namespace: 'payouts', relation: 'confirm' },
+            { namespace: 'programs', relation: 'archive' }
         ]);
     });
 });

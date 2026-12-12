@@ -12,7 +12,7 @@ import { RoleEnum } from '@common/enums/role.enum';
  * cannot drift apart. v5.2 has thirteen namespaces and this file holds exactly those.
  */
 export const PERMISSION_CATALOG = {
-    programs: ['read', 'write', 'archive'],
+    programs: ['read', 'write'],
     campaigns: ['read', 'write', 'activate', 'pause', 'complete'],
     variants: ['read', 'write'],
     segments: ['read', 'write', 'delete'],
@@ -39,9 +39,13 @@ export const RETIRED_NAMESPACES = ['referrers', 'dsr', 'connections', 'tenants',
 
 /**
  * Relations the current catalogue retired inside a namespace it keeps: v5.3 (#114) removed `payouts:confirm` — batches
- * are sent by the batch worker with no confirmation — together with its `service:payout-worker` grant.
+ * are sent by the batch worker with no confirmation — together with its `service:payout-worker` grant; v5.3 also removed
+ * `programs:archive` with `POST /v1/programs/{id}/archive` (the catalogue lists `programs` as read · write).
  */
-export const RETIRED_RELATIONS = [{ namespace: 'payouts', relation: 'confirm' }] as const;
+export const RETIRED_RELATIONS = [
+    { namespace: 'payouts', relation: 'confirm' },
+    { namespace: 'programs', relation: 'archive' }
+] as const;
 
 export type PermissionNamespace = keyof typeof PERMISSION_CATALOG;
 export type Permission = {
