@@ -13,8 +13,8 @@ import { makeServiceToken } from '../../support/jwt.helper';
 import type { BddWorldInterface } from '../../support/world';
 import { CREDENTIALS_OF, postConnection } from './connection-create.steps';
 
-const BORDERLESS_SANDBOX = 'https://sandbox-api.borderless.xyz';
-const CONFIG_OF: Record<string, Record<string, string>> = { borderless: { client_id: 'borderless-bdd-client' } };
+const BORDERLESS_SANDBOX = 'https://sandbox.api.getborderless.com';
+const CONFIG_OF: Record<string, Record<string, string>> = { borderless: { issuer: 'borderless-bdd-issuer' } };
 const ROTATED_SECRET = 'whsec_bdd_rotated_0123456789';
 
 let connectionId = '';
@@ -35,9 +35,8 @@ Given('that company has a {string} connection', async function (this: BddWorldIn
 
 Given("Borderless accepts that connection's api key", function () {
     nock(BORDERLESS_SANDBOX)
-        .post('/v1/auth/m2m/token', { clientId: CONFIG_OF.borderless!.client_id!, clientSecret: CREDENTIALS_OF.borderless!.api_key! })
-        .reply(200, { accessToken: 'borderless-bdd-token' });
-    nock(BORDERLESS_SANDBOX).get('/v1/accounts').query({ limit: 1 }).matchHeader('authorization', 'Bearer borderless-bdd-token').reply(200, {});
+        .post('/authentication', { issuer: CONFIG_OF.borderless!.issuer!, secretKey: CREDENTIALS_OF.borderless!.api_key! })
+        .reply(200, { token: 'borderless-bdd-token' });
 });
 
 When('I revoke that connection', async function (this: BddWorldInterface) {

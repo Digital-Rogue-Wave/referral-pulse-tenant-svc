@@ -198,7 +198,7 @@ export class CreateConnectionDto {
 
     @ApiPropertyOptional({
         description:
-            'Provider settings that are not secrets — e.g. environment, PayPal and Borderless client_id, Tango platform_name, Chargebee site / allowed_ips',
+            'Provider settings that are not secrets — e.g. environment, PayPal client_id, Borderless issuer and pop_code, Tango platform_name, Chargebee site / allowed_ips',
         type: 'object',
         additionalProperties: true
     })

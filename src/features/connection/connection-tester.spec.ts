@@ -27,20 +27,15 @@ describe('The outbound check of a directly integrated provider', () => {
         });
     });
 
-    it('signs in to Borderless, then reads one account', async () => {
-        const post = jest.fn().mockResolvedValue({ data: { accessToken: 'tok' } });
-        const get = jest.fn().mockResolvedValue({ data: {} });
+    it('signs in to Borderless with the issuer and its secret key', async () => {
+        const post = jest.fn().mockResolvedValue({ data: { token: 'tok' } });
 
-        await expect(tester({ get, post }).check(ConnectionProvider.BORDERLESS, 'sec', { clientId: 'cid' })).resolves.toBeNull();
+        await expect(tester({ post }).check(ConnectionProvider.BORDERLESS, 'sec', { issuer: 'iss' })).resolves.toBeNull();
 
         expect(post).toHaveBeenCalledWith(
-            'https://sandbox-api.borderless.xyz/v1/auth/m2m/token',
-            { clientId: 'cid', clientSecret: 'sec' },
+            'https://sandbox.api.getborderless.com/authentication',
+            { issuer: 'iss', secretKey: 'sec' },
             expect.objectContaining({ retries: 0 })
-        );
-        expect(get).toHaveBeenCalledWith(
-            'https://sandbox-api.borderless.xyz/v1/accounts?limit=1',
-            expect.objectContaining({ headers: { Authorization: 'Bearer tok' } })
         );
     });
 
@@ -86,7 +81,7 @@ describe('The outbound check of a directly integrated provider', () => {
 
     it.each([
         [ConnectionProvider.PAYPAL, 'sec', 'config.client_id is missing'],
-        [ConnectionProvider.BORDERLESS, 'sec', 'config.client_id is missing'],
+        [ConnectionProvider.BORDERLESS, 'sec', 'config.issuer is missing'],
         [ConnectionProvider.TANGO, 'key', 'config.platform_name is missing'],
         [ConnectionProvider.RUNA, undefined, 'This connection has no outbound credential']
     ])('explains a %s check it cannot run', async (provider, apiKey, message) => {

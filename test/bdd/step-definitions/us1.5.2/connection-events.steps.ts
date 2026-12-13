@@ -17,7 +17,7 @@ import { clearKetoTuples, setKetoTuples } from '../../support/nock.setup';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 
-const BORDERLESS_SANDBOX = 'https://sandbox-api.borderless.xyz';
+const BORDERLESS_SANDBOX = 'https://sandbox.api.getborderless.com';
 const HUBSPOT_TOKEN = 'hubspot-us152-access-token';
 /** A service holding no capability in the stand-in Keto. */
 const UNGRANTED_SERVICE = 'us152-ungranted-svc';
@@ -30,7 +30,7 @@ export const CREDENTIALS: Record<string, Record<string, string> | undefined> = {
     hubspot: undefined
 };
 const CONFIG: Record<string, Record<string, string>> = {
-    borderless: { client_id: 'borderless-us152-client' },
+    borderless: { issuer: 'borderless-us152-issuer' },
     paypal: { client_id: 'paypal-us152-client' }
 };
 
@@ -85,16 +85,15 @@ When("Event Ingestion reports a verified callback for the Owner's connection", a
 });
 
 Given(/^Borderless (accepts|refuses) the connection's api key$/, function (answer: string) {
-    const signIn = nock(BORDERLESS_SANDBOX).post('/v1/auth/m2m/token', {
-        clientId: CONFIG['borderless']!['client_id']!,
-        clientSecret: CREDENTIALS['borderless']!['api_key']!
+    const signIn = nock(BORDERLESS_SANDBOX).post('/authentication', {
+        issuer: CONFIG['borderless']!['issuer']!,
+        secretKey: CREDENTIALS['borderless']!['api_key']!
     });
     if (answer === 'refuses') {
         signIn.reply(401, { error: 'invalid_client' });
         return;
     }
-    signIn.reply(200, { accessToken: 'borderless-us152-token' });
-    nock(BORDERLESS_SANDBOX).get('/v1/accounts').query({ limit: 1 }).matchHeader('authorization', 'Bearer borderless-us152-token').reply(200, {});
+    signIn.reply(200, { token: 'borderless-us152-token' });
 });
 
 Given('the Owner has authorised HubSpot through the connect link, and Event Ingestion reported it', async function (this: BddWorldInterface) {

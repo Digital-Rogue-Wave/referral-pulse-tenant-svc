@@ -21,7 +21,7 @@ const RUNA_API_VERSION = '2024-02-05';
 
 const ORIGINS: Partial<Record<ConnectionProvider, { live: string; sandbox: string }>> = {
     [ConnectionProvider.PAYPAL]: { live: 'https://api-m.paypal.com', sandbox: 'https://api-m.sandbox.paypal.com' },
-    [ConnectionProvider.BORDERLESS]: { live: 'https://api.borderless.xyz', sandbox: 'https://sandbox-api.borderless.xyz' },
+    [ConnectionProvider.BORDERLESS]: { live: 'https://prod.api.getborderless.com', sandbox: 'https://sandbox.api.getborderless.com' },
     [ConnectionProvider.RUNA]: { live: 'https://api.runa.io/v2', sandbox: 'https://playground.runa.io/v2' },
     [ConnectionProvider.TANGO]: { live: 'https://api.tangocard.com/raas/v2', sandbox: 'https://integration-api.tangocard.com/raas/v2' }
 };
@@ -101,17 +101,12 @@ export class ConnectionTester {
             : { code: 'account_not_enabled', message: 'Payouts are not enabled on this PayPal account' };
     }
 
+    /** Signing in is the whole check: the claim-payout API has nothing to read. */
     private async probeBorderless(origin: string, apiKey: string, config: Record<string, unknown>): Promise<CheckFailure | null> {
-        if (typeof config.clientId !== 'string') {
-            return invalidCredentials('config.client_id is missing');
+        if (typeof config.issuer !== 'string') {
+            return invalidCredentials('config.issuer is missing');
         }
-        const token = await this.call<{ accessToken: string }>(origin, {
-            method: 'POST',
-            path: '/v1/auth/m2m/token',
-            headers: {},
-            body: { clientId: config.clientId, clientSecret: apiKey }
-        });
-        await this.call(origin, { method: 'GET', path: '/v1/accounts?limit=1', headers: { Authorization: `Bearer ${token.accessToken}` } });
+        await this.call(origin, { method: 'POST', path: '/authentication', headers: {}, body: { issuer: config.issuer, secretKey: apiKey } });
         return null;
     }
 
