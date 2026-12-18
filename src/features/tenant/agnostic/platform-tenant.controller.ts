@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, VERSION_NEUTRAL } from '@nestjs/common';
+import { RequiresRecentAuthentication } from '@common/auth/recent-authentication.guard';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { AdminCreateTenantDto, AdminTenantCreatedResponse, OwnerSetupResponse, TenantClosureResponse, TenantResponse } from '@domains/tenant';
@@ -39,6 +40,8 @@ export class PlatformTenantController {
 
     /** v5.3 API §3.17: close a tenant on the client's request — the same flow as `POST /v1/tenant/close`. */
     @Post(':id/close')
+    // v5.7 API §2 (register #212): a new one-time code first — a sign-in older than five minutes is refused.
+    @RequiresRecentAuthentication()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({ summary: "Close a tenant on the client's request" })
     @ApiOkResponse({ type: TenantClosureResponse })

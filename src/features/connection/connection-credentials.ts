@@ -73,6 +73,9 @@ function outboundKeyOf(provider: ConnectionProvider, given: ConnectionCredential
         return given.restrictedKey;
     }
     refuse(given.restrictedKey, 'credentials.restricted_key', `Send the key of a ${provider} connection as api_key`);
+    if (provider === ConnectionProvider.TALLY) {
+        refuse(given.apiKey, 'credentials.api_key', 'A Tally connection keeps only the signing secret of its webhook');
+    }
     return given.apiKey;
 }
 
@@ -88,16 +91,23 @@ function requireWhatTheProviderNeeds(provider: ConnectionProvider, accepted: Acc
         const field = provider === ConnectionProvider.CHARGEBEE ? 'credentials.basic_auth_user' : 'credentials.signing_secret';
         throw invalid(field, `A ${provider} connection needs the secret its callbacks are verified with`);
     }
-    if (!isBilling(provider) && !isAuthorisedByLink(provider) && !accepted.outboundKey) {
+    if (!isBilling(provider) && !isAuthorisedByLink(provider) && !isEngagementTool(provider) && !accepted.outboundKey) {
         throw invalid('credentials.api_key', `A ${provider} connection needs an api_key for its outbound calls`);
     }
 }
 
 const isBilling = (provider: ConnectionProvider): boolean => PURPOSE_OF[provider] === ConnectionPurpose.BILLING;
 
-/** A CRM's callbacks come through Nango, signed with the platform's Nango key. */
+/** v5.7 API §3.16: Tally keeps a signing secret only; Kit and MailerLite a signing secret and an optional read-only api_key. */
+const isEngagementTool = (provider: ConnectionProvider): boolean =>
+    PURPOSE_OF[provider] === ConnectionPurpose.SURVEY || PURPOSE_OF[provider] === ConnectionPurpose.EMAIL_PLATFORM;
+
+/**
+ * A CRM's callbacks come through Nango, signed with the platform's Nango key. An OAuth survey or email tool's webhook
+ * is created by the platform, which holds its secret (v5.7 API §3.16).
+ */
 const needsInboundSecret = (provider: ConnectionProvider): boolean =>
-    receivesCallbacks(DIRECTION_OF[provider]) && PURPOSE_OF[provider] !== ConnectionPurpose.CRM;
+    receivesCallbacks(DIRECTION_OF[provider]) && PURPOSE_OF[provider] !== ConnectionPurpose.CRM && !isAuthorisedByLink(provider);
 
 function refuseAny(given: ConnectionCredentialsDto, message: string): void {
     if (Object.values(given).some((value) => value !== undefined)) {

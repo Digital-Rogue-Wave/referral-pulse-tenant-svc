@@ -48,6 +48,7 @@ describe('Enrolling a CRM list into a campaign (v5.5 US1.5.11)', () => {
                 provider: 'hubspot',
                 list_id: '1',
                 campaign_id: CAMPAIGN,
+                attribute_mapping: {},
                 requested_by: 'u1'
             },
             expect.objectContaining({ headers: { Authorization: 'Bearer svc' }, retries: 0 })

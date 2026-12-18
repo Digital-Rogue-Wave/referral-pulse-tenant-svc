@@ -23,8 +23,16 @@ export enum ConnectionProvider {
     RUNA = 'runa',
     TANGO = 'tango',
     HUBSPOT = 'hubspot',
+    PIPEDRIVE = 'pipedrive',
     SALESFORCE = 'salesforce',
-    ZAPIER = 'zapier'
+    ZAPIER = 'zapier',
+    // v5.7 API §3.16: survey tools (Feedback Pulse) and email platforms (Newsletter Pulse).
+    TYPEFORM = 'typeform',
+    SURVEYMONKEY = 'surveymonkey',
+    TALLY = 'tally',
+    KIT = 'kit',
+    MAILCHIMP = 'mailchimp',
+    MAILERLITE = 'mailerlite'
 }
 
 /** v5.2 API §3.16: inbound (provider → platform webhooks), outbound (platform → provider calls) or both. */
@@ -47,7 +55,9 @@ export enum ConnectionPurpose {
     PAYOUT = 'payout',
     GIFT_CARD = 'gift_card',
     CRM = 'crm',
-    AUTOMATION = 'automation'
+    AUTOMATION = 'automation',
+    SURVEY = 'survey',
+    EMAIL_PLATFORM = 'email_platform'
 }
 
 export const PURPOSE_OF: Readonly<Record<ConnectionProvider, ConnectionPurpose>> = {
@@ -60,8 +70,15 @@ export const PURPOSE_OF: Readonly<Record<ConnectionProvider, ConnectionPurpose>>
     [ConnectionProvider.RUNA]: ConnectionPurpose.GIFT_CARD,
     [ConnectionProvider.TANGO]: ConnectionPurpose.GIFT_CARD,
     [ConnectionProvider.HUBSPOT]: ConnectionPurpose.CRM,
+    [ConnectionProvider.PIPEDRIVE]: ConnectionPurpose.CRM,
     [ConnectionProvider.SALESFORCE]: ConnectionPurpose.CRM,
-    [ConnectionProvider.ZAPIER]: ConnectionPurpose.AUTOMATION
+    [ConnectionProvider.ZAPIER]: ConnectionPurpose.AUTOMATION,
+    [ConnectionProvider.TYPEFORM]: ConnectionPurpose.SURVEY,
+    [ConnectionProvider.SURVEYMONKEY]: ConnectionPurpose.SURVEY,
+    [ConnectionProvider.TALLY]: ConnectionPurpose.SURVEY,
+    [ConnectionProvider.KIT]: ConnectionPurpose.EMAIL_PLATFORM,
+    [ConnectionProvider.MAILCHIMP]: ConnectionPurpose.EMAIL_PLATFORM,
+    [ConnectionProvider.MAILERLITE]: ConnectionPurpose.EMAIL_PLATFORM
 };
 
 /**
@@ -79,8 +96,15 @@ export const DIRECTION_OF: Readonly<Record<ConnectionProvider, ConnectionDirecti
     [ConnectionProvider.RUNA]: ConnectionDirection.BOTH,
     [ConnectionProvider.TANGO]: ConnectionDirection.BOTH,
     [ConnectionProvider.HUBSPOT]: ConnectionDirection.BOTH,
+    [ConnectionProvider.PIPEDRIVE]: ConnectionDirection.BOTH,
     [ConnectionProvider.SALESFORCE]: ConnectionDirection.BOTH,
-    [ConnectionProvider.ZAPIER]: ConnectionDirection.OUTBOUND
+    [ConnectionProvider.ZAPIER]: ConnectionDirection.OUTBOUND,
+    [ConnectionProvider.TYPEFORM]: ConnectionDirection.INBOUND,
+    [ConnectionProvider.SURVEYMONKEY]: ConnectionDirection.INBOUND,
+    [ConnectionProvider.TALLY]: ConnectionDirection.INBOUND,
+    [ConnectionProvider.KIT]: ConnectionDirection.INBOUND,
+    [ConnectionProvider.MAILCHIMP]: ConnectionDirection.INBOUND,
+    [ConnectionProvider.MAILERLITE]: ConnectionDirection.INBOUND
 };
 
 export const isConnectionProvider = (value: string): value is ConnectionProvider => (Object.values(ConnectionProvider) as string[]).includes(value);
@@ -257,6 +281,9 @@ export class ConnectionResponse extends ConnectionSummaryResponse {
     @ApiPropertyOptional()
     connectLinkExpiresAt?: Date;
 
+    @ApiPropertyOptional({ description: 'v5.7: OAuth Connections, on create and rotate only: the Nango connect session token' })
+    sessionToken?: string;
+
     @ApiProperty({ type: 'object', additionalProperties: true })
     config!: Record<string, unknown>;
 
@@ -325,6 +352,12 @@ export class CrmSyncDto {
     @IsString()
     @Length(26, 26)
     campaignId!: string;
+
+    /** v5.7 API §3.16: `{ "<crm_property>": "<attribute key>" }`, applied on every run of the standing sync. */
+    @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string' } })
+    @IsOptional()
+    @IsObject()
+    attributeMapping?: Record<string, string>;
 
     /** Optional here so that leaving it out is the contract's `422 lawful_basis_required`, not a validation error. */
     @ApiProperty({ description: 'Must be true' })
@@ -589,3 +622,21 @@ export const ConnectionEvents = {
  */
 export const revokedConnectionMarkerKey = (connectionId: string): string => `connection-revoked:${connectionId}`;
 export const REVOKED_CONNECTION_MARKER_TTL_SECONDS = 3600;
+
+/** v5.7 API §3.16 `POST /v1/connections/connect-session`: an OAuth Connection is created by signing in to the provider. */
+export class ConnectSessionDto {
+    @ApiProperty({ enum: ConnectionProvider })
+    @IsEnum(ConnectionProvider)
+    provider!: ConnectionProvider;
+}
+
+export class ConnectSessionResponse {
+    @ApiProperty()
+    sessionToken!: string;
+
+    @ApiProperty()
+    expiresAt!: Date;
+
+    @ApiProperty({ description: 'The Connection the session authorises, pending until the provider approves' })
+    connectionId!: string;
+}

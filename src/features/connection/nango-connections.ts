@@ -18,13 +18,29 @@ const TENANT_TAG = 'refrev_tenant_id';
 const AUTHORISED_BY_LINK: ReadonlySet<string> = new Set<ConnectionProvider>([
     ConnectionProvider.HUBSPOT,
     ConnectionProvider.SALESFORCE,
-    ConnectionProvider.TREMENDOUS
+    ConnectionProvider.TREMENDOUS,
+    // v5.7 API §3.16 OAuth Connections.
+    ConnectionProvider.PIPEDRIVE,
+    ConnectionProvider.MAILCHIMP,
+    ConnectionProvider.TYPEFORM,
+    ConnectionProvider.SURVEYMONKEY
 ]);
 
 const HUBSPOT_PAGE_SIZE = 500;
 const HUBSPOT_CONTACTS = '0-1';
 /** 10 000 lists: far above any real account, it only stops a page cursor that never ends. */
 const MAX_LIST_PAGES = 20;
+
+interface PipedriveFilters {
+    data: { id: number; name: string }[] | null;
+}
+
+interface MailchimpLists {
+    lists: { id: string; name: string; stats?: { member_count?: number } }[];
+}
+
+/** Mailchimp's maximum page; an account rarely holds more audiences than this. */
+const MAILCHIMP_PAGE_SIZE = 1000;
 
 interface HubSpotLists {
     lists: { listId: string; name: string; objectTypeId?: string; additionalProperties?: Record<string, string> }[];
@@ -148,6 +164,24 @@ export class NangoConnections {
             offset = found.offset;
         }
         return lists;
+    }
+
+    /** v5.7 API §3.16: Pipedrive's lists are its person filters. */
+    async pipedriveLists(ref: NangoConnectionRef): Promise<CrmListResponse[]> {
+        const found = await this.orUnavailable(() => this.nango.proxy<PipedriveFilters>(ref, 'GET', '/v1/filters?type=people'));
+        return (found.data ?? []).map((filter) => ({ id: String(filter.id), name: filter.name, size: null }));
+    }
+
+    /** v5.7 API §3.16: a Mailchimp audience is the list a Newsletter campaign names. */
+    async mailchimpLists(ref: NangoConnectionRef): Promise<CrmListResponse[]> {
+        const found = await this.orUnavailable(() =>
+            this.nango.proxy<MailchimpLists>(
+                ref,
+                'GET',
+                `/3.0/lists?count=${MAILCHIMP_PAGE_SIZE}&fields=lists.id,lists.name,lists.stats.member_count`
+            )
+        );
+        return found.lists.map((list) => ({ id: list.id, name: list.name, size: list.stats?.member_count ?? null }));
     }
 
     /** One authenticated read; a billing key must also be able to create and delete a coupon (v5.5 US1.5.13). */

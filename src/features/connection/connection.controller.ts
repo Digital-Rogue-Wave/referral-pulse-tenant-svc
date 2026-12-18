@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
-import { ApiAcceptedResponse, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
@@ -11,6 +11,8 @@ import {
     ConnectionResponse,
     ConnectionSummaryResponse,
     ConnectionTestResponse,
+    ConnectSessionDto,
+    ConnectSessionResponse,
     CreateConnectionDto,
     CrmListResponse,
     CrmSyncDto,
@@ -45,6 +47,16 @@ export class ConnectionController {
         return this.connections.create(user.userId, dto);
     }
 
+    @ApiBody({ type: ConnectSessionDto })
+    @ApiCreatedResponse({ description: 'v5.7: a 30-minute Nango session for an OAuth Connection', type: ConnectSessionResponse })
+    @RequirePermission('api_keys:manage')
+    @HttpCode(HttpStatus.CREATED)
+    @RequiresRecentAuthentication()
+    @Post('connect-session')
+    async connectSession(@Body() dto: ConnectSessionDto, @CurrentUser() user: IAuthenticatedUser): Promise<ConnectSessionResponse> {
+        return this.connections.connectSession(user.userId, dto);
+    }
+
     @ApiOkResponse({ description: 'A page of connections, newest first (credentials never returned)', type: CursorPage })
     @RequirePermission('campaigns:read')
     @HttpCode(HttpStatus.OK)
@@ -67,6 +79,14 @@ export class ConnectionController {
     @Get(':id/lists')
     async lists(@Param('id') id: string): Promise<CrmListResponse[]> {
         return this.crmLists.lists(id);
+    }
+
+    @ApiNoContentResponse({ description: 'v5.7: the standing sync is stopped' })
+    @RequirePermission('participants:write')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    @Delete(':id/sync/:importId')
+    async stopSync(@Param('id') id: string, @Param('importId') importId: string): Promise<void> {
+        await this.crmLists.stop(id, importId);
     }
 
     @ApiBody({ type: CrmSyncDto })

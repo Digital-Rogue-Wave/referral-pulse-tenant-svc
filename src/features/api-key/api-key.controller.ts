@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, HttpCode, HttpStatus, Put, Query } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, HttpCode, HttpStatus, Put, Patch, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiCreatedResponse, ApiBody, ApiOkResponse } from '@nestjs/swagger';
 
 import { CurrentUser } from '@common/auth/current-user.decorator';
@@ -64,6 +64,8 @@ export class ApiKeyController {
     @RequirePermission('api_keys:manage')
     @HttpCode(HttpStatus.OK)
     @RequiresRecentAuthentication()
+    // v5.7 API §3.1 names PATCH; PUT stays for the dashboard build that still sends it.
+    @Patch(':id')
     @Put(':id')
     async update(@Param('id') id: string, @Body() dto: UpdateApiKeyDto, @CurrentUser() user: IAuthenticatedUser): Promise<ApiKeyResponse> {
         return this.apiKeyService.update(id, user.userId, dto);
