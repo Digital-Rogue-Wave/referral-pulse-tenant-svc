@@ -44,8 +44,13 @@ describe('PlanStateService — the one writer of tenants.plan_state', () => {
     let tx: { tenant: { findUnique: jest.Mock; update: jest.Mock } };
     let service: PlanStateService;
 
-    const tenantIs = (plan: string, planState: PlanState, referralArr12m: number | null) =>
-        tx.tenant.findUnique.mockResolvedValue({ plan, planState, referralArr12m: referralArr12m === null ? null : BigInt(referralArr12m) });
+    const tenantIs = (plan: string, planState: PlanState, referralArr12m: number | null, trialLockedAt: Date | null = null) =>
+        tx.tenant.findUnique.mockResolvedValue({
+            plan,
+            planState,
+            trialLockedAt,
+            referralArr12m: referralArr12m === null ? null : BigInt(referralArr12m)
+        });
     const announced = (): TenantPlanStateChangedEvent[] => events.emitAfterCommit.mock.calls.map(([, event]) => event as TenantPlanStateChangedEvent);
 
     beforeEach(() => {
@@ -62,7 +67,7 @@ describe('PlanStateService — the one writer of tenants.plan_state', () => {
 
         expect(tx.tenant.update).toHaveBeenCalledWith({
             where: { id: TENANT },
-            data: { referralArrComputedAt: computedAt, referralArr12m: BigInt(5_000_000), planState: PlanState.CAP_REACHED }
+            data: { referralArrComputedAt: computedAt, referralArr12m: BigInt(5_000_000), planState: PlanState.CAP_REACHED, trialLockedAt: null }
         });
         expect(events.emitAfterCommit).toHaveBeenCalledWith('tenant.plan_state_changed', expect.any(TenantPlanStateChangedEvent));
         expect(announced()[0]).toMatchObject({
@@ -103,7 +108,8 @@ describe('PlanStateService — the one writer of tenants.plan_state', () => {
             plan: 'grow',
             stripeSubscriptionId: 'sub_1',
             cardOnFileAt,
-            planState: PlanState.OK
+            planState: PlanState.OK,
+            trialLockedAt: null
         });
         expect(announced()[0]).toMatchObject({ plan: 'grow', planState: 'ok', previousState: 'trial_locked', reason: 'card_on_file' });
     });
@@ -113,8 +119,20 @@ describe('PlanStateService — the one writer of tenants.plan_state', () => {
 
         await service.apply(tx as never, TENANT, { trialExpired: true });
 
-        expect(tx.tenant.update).toHaveBeenCalledWith({ where: { id: TENANT }, data: { planState: PlanState.TRIAL_LOCKED } });
+        expect(tx.tenant.update).toHaveBeenCalledWith({
+            where: { id: TENANT },
+            data: { planState: PlanState.TRIAL_LOCKED, trialLockedAt: expect.any(Date) }
+        });
         expect(announced()[0]).toMatchObject({ planState: 'trial_locked', previousState: 'ok', reason: 'trial_expired', cap: { referralArr: null } });
+    });
+
+    it('keeps the day the trial locked, so deletion is counted from it, and clears it once a card is added', async () => {
+        const lockedAt = new Date('2026-10-01T00:00:00Z');
+        tenantIs('trial', PlanState.TRIAL_LOCKED, null, lockedAt);
+
+        await service.apply(tx as never, TENANT, { cardOnFileAt: new Date() });
+
+        expect(tx.tenant.update.mock.calls[0][0].data).toMatchObject({ planState: 'ok', trialLockedAt: null });
     });
 
     it('announces a plan change, even when the state stays, so the edge copies carry the new plan and cap', async () => {

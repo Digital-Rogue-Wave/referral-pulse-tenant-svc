@@ -112,7 +112,7 @@ export class UsersService {
             where: { tenantId: params.tenantId, email: { equals: params.email, mode: 'insensitive' } }
         })) as UserProps | null;
         if (existing && !existing.deletedAt && existing.status !== 'invited') {
-            throw new BaseException('duplicate_resource', `${params.email} is already a member of this tenant`, HttpStatus.CONFLICT);
+            throw new BaseException('user_already_member', `${params.email} is already a member of this tenant`, HttpStatus.CONFLICT);
         }
         if (existing?.status === 'invited' && !existing.deletedAt) {
             return (await tx.user.update({ where: { id: existing.id }, data: { role: params.role } })) as UserProps;

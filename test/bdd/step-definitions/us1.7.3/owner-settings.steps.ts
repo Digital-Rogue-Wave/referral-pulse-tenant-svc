@@ -4,14 +4,17 @@
  * and defines the Owner's Keto and token steps (moved from the removed `us1.6.4`); what is announced is read from the real outbox, what is audited from `audit_log`.
  */
 
-import { After, Given, Then, When } from '@cucumber/cucumber';
+import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { After, Before, Given, Then, When } from '@cucumber/cucumber';
+import { ConfigService } from '@nestjs/config';
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 
 import { ALL_PERMISSIONS, ROLE_GRANTS } from '../../../../src/common/auth/authz/permission-catalog';
 import { RoleEnum } from '../../../../src/common/enums/role.enum';
-import nock from 'nock';
-import { clearKetoTuples, ketoChecksFor, setKetoTuples, stubKratosIdentity } from '../../support/nock.setup';
+import type { AllConfigType } from '../../../../src/config/config.type';
+import { getTestApp } from '../../support/app.bootstrap';
+import { clearKetoTuples, ketoChecksFor, setKetoTuples } from '../../support/nock.setup';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeActiveUserToken } from '../../support/jwt.helper';
 import type { BddWorldInterface } from '../../support/world';
@@ -103,6 +106,8 @@ Then(
             'payout_schedule',
             'plan',
             'plan_state',
+            'privacy_notice_url',
+            'reporting_currency',
             'retention_months',
             'slug',
             'trial_ends_at',
@@ -139,6 +144,7 @@ Then(
             vat_id: vatId,
             retention_months: 24,
             website_url: null,
+            privacy_notice_url: null,
             brand: null,
             payout_schedule: 'daily'
         });
@@ -169,6 +175,7 @@ Then(
             billing_country: country,
             retention_months: 24,
             website_url: null,
+            privacy_notice_url: null,
             brand_logo_url: null,
             brand_primary_color: null,
             brand_font: null,
@@ -193,36 +200,11 @@ Then(
     }
 );
 
-// ─── v5.3: website, brand and payout schedule (R-ACT-08: the payout schedule asks for the password again) ──
+// ─── v5.3: website, brand and payout schedule (R-ACT-08: the payout schedule needs a recent sign-in) ──
 
-const KRATOS_PUBLIC = 'http://localhost:4433';
-const OWNER_PASSWORD = 'the-owner-password';
-
-Given('Kratos holds my password', async function () {
-    const owner = await fixturesPrisma.user.findUniqueOrThrow({
-        where: { id: theCompany().ownerUserId },
-        select: { kratosIdentityId: true, email: true }
-    });
-    assert.ok(owner.kratosIdentityId, 'the Owner has no Kratos identity');
-    stubKratosIdentity(owner.kratosIdentityId, owner.email);
-    nock(KRATOS_PUBLIC).persist().get('/self-service/login/api').reply(200, { id: 'bdd-login-flow' });
-    nock(KRATOS_PUBLIC)
-        .persist()
-        .post('/self-service/login', (body: { identifier?: string; password?: string }) => body.identifier === owner.email)
-        .query({ flow: 'bdd-login-flow' })
-        .reply((_uri, body) => ((body as { password?: string }).password === OWNER_PASSWORD ? [200, {}] : [400, { ui: { messages: [] } }]));
+When('I change the payout schedule to {string}', async function (this: BddWorldInterface, schedule: string) {
+    this.response = await patchSettings(this, { payout_schedule: schedule });
 });
-
-When('I change the payout schedule to {string} with my password', async function (this: BddWorldInterface, schedule: string) {
-    this.response = await patchSettings(this, { payout_schedule: schedule, password: OWNER_PASSWORD });
-});
-
-When(
-    'I change the payout schedule to {string} with the password {string}',
-    async function (this: BddWorldInterface, schedule: string, password: string) {
-        this.response = await patchSettings(this, { payout_schedule: schedule, password });
-    }
-);
 
 function patchSettings(world: BddWorldInterface, body: Record<string, unknown>) {
     return world
@@ -270,3 +252,76 @@ Then(
         );
     }
 );
+
+// ─── v5.5: privacy notice, reporting currency, logo ──
+
+Then('the settings and the tenant record read privacy notice {string}', async function (this: BddWorldInterface, url: string) {
+    const record = await this.agent().get('/api/v1/tenant').set('Authorization', `Bearer ${this.currentToken}`);
+    assert.deepStrictEqual(
+        [(await settingsOf(this))['privacy_notice_url'], (record.body as Record<string, unknown>)['privacy_notice_url']],
+        [url, url]
+    );
+});
+
+Then('the latest tenant.settings_updated carries privacy notice {string}', async function (url: string) {
+    const properties = await latest('tenant.settings_updated');
+    assert.deepStrictEqual([properties['changed_fields'], properties['privacy_notice_url']], [['privacy_notice_url'], url]);
+});
+
+/** The test bucket is ours alone: nothing else creates it in LocalStack. */
+Before({ tags: '@logo-upload' }, async function () {
+    const { region, endpoint, accessKeyId, secretAccessKey, s3 } = getTestApp()
+        .get<ConfigService<AllConfigType>>(ConfigService)
+        .getOrThrow('aws', { infer: true });
+    const client = new S3Client({
+        region,
+        endpoint,
+        credentials: { accessKeyId: accessKeyId ?? 'test', secretAccessKey: secretAccessKey ?? 'test' },
+        forcePathStyle: true
+    });
+    await client
+        .send(new CreateBucketCommand({ Bucket: s3.bucketName, CreateBucketConfiguration: { LocationConstraint: region } }))
+        .catch((error: Error) => assert.strictEqual(error.name, 'BucketAlreadyOwnedByYou', error.message));
+    client.destroy();
+});
+
+let upload: { upload_url: string; public_url: string; expires_at: string } | null = null;
+
+When('I ask to upload a {string} logo of {int} bytes', async function (this: BddWorldInterface, contentType: string, sizeBytes: number) {
+    this.response = await this.agent()
+        .post('/api/v1/tenant/brand/logo-upload')
+        .set('Authorization', `Bearer ${this.currentToken}`)
+        .set('Idempotency-Key', `bdd-logo-${randomUUID()}`)
+        .send({ content_type: contentType, size_bytes: sizeBytes });
+    upload = this.response.status === 200 ? (this.response.body as typeof upload) : null;
+});
+
+Then('I get an upload URL valid 5 minutes and the address the logo will have', function () {
+    assert.ok(upload, 'No upload URL');
+    const minutes = (Date.parse(upload.expires_at) - Date.now()) / 60_000;
+    assert.ok(minutes > 4.9 && minutes <= 5, `Valid ${minutes} minutes`);
+    assert.ok(new URL(upload.upload_url).searchParams.get('X-Amz-Expires') === '300', upload.upload_url);
+    assert.match(upload.public_url, new RegExp(`/tenants/${theCompany().tenantId}/brand/[0-9a-z]{26}\\.(svg|png|jpg)$`));
+});
+
+Then('that URL is signed for this file type and size only', function () {
+    // LocalStack does not enforce the signature, S3 does: what is signed is what can be checked here.
+    assert.strictEqual(new URL(upload!.upload_url).searchParams.get('X-Amz-SignedHeaders'), 'content-length;content-type;host');
+});
+
+When('I upload this SVG there:', async function (svg: string) {
+    const sent = await fetch(upload!.upload_url, { method: 'PUT', headers: { 'Content-Type': 'image/svg+xml' }, body: svg });
+    assert.strictEqual(sent.status, 200, await sent.text());
+});
+
+When('I set that address as my logo', async function (this: BddWorldInterface) {
+    this.response = await patchSettings(this, { brand: { logo_url: upload!.public_url } });
+});
+
+Then('the published logo is the drawing without its script', async function () {
+    // The public address is the CDN's; the same path in the bucket is what it serves.
+    const inBucket = upload!.upload_url.split('/tenants/')[0]! + new URL(upload!.public_url).pathname;
+    const published = await (await fetch(inBucket)).text();
+    assert.ok(published.includes('<circle'), published);
+    assert.ok(!/script|onload/i.test(published), published);
+});

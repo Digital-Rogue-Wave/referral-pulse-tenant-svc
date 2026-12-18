@@ -11,7 +11,7 @@ Feature: Audited Connection credential access (US1.5.4)
 
 @extension
   Scenario: Reading the outbound credential writes an audit row naming the service
-    Given that company has a "wise" connection
+    Given that company has a "borderless" connection
     When the payout worker reads that connection's credential
     Then the response status should be 200
     And the credential is that connection's api key
@@ -19,7 +19,7 @@ Feature: Audited Connection credential access (US1.5.4)
 
 @extension
   Scenario: A revoked connection's credential cannot be read
-    Given that company has a "wise" connection
+    Given that company has a "borderless" connection
     When I revoke that connection
     And the payout worker reads that connection's credential
     Then the response status should be 404

@@ -7,17 +7,21 @@ model ProviderConnection {
   id       String @id @default(ulid()) @db.VarChar(26)
   tenantId String @map("tenant_id") @db.VarChar(26)
 
-  /// stripe, paddle, chargebee, paypal, wise, tremendous, hubspot, salesforce, zapier (`crm` survives only on revoked rows).
+  /// stripe, paddle, chargebee, paypal, tremendous, borderless, runa, tango, hubspot, salesforce, zapier (`crm` and `wise`
+  /// survive only on revoked rows).
   provider  String @db.VarChar(20)
-  /// inbound | outbound | both, fixed by the provider matrix.
+  /// v5.5 DB Model §3: billing | payout | gift_card | crm | automation, derived from the provider.
+  purpose   String @db.VarChar(20)
+  /// inbound | outbound | both, from the provider matrix; a billing connection turns `both` with its restricted key.
   direction String @db.VarChar(10)
   /// pending_verification → active (first verified callback or successful outbound test) → revoked.
   status    String @default("pending_verification") @db.VarChar(24)
   /// Operator-facing label; not in the v5.2 contract, kept from v5.1.
   name      String? @db.VarChar(100)
 
-  /// Outbound credentials (`api_key` / `oauth_code`) as sealed JSON. AES-256-GCM with the provider-secret key until
-  /// the KMS envelope lands (US1.5.4); never returned by the API, opened only for the test and the audited credential route.
+  /// Outbound credentials of the providers this service calls itself, as sealed JSON; null when Nango holds them.
+  /// AES-256-GCM with the provider-secret key until the KMS envelope lands (US1.5.4); never returned by the API, opened
+  /// only for the test and the audited credential route.
   credentialsEncrypted           String?   @map("credentials_encrypted") @db.Text
   /// The inbound webhook secret (Chargebee: `user:password`), sealed the same way.
   signingSecretEncrypted         String?   @map("signing_secret_encrypted") @db.Text
@@ -25,7 +29,8 @@ model ProviderConnection {
   previousSigningSecretEncrypted String?   @map("previous_signing_secret_encrypted") @db.Text
   previousSecretValidUntil       DateTime? @map("previous_secret_valid_until") @db.Timestamptz
 
-  /// Provider settings that are not secrets — PayPal `clientId`/`webhookId`/`environment`, Chargebee `allowedIps`.
+  /// Provider settings that are not secrets — PayPal `clientId`/`webhookId`/`environment`, Chargebee `allowedIps` — and
+  /// `nangoConnectionId`, the connection's id in Nango, written by this service only.
   config Json @default("{}")
 
   lastVerifiedAt DateTime? @map("last_verified_at") @db.Timestamptz

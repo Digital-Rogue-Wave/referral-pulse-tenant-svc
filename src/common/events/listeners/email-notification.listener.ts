@@ -9,6 +9,7 @@ import { TenantContextService } from '@common/tenant-aware/tenant-context.servic
 
 import { EmailEvent } from '@domains/common/events';
 import { InvitationCreatedEvent, InvitationResentEvent } from '@domains/invitation';
+import { TenantOwnerSetupLinkIssuedEvent } from '@domains/tenant/events/tenant.events';
 
 /**
  * Email Notification Listener
@@ -124,6 +125,36 @@ export class EmailNotificationListener {
         } catch (error) {
             this.logger.error(`Failed to queue invitation email: ${event.payload.email}`, error instanceof Error ? error.stack : undefined, {
                 invitationId: event.aggregateId
+            });
+        }
+    }
+
+    /** v5.5 US1.1.7: the account-setup link of a platform-created tenant's Owner. The link is in the email and nowhere else. */
+    @OnEvent('tenant.owner_setup_link_issued', { async: true })
+    async handleOwnerSetupLink(event: TenantOwnerSetupLinkIssuedEvent): Promise<void> {
+        await this.tenantContext.runWithContext({ ...this.tenantContext.snapshot(), tenantId: event.tenantId }, () => this.queueSetupEmail(event));
+    }
+
+    private async queueSetupEmail(event: TenantOwnerSetupLinkIssuedEvent): Promise<void> {
+        const { email, setupLink, expiresAt, companyName } = event.recipient;
+        try {
+            await this.sideEffectService.createSqsSideEffect(
+                'tenant',
+                event.aggregateId,
+                EmailSqsEvents.SEND,
+                NOTIFICATION_WEBHOOK_SVC_FIFO,
+                {
+                    to: email,
+                    templateId: 'account-setup-email',
+                    templateData: { setupLink, expiresAt, companyName, tenantId: event.tenantId },
+                    metadata: { eventId: event.eventId, aggregateId: event.aggregateId, tenantId: event.tenantId }
+                },
+                { critical: false, idempotencyKey: this.redisKeyBuilder.buildIdempotencyKey(`account-setup-email-${event.eventId}`) }
+            );
+            this.logger.log('Account-setup email queued', { tenantId: event.tenantId });
+        } catch (error) {
+            this.logger.error('Failed to queue the account-setup email', error instanceof Error ? error.stack : undefined, {
+                tenantId: event.tenantId
             });
         }
     }

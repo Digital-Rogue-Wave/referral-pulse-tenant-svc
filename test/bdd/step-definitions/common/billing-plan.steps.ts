@@ -34,7 +34,7 @@ async function removeCompanies(): Promise<void> {
 
 Before(
     {
-        tags: '@billing-plan or @billing-plan-change or @invoice-history or @audit-trail or @audit-log-read or @connection-revoke or @connection-create or @row-level-security or @api-key-revoked or @company-verification or @connection-lifecycle or @data-subject-request or @owner-settings or @user-disable'
+        tags: '@billing-plan or @billing-plan-change or @invoice-history or @audit-trail or @audit-log-read or @connection-revoke or @connection-create or @row-level-security or @api-key-revoked or @company-verification or @connection-lifecycle or @data-subject-request or @owner-settings or @user-disable or @signed-up-company'
     },
     async function () {
         company = null;
@@ -45,7 +45,7 @@ Before(
 
 After(
     {
-        tags: '@billing-plan or @billing-plan-change or @invoice-history or @audit-trail or @audit-log-read or @connection-revoke or @connection-create or @row-level-security or @api-key-revoked or @company-verification or @connection-lifecycle or @data-subject-request or @owner-settings or @user-disable'
+        tags: '@billing-plan or @billing-plan-change or @invoice-history or @audit-trail or @audit-log-read or @connection-revoke or @connection-create or @row-level-security or @api-key-revoked or @company-verification or @connection-lifecycle or @data-subject-request or @owner-settings or @user-disable or @signed-up-company'
     },
     async function () {
         await removeCompanies();

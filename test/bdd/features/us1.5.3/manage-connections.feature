@@ -36,12 +36,12 @@ Feature: The Owner rotates, revokes, lists and retrieves Connections (US1.5.3)
 
 @us-1.5.3
 @ac-us-1.5.3-3
-  Scenario: Listing and retrieving require api_keys:manage and never show a secret
+  Scenario: Listing and retrieving never show a secret, and little without api_keys:manage (v5.5 US1.5.10)
     Given the Owner has a "stripe" connection, pending verification
     When the Owner lists the connections and retrieves that one
     Then both answer 200 with the connection and none of its secrets
     When Keto no longer holds api_keys:manage for the Owner
     And the Owner lists the connections and retrieves that one
-    Then both are refused with 403
+    Then both answer 200 with the id, provider, purpose, direction and status only
     When a caller without a token lists the connections and retrieves that one
     Then both are refused with 401

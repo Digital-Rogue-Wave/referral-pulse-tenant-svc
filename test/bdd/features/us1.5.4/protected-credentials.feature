@@ -16,7 +16,7 @@ Feature: Connection credentials stay sealed in tenant-service and leave it only 
 @us-1.5.4
 @ac-us-1.5.4-1
   Scenario: Event Ingestion gets the signing secret by connection id, never an OAuth token or an outbound credential
-    Given the Owner has a "hubspot" connection, pending verification
+    Given the Owner has a "paypal" connection, pending verification
     And Event Ingestion holds only its provider_connection.read capability
     When Event Ingestion looks the connection up by its id and asks for its credential
     Then the lookup answers 200 with the connection's signing secret and no OAuth token
@@ -25,10 +25,10 @@ Feature: Connection credentials stay sealed in tenant-service and leave it only 
 @us-1.5.4
 @ac-us-1.5.4-2
   Scenario: Rotating and revoking reach Event Ingestion on its next refresh; every credential read is audited
-    Given the Owner has a "hubspot" connection, pending verification
+    Given the Owner has a "paypal" connection, pending verification
     When notification-service reads the connection's credential twice
     Then the audit log holds 2 "connection.credential_read" rows by "service:notification-svc" for the connection
-    When the Owner rotates the connection's signing secret to "hubspot_us154_rotated_000001"
+    When the Owner rotates the connection's signing secret to "paypal_us154_rotated_0000001"
     Then connection.rotated was emitted with rotated_at and an old_secret_valid_until 24 hours later
     And Event Ingestion's next lookup gives the new signing secret, the old one only until old_secret_valid_until
     When the Owner revokes the connection
@@ -38,9 +38,22 @@ Feature: Connection credentials stay sealed in tenant-service and leave it only 
     And the audit log still holds 2 "connection.credential_read" rows by "service:notification-svc" for the connection
 
 @us-1.5.4
+@ac-us-1.5.4-1
+  Scenario: A CRM's OAuth token is held by Nango, reaches notification-service on request and never Event Ingestion
+    Given the Owner has a "hubspot" connection, pending verification
+    And the Owner has authorised HubSpot through the connect link, and Event Ingestion reported it
+    And Event Ingestion holds only its provider_connection.read capability
+    When Event Ingestion looks the connection up by its id and asks for its credential
+    Then the lookup answers 200 without the CRM's token, which tenant_db does not hold either
+    And the credential read is refused with 403
+    When notification-service reads the connection's credential twice
+    Then each read gave the CRM's token "hubspot-us152-access-token"
+    And the audit log holds 2 "connection.credential_read" rows by "service:notification-svc" for the connection
+
+@us-1.5.4
 @ac-us-1.5.4-3
   Scenario: The credential is opened only inside tenant-service, for one call by a granted service
-    Given the Owner has a "wise" connection, pending verification
+    Given the Owner has a "borderless" connection, pending verification
     Then tenant_db holds the connection's api key only sealed, and no outbox row carries it
     When the payout worker reads the connection's credential
     Then the read answers 200 with the api key in clear and the connection's config

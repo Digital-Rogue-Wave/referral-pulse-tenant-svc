@@ -8,6 +8,7 @@ import { AllowServices } from '@common/auth/require-permission.decorator';
 import {
     ConnectionProvider,
     ConnectionSyncFailureDto,
+    ConnectionVerifiedDto,
     InternalConnectionCredentialDto,
     InternalConnectionDto,
     InternalConnectionVerifiedDto,
@@ -48,8 +49,13 @@ export class InternalConnectionController {
     @AllowServices(ServiceCapability.CONNECTION_STATUS_WRITE)
     @HttpCode(HttpStatus.OK)
     @Post(':connectionId/verified')
-    async verified(@Param('connectionId') connectionId: string, @CurrentUser() caller: IAuthenticatedUser): Promise<InternalConnectionVerifiedDto> {
-        return found(await this.connections.markVerifiedByCallback(connectionId, clientOf(caller)), connectionId);
+    async verified(
+        @Param('connectionId') connectionId: string,
+        @Body() report: ConnectionVerifiedDto,
+        @CurrentUser() caller: IAuthenticatedUser
+    ): Promise<InternalConnectionVerifiedDto> {
+        // Express leaves the body undefined when the caller sends none, as every non-CRM report does.
+        return found(await this.connections.markVerifiedByCallback(connectionId, clientOf(caller), report?.nangoConnectionId), connectionId);
     }
 
     @ApiOperation({ summary: 'Report a failed outbound job on a connection; emits connection.sync_failed' })

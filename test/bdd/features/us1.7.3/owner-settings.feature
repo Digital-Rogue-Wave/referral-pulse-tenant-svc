@@ -121,19 +121,15 @@ Feature: The Owner reads the tenant record and changes the tenant settings (US1.
     And the settings read no website and no brand
 
 @extension
-  Scenario: Changing the payout schedule asks for the Owner's password again (R-ACT-08)
-    Given Kratos holds my password
-    When I change the Owner settings to:
-      """
-      { "payout_schedule": "weekly" }
-      """
-    Then the response status should be 400
-    And the error code is "missing_required_field"
-    When I change the payout schedule to "weekly" with the password "not-my-password"
+  Scenario: Changing the payout schedule needs a sign-in of the last five minutes (R-ACT-08, v5.5 US1.2.8)
+    Given I last signed in 6 minutes ago
+    When I change the payout schedule to "weekly"
     Then the response status should be 401
+    And the error code is "reauthentication_required"
     And the tenant settings read payout schedule "daily"
-    When I change the payout schedule to "monthly" with my password
+    Given I last signed in 1 minute ago
+    When I change the payout schedule to "monthly"
     Then the response status should be 400
-    When I change the payout schedule to "weekly" with my password
+    When I change the payout schedule to "weekly"
     Then the response status should be 200
     And the tenant settings read payout schedule "weekly"

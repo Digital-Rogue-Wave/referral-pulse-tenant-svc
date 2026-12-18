@@ -12,9 +12,10 @@ Feature: A revoked API key stays visible, with who revoked it and why (US1.4.2 e
     And I revoke that API key because "leaked in a public repo"
 
 @extension
-  Scenario: The live list hides it; the revoked and full lists show it with who and why
+  Scenario: The list keeps it as revoked, with who and why; only the active list hides it (v5.5 US1.4.5)
     Then the response status should be 204
-    And the API key list "without a status" does not hold that key
+    And the API key list "?status=active" does not hold that key
+    And the API key list "without a status" holds that key, revoked by me because "leaked in a public repo"
     And the API key list "?status=revoked" holds that key, revoked by me because "leaked in a public repo"
     And the API key list "?status=all" holds that key, revoked by me because "leaked in a public repo"
 

@@ -11,6 +11,7 @@ import { TenantAccessGuard } from './tenant-access.guard';
 import { TenantStateCache } from './tenant-state.cache';
 import { KetoService } from './keto.service';
 import { KratosService } from './kratos.service';
+import { RecentAuthenticationService } from './recent-authentication.service';
 import { AlsAuthInterceptor } from '../interceptor';
 
 /**
@@ -33,8 +34,17 @@ import { AlsAuthInterceptor } from '../interceptor';
         AuthorizationService,
         KetoProvisioningService,
         KetoService,
-        KratosService
+        KratosService,
+        RecentAuthenticationService
     ],
-    exports: [AlsAuthInterceptor, AuthorizationService, KetoProvisioningService, KetoService, KratosService, PassportModule]
+    exports: [
+        AlsAuthInterceptor,
+        AuthorizationService,
+        KetoProvisioningService,
+        KetoService,
+        KratosService,
+        RecentAuthenticationService,
+        PassportModule
+    ]
 })
 export class AuthModule {}

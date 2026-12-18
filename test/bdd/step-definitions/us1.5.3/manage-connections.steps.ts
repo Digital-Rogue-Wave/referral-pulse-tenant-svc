@@ -13,7 +13,6 @@ import { RedisService } from '../../../../src/common/redis/redis.service';
 import { getTestApp } from '../../support/app.bootstrap';
 import { fixturesPrisma } from '../../support/db.fixtures';
 import { makeServiceToken } from '../../support/jwt.helper';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theOwner } from '../us1.4.1/create-api-keys.steps';
 import { CREDENTIALS, theConnection } from '../us1.5.2/connection-events.steps';
@@ -76,13 +75,11 @@ async function listAndRetrieve(world: BddWorldInterface, token: string | null): 
 When("the Owner rotates the connection's signing secret to {string}", async function (this: BddWorldInterface, secret: string) {
     rotatedSecret = secret;
     answers = [
-        await withPassword(theOwner().token, (password) =>
-            this.agent()
-                .post(`/api/v1/connections/${theConnection().id}/rotate`)
-                .set('Authorization', `Bearer ${theOwner().token}`)
-                .set('Idempotency-Key', `us153-${ulid()}`)
-                .send({ credentials: { signing_secret: secret }, password })
-        )
+        await this.agent()
+            .post(`/api/v1/connections/${theConnection().id}/rotate`)
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us153-${ulid()}`)
+            .send({ credentials: { signing_secret: secret } })
     ];
 });
 
@@ -100,13 +97,10 @@ Given('Event Ingestion and notification-service can both read the connection', a
 
 When('the Owner revokes the connection', async function (this: BddWorldInterface) {
     answers = [
-        await withPassword(theOwner().token, (password) =>
-            this.agent()
-                .delete(`/api/v1/connections/${theConnection().id}`)
-                .set('Authorization', `Bearer ${theOwner().token}`)
-                .set('Idempotency-Key', `us153-${ulid()}`)
-                .send({ password })
-        )
+        await this.agent()
+            .delete(`/api/v1/connections/${theConnection().id}`)
+            .set('Authorization', `Bearer ${theOwner().token}`)
+            .set('Idempotency-Key', `us153-${ulid()}`)
     ];
 });
 
@@ -189,6 +183,12 @@ Then('both answer 200 with the connection and none of its secrets', function () 
     const shown = JSON.stringify([list!.body, one!.body]);
     assert.ok(!shown.includes(CREDENTIALS['stripe']!['signing_secret']!), 'A read shows the signing secret');
     assert.ok(!/signing_secret"|credentials"|_encrypted"/.test(shown), `A read carries a secret field: ${shown}`);
+});
+
+Then('both answer 200 with the id, provider, purpose, direction and status only', function () {
+    const [list, one] = answers;
+    const reduced = { id: theConnection().id, provider: 'stripe', purpose: 'billing', direction: 'inbound', status: 'pending_verification' };
+    assert.deepStrictEqual([(list!.body as { data: unknown[] }).data, one!.body], [[reduced], reduced]);
 });
 
 Then('both are refused with {int}', function (status: number) {

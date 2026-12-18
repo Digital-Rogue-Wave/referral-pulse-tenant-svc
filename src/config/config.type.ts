@@ -5,6 +5,7 @@ import type { BillingConfig } from './billing.config';
 import type { ConnectionConfig } from './connection.config';
 import type { DatabaseConfig } from './database.config';
 import type { HttpConfig } from './http.config';
+import type { NangoConfig } from './nango.config';
 import type { OryConfig } from './ory.config';
 import type { RedisConfig } from './redis.config';
 import type { ResilienceConfig } from './resilience.config';
@@ -36,4 +37,5 @@ export interface AllConfigType {
     stripeConfig: StripeConfig;
     tokenIssuer: TokenIssuerConfig;
     connectionConfig: ConnectionConfig;
+    nango: NangoConfig;
 }

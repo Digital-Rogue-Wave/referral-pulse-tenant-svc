@@ -13,6 +13,12 @@ import type { KratosIdentity } from '@app/types';
 /** Kratos UI message 4000007: "An account with the same identifier (email, phone, username, ...) exists already." */
 const KRATOS_IDENTIFIER_EXISTS = 4000007;
 
+/** An active session: when its person last proved who they are, and how strongly (`aal1`, `aal2`). */
+export interface KratosSession {
+    authenticatedAt: Date;
+    aal: string;
+}
+
 interface KratosUiMessage {
     id: number;
     text?: string;
@@ -178,6 +184,66 @@ export class KratosService {
         }
 
         await this.http.patch(`${this.adminUrl}/admin/identities/${identityId}`, payload);
+    }
+
+    /** The identity's most recent sign-in among its active sessions; null when it has none (or no longer exists). */
+    async newestSession(identityId: string): Promise<KratosSession | null> {
+        const sessions = await this.activeSessions(identityId);
+        const [newest] = sessions
+            .filter((session) => !!session.authenticated_at)
+            .map((session) => ({ authenticatedAt: new Date(session.authenticated_at!), aal: session.authenticator_assurance_level ?? 'aal0' }))
+            .sort((a, b) => b.authenticatedAt.getTime() - a.authenticatedAt.getTime());
+        return newest ?? null;
+    }
+
+    private async activeSessions(identityId: string): Promise<{ authenticated_at?: string; authenticator_assurance_level?: string }[]> {
+        try {
+            const response = await this.http.get<{ authenticated_at?: string; authenticator_assurance_level?: string }[] | null>(
+                `${this.adminUrl}/admin/identities/${identityId}/sessions`,
+                { params: { active: 'true' }, retries: 0, skipCircuitBreaker: true }
+            );
+            return response.data ?? [];
+        } catch (error) {
+            if (isAxiosError(error) && error.response?.status === 404) {
+                return [];
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * The Owner of a tenant a Super Admin created (v5.5 US1.1.7): an identity with no credential. Its address is marked
+     * verified — the setup link is sent there, so only its holder can set the password — because a recovery link made
+     * through the admin API does not verify it. Null when the address already has an identity (409).
+     */
+    async createIdentityForSetup(email: string): Promise<string | null> {
+        try {
+            const response = await this.http.post<KratosIdentity>(
+                `${this.adminUrl}/admin/identities`,
+                {
+                    schema_id: 'default',
+                    traits: { email },
+                    verifiable_addresses: [{ value: email, verified: true, via: 'email', status: 'completed' }]
+                },
+                { retries: 0, skipCircuitBreaker: true }
+            );
+            return response.data.id;
+        } catch (error) {
+            if (isAxiosError(error) && error.response?.status === 409) {
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    /** A link with which the identity sets its password (a Kratos recovery link). */
+    async createRecoveryLink(identityId: string, expiresIn: string): Promise<{ link: string; expiresAt: Date }> {
+        const response = await this.http.post<{ recovery_link: string; expires_at: string }>(
+            `${this.adminUrl}/admin/recovery/link`,
+            { identity_id: identityId, expires_in: expiresIn },
+            { retries: 0 }
+        );
+        return { link: response.data.recovery_link, expiresAt: new Date(response.data.expires_at) };
     }
 
     /**

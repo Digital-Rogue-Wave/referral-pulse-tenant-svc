@@ -6,6 +6,7 @@ import type { IAuthenticatedUser } from '@app/types';
 import { Public } from '@common/auth/public.decorator';
 import { AllowNoTenant } from '@common/auth/allow-no-tenant.decorator';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowClosingTenant } from '@common/auth/tenant-access.guard';
 import { CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 
 import { CreateInvitationDto, InvitationResponse, PublicInvitationResponse } from '@domains/invitation';
@@ -27,6 +28,8 @@ export class InvitationController {
     @ApiCreatedResponse({ description: 'Invitation created and email queued', type: InvitationResponse })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.CREATED)
+    // Refused by the service while closing, with the 409 the contract gives this route (v5.5 API §1).
+    @AllowClosingTenant()
     @Post()
     async create(@Body() dto: CreateInvitationDto, @CurrentUser() user: IAuthenticatedUser): Promise<InvitationResponse> {
         return this.invitationService.create(user, dto);
@@ -43,6 +46,8 @@ export class InvitationController {
     @ApiOkResponse({ description: 'Invitation re-issued with a fresh token', type: InvitationResponse })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.OK)
+    // Refused by the service while closing, with the 409 the contract gives this route (v5.5 API §1).
+    @AllowClosingTenant()
     @Post(':id/resend')
     async resend(@Param('id') id: string, @CurrentUser() user: IAuthenticatedUser): Promise<InvitationResponse> {
         return this.invitationService.resend(id, user.userId);

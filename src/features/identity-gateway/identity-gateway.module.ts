@@ -9,6 +9,8 @@ import { CredentialResolverService } from './credential-resolver.service';
 import { ExchangeCacheListener } from './exchange-cache.listener';
 import { IdentityGatewayController } from './identity-gateway.controller';
 import { InternalTokenService } from './internal-token.service';
+import { PlatformAccessController } from './platform-access.controller';
+import { PlatformAccessService } from './platform-access.service';
 import { TokenExchangeCallerGuard } from './token-exchange-caller.guard';
 
 /**
@@ -17,7 +19,7 @@ import { TokenExchangeCallerGuard } from './token-exchange-caller.guard';
  */
 @Module({
     imports: [ApiKeyModule, AuditLogModule, SessionModule],
-    controllers: [IdentityGatewayController],
-    providers: [CredentialResolverService, InternalTokenService, TokenExchangeCallerGuard, ExchangeCacheListener]
+    controllers: [IdentityGatewayController, PlatformAccessController],
+    providers: [CredentialResolverService, InternalTokenService, PlatformAccessService, TokenExchangeCallerGuard, ExchangeCacheListener]
 })
 export class IdentityGatewayModule {}

@@ -9,7 +9,6 @@ import assert from 'assert';
 import { randomUUID } from 'crypto';
 
 import { theCompany } from '../common/billing-plan.steps';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 
 const API_KEYS = '/api/v1/api-keys';
@@ -28,14 +27,11 @@ async function listed(world: BddWorldInterface, query: string): Promise<ListedKe
 }
 
 When('I revoke that API key because {string}', async function (this: BddWorldInterface, reason: string) {
-    this.response = await withPassword(this.currentToken, (password) =>
-        this.agent()
-            .delete(`${API_KEYS}/${this.lastApiKeyId}`)
-            .query({ reason })
-            .set('Authorization', `Bearer ${this.currentToken}`)
-            .set('Idempotency-Key', `bdd-${randomUUID()}`)
-            .send({ password })
-    );
+    this.response = await this.agent()
+        .delete(`${API_KEYS}/${this.lastApiKeyId}`)
+        .query({ reason })
+        .set('Authorization', `Bearer ${this.currentToken}`)
+        .set('Idempotency-Key', `bdd-${randomUUID()}`);
 });
 
 When('I read that API key', async function (this: BddWorldInterface) {
@@ -43,14 +39,14 @@ When('I read that API key', async function (this: BddWorldInterface) {
 });
 
 Then('the API key list {string} does not hold that key', async function (this: BddWorldInterface, query: string) {
-    const keys = await listed(this, query === 'without a status' ? '' : query);
+    const keys = await listed(this, query);
     assert.ok(!keys.some((key) => key.id === this.lastApiKeyId), 'the revoked key is in the live list');
 });
 
 Then(
     'the API key list {string} holds that key, revoked by me because {string}',
     async function (this: BddWorldInterface, query: string, reason: string) {
-        const key = (await listed(this, query)).find((candidate) => candidate.id === this.lastApiKeyId);
+        const key = (await listed(this, query === 'without a status' ? '' : query)).find((candidate) => candidate.id === this.lastApiKeyId);
         assert.ok(key, `the revoked key is missing from ${query}`);
         assert.ok(key.revoked_at, 'revoked_at is not set');
         assert.strictEqual(key.revoked_by, theCompany().ownerUserId);

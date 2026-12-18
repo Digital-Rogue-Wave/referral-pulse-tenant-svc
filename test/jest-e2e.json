@@ -8,8 +8,12 @@
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.ts$": "ts-jest",
+    "^.+\\.js$": ["ts-jest", { "tsconfig": { "allowJs": true, "module": "commonjs", "target": "ES2022", "isolatedModules": true } }]
   },
+  "transformIgnorePatterns": [
+    "/node_modules/(?!(.*/)?(htmlparser2|dom-serializer|domelementtype|domhandler|domutils|entities)/)"
+  ],
   "moduleNameMapper": {
     "^@mod/(.*)$": "<rootDir>/../src/$1",
     "^@domains/(.*)$": "<rootDir>/../src/domains/$1"

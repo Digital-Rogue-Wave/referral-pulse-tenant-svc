@@ -25,6 +25,7 @@ import type {
     TrialReminderEvent
 } from '@domains/billing';
 import type {
+    PlatformAccessGrantedEvent,
     TenantCreatedEvent,
     TenantClosedEvent,
     TenantClosingEvent,
@@ -140,6 +141,8 @@ const MAPPERS: Record<string, Mapper<never>> = {
                 // v5.3 Event Model: the snapshot adds website_url, brand (logo_url, primary_color, font) and payout_schedule.
                 // Properties are flat (§2.5), so the brand travels as three brand_* fields.
                 website_url: e.snapshot.websiteUrl,
+                // v5.5 US1.7.9: Event Ingestion serves it at the claim, so it travels like the other settings it reads.
+                privacy_notice_url: e.snapshot.privacyNoticeUrl,
                 brand_logo_url: e.snapshot.brand?.logoUrl ?? null,
                 brand_primary_color: e.snapshot.brand?.primaryColor ?? null,
                 brand_font: e.snapshot.brand?.font ?? null,
@@ -253,6 +256,14 @@ const MAPPERS: Record<string, Mapper<never>> = {
             externalId: `tenant.domain_verified:${e.tenantId}:${e.domain}`,
             object: tenantObject(e),
             properties: { tenant_id: e.tenantId, domain: e.domain, verified_at: iso(e.verifiedAt) }
+        }
+    ],
+    'platform.access_granted': (e: PlatformAccessGrantedEvent) => [
+        {
+            eventType: 'platform.access_granted',
+            externalId: `platform.access_granted:${e.eventId}`,
+            object: tenantObject(e),
+            properties: { super_admin_id: e.superAdminId, tenant_id: e.tenantId, expires_at: iso(e.expiresAt), granted_at: iso(e.grantedAt) }
         }
     ],
     // US1.5.4 F3: Event Ingestion drops its cached secret on this. No secret travels, only the grace end.

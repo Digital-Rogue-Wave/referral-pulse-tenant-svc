@@ -6,6 +6,7 @@ import moment from 'moment';
 
 import { DatabaseService } from '@app/database/database.service';
 import { KratosService } from '@common/auth/kratos.service';
+import { RecentAuthenticationService } from '@common/auth/recent-authentication.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
 import { DateService } from '@common/helper/date.service';
@@ -17,6 +18,7 @@ import { DnsVerificationService } from '../dns/dns-verification.service';
 import { SubdomainService } from '../dns/subdomain.service';
 import { FilesService } from '../files/files.service';
 import { UsersService } from '../users/users.service';
+import { BrandLogoService } from './brand-logo.service';
 import { WidgetSecretVault } from './widget-secret.vault';
 import { TenantService } from './tenant.service';
 
@@ -59,6 +61,8 @@ describe('TenantService — tenant lifecycle', () => {
     let subdomains: MockProxy<SubdomainService>;
     let users: MockProxy<UsersService>;
     let kratos: MockProxy<KratosService>;
+    let recentAuthentication: MockProxy<RecentAuthenticationService>;
+    let brandLogos: MockProxy<BrandLogoService>;
     let customDomains: boolean;
     let service: TenantService;
 
@@ -80,6 +84,8 @@ describe('TenantService — tenant lifecycle', () => {
         subdomains = mock<SubdomainService>();
         users = mock<UsersService>();
         kratos = mock<KratosService>();
+        recentAuthentication = mock<RecentAuthenticationService>();
+        brandLogos = mock<BrandLogoService>();
         customDomains = false;
         const context = mock<TenantContextService>();
         context.getTenantId.mockReturnValue('t1');
@@ -105,7 +111,9 @@ describe('TenantService — tenant lifecycle', () => {
                     stored: { kid: 'kid-1', secret_encrypted: 'sealed-secret', created_at: createdAt }
                 }),
                 toColumn: () => []
-            } as unknown as WidgetSecretVault
+            } as unknown as WidgetSecretVault,
+            recentAuthentication,
+            brandLogos
         );
     });
 
@@ -186,34 +194,41 @@ describe('TenantService — tenant lifecycle', () => {
                 expect(prisma.tenant.update.mock.calls[1]![0].data).toEqual({ brand: Prisma.DbNull });
             });
 
-            it('asks for the password again to change the payout schedule (v5.3 R-ACT-08), and writes nothing without it', async () => {
-                const refusal = (await service.updateSettings({ payoutSchedule: 'weekly' }, OWNER).catch((error: unknown) => error)) as BaseException;
+            it('refuses a payout schedule without a recent sign-in (v5.5 US1.2.8), and writes nothing', async () => {
+                recentAuthentication.assertRecent.mockRejectedValue(new BaseException('reauthentication_required', 'Sign in again', 401));
 
-                expect([refusal.code, refusal.getStatus(), refusal.param]).toEqual(['missing_required_field', HttpStatus.BAD_REQUEST, 'password']);
+                await expect(service.updateSettings({ payoutSchedule: 'weekly' }, OWNER)).rejects.toMatchObject({
+                    code: 'reauthentication_required'
+                });
                 expect(prisma.tenant.update).not.toHaveBeenCalled();
             });
 
-            it('refuses a wrong password for the payout schedule with 401', async () => {
-                prisma.user.findFirst.mockResolvedValue({ kratosIdentityId: 'kratos-u1' });
-                kratos.verifyPassword.mockResolvedValue(false);
+            it('changes the payout schedule after a recent sign-in, and announces it', async () => {
+                await service.updateSettings({ payoutSchedule: 'weekly' }, OWNER);
 
-                const refusal = (await service
-                    .updateSettings({ payoutSchedule: 'manual', password: 'wrong' }, OWNER)
-                    .catch((error: unknown) => error)) as BaseException;
-
-                expect([refusal.code, refusal.getStatus()]).toEqual(['authentication_error', HttpStatus.UNAUTHORIZED]);
-                expect(prisma.tenant.update).not.toHaveBeenCalled();
-            });
-
-            it('changes the payout schedule once the password is confirmed, and announces it', async () => {
-                prisma.user.findFirst.mockResolvedValue({ kratosIdentityId: 'kratos-u1' });
-                kratos.verifyPassword.mockResolvedValue(true);
-
-                await service.updateSettings({ payoutSchedule: 'weekly', password: 'right' }, OWNER);
-
-                expect(kratos.verifyPassword).toHaveBeenCalledWith('kratos-u1', 'right');
+                expect(recentAuthentication.assertRecent).toHaveBeenCalledWith(OWNER);
                 expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { payoutSchedule: 'weekly' } });
                 expect((events.emitAfterCommit.mock.calls[0]![1] as { snapshot: object }).snapshot).toMatchObject({ payoutSchedule: 'weekly' });
+            });
+
+            it('asks for no new sign-in for the other settings, and announces the privacy notice (v5.5 US1.7.9)', async () => {
+                await service.updateSettings({ privacyNoticeUrl: 'https://acme.io/privacy' }, OWNER);
+
+                expect(recentAuthentication.assertRecent).not.toHaveBeenCalled();
+                expect(prisma.tenant.update).toHaveBeenCalledWith({ where: { id: 't1' }, data: { privacyNoticeUrl: 'https://acme.io/privacy' } });
+                expect((events.emitAfterCommit.mock.calls[0]![1] as { snapshot: object }).snapshot).toMatchObject({
+                    privacyNoticeUrl: 'https://acme.io/privacy'
+                });
+            });
+
+            it('publishes an uploaded logo before it stores its address (v5.5 US1.7.7)', async () => {
+                brandLogos.publish.mockRejectedValue(new BaseException('invalid_request', 'The logo was never uploaded', 400));
+
+                await expect(service.updateSettings({ brand: { logoUrl: 'https://cdn.refrev.io/x.svg' } }, OWNER)).rejects.toMatchObject({
+                    code: 'invalid_request'
+                });
+                expect(brandLogos.publish).toHaveBeenCalledWith('https://cdn.refrev.io/x.svg');
+                expect(prisma.tenant.update).not.toHaveBeenCalled();
             });
 
             it.each([5, 37])('refuses a retention of %i months with 422 and writes nothing', async (retentionMonths) => {

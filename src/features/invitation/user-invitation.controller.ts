@@ -4,6 +4,7 @@ import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOperation, ApiTags } fro
 import type { IAuthenticatedUser } from '@app/types';
 import { CurrentUser } from '@common/auth/current-user.decorator';
 import { RequirePermission } from '@common/auth/require-permission.decorator';
+import { AllowClosingTenant } from '@common/auth/tenant-access.guard';
 import { CreateInvitationDto, InvitationResponse } from '@domains/invitation';
 
 import { InvitationService } from './invitation.service';
@@ -24,6 +25,8 @@ export class UserInvitationController {
     @ApiCreatedResponse({ description: 'Invitation created and email queued', type: InvitationResponse })
     @RequirePermission('users:manage')
     @HttpCode(HttpStatus.CREATED)
+    // Refused by the service while closing, with the 409 the contract gives this route (v5.5 API §1).
+    @AllowClosingTenant()
     @Post('invite')
     async invite(@Body() dto: CreateInvitationDto, @CurrentUser() user: IAuthenticatedUser): Promise<InvitationResponse> {
         return this.invitationService.create(user, dto);

@@ -48,6 +48,7 @@ export type EventCategory =
     | 'usage'
     | 'payment'
     | 'connection'
+    | 'platform'
     // Compliance (Product Spec R-CPL-01 names these four as the Event Model's compliance family)
     | 'consent'
     | 'data_subject_request' // v5.1 name; was 'dsr'
@@ -128,6 +129,8 @@ export type EventAction =
     | 'verified'
     | 'credential_read'
     | 'sync_failed'
+    | 'owner_setup_link_issued'
+    | 'access_granted'
     // Compliance
     | 'recorded'
     | 'requested'
@@ -284,6 +287,7 @@ export type ErrorCode =
     | 'invalid_api_key'
     | 'expired_token'
     | 'missing_authorization'
+    | 'reauthentication_required'
     // 403 - Authorization
     | 'authorization_error'
     | 'insufficient_permissions'
@@ -302,8 +306,14 @@ export type ErrorCode =
     | 'idempotency_key_in_flight'
     | 'foreign_key_violation'
     | 'optimistic_lock_error'
+    | 'connection_exists'
+    | 'user_already_member'
+    | 'owner_email_in_use'
+    | 'widget_secret_rotation_in_progress'
     // 422 - Unprocessable (API Contract §1: semantically invalid)
     | 'retention_out_of_range'
+    | 'lawful_basis_required'
+    | 'campaign_not_accepting_enrollments'
     // 429 - Rate Limit
     | 'rate_limit_exceeded'
     // 500 / 503
@@ -404,7 +414,9 @@ export type TenantEventType =
     | 'tenant.restored'
     | 'tenant.payment-status-changed'
     | 'tenant.widget_secret_revealed'
-    | 'tenant.widget_secret_rotated';
+    | 'tenant.widget_secret_rotated'
+    | 'tenant.owner_setup_link_issued'
+    | 'platform.access_granted';
 
 // Billing domain events
 export type BillingEventType =

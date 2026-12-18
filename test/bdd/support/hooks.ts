@@ -9,7 +9,8 @@
 
 import { BeforeAll, AfterAll, Before, After, setDefaultTimeout } from '@cucumber/cucumber';
 import { bootstrapTestApp, teardownTestApp } from './app.bootstrap';
-import { setupNock, stubKratosIdentity, teardownNock } from './nock.setup';
+import { resetNango } from './nango.fake';
+import { forgetSetupIdentities, setupNock, stubKratosIdentity, teardownNock } from './nock.setup';
 import { BDD_OWNER } from './jwt.helper';
 import {
     createSuspendedTenant,
@@ -72,6 +73,11 @@ AfterAll(async function () {
     await teardownTestApp();
     teardownNock();
     await disconnectFixturesPrisma();
+});
+
+Before(function () {
+    resetNango();
+    forgetSetupIdentities();
 });
 
 // ─── Shared-tenant snapshot ───────────────────────────────────────────────────

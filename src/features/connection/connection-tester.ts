@@ -3,55 +3,48 @@ import { ConfigService } from '@nestjs/config';
 
 import { HttpClientService } from '@common/http/http-client.service';
 import type { AllConfigType } from '@config/config.type';
-import { ConnectionProvider, OutboundCredentials } from '@domains/connection';
+import { ConnectionProvider } from '@domains/connection';
 
-/** One authenticated read per provider: enough to prove the credential works, nothing that changes the account. */
-interface Probe {
+import { CheckFailure, failureOf, invalidCredentials } from './connection-check';
+
+interface DirectCall {
     method: 'GET' | 'POST';
     path: string;
-    origin: (config: Record<string, unknown>) => string | null;
-    authorization: (apiKey: string, config: Record<string, unknown>) => string | null;
-    body?: string;
+    headers: Record<string, string>;
+    body?: unknown;
 }
 
-const live = (config: Record<string, unknown>): boolean => config.environment === 'live';
-const bearer = (apiKey: string): string => `Bearer ${apiKey}`;
+const PROBE_TIMEOUT_MS = 5000;
+const PAYPAL_PAYOUTS_SCOPE = 'https://uri.paypal.com/payments/payouts';
+/** Runa dates its API versions; this is the one its current reference documents. */
+const RUNA_API_VERSION = '2024-02-05';
 
-const PROBES: Partial<Record<ConnectionProvider, Probe>> = {
-    [ConnectionProvider.PAYPAL]: {
-        method: 'POST',
-        path: '/v1/oauth2/token',
-        origin: (c) => (live(c) ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com'),
-        authorization: (apiKey, c) => (typeof c.clientId === 'string' ? `Basic ${Buffer.from(`${c.clientId}:${apiKey}`).toString('base64')}` : null),
-        body: 'grant_type=client_credentials'
-    },
-    [ConnectionProvider.WISE]: {
-        method: 'GET',
-        path: '/v1/profiles',
-        origin: (c) => (live(c) ? 'https://api.wise.com' : 'https://api.sandbox.transferwise.tech'),
-        authorization: bearer
-    },
-    [ConnectionProvider.TREMENDOUS]: {
-        method: 'GET',
-        path: '/api/v2/funding_sources',
-        origin: (c) => (live(c) ? 'https://api.tremendous.com' : 'https://testflight.tremendous.com'),
-        authorization: bearer
-    },
-    [ConnectionProvider.HUBSPOT]: { method: 'GET', path: '/account-info/v3/details', origin: () => 'https://api.hubapi.com', authorization: bearer },
-    [ConnectionProvider.SALESFORCE]: {
-        method: 'GET',
-        path: '/services/oauth2/userinfo',
-        origin: (c) => (typeof c.instanceUrl === 'string' ? c.instanceUrl.replace(/\/+$/, '') : null),
-        authorization: bearer
-    }
+const ORIGINS: Partial<Record<ConnectionProvider, { live: string; sandbox: string }>> = {
+    [ConnectionProvider.PAYPAL]: { live: 'https://api-m.paypal.com', sandbox: 'https://api-m.sandbox.paypal.com' },
+    [ConnectionProvider.BORDERLESS]: { live: 'https://prod.api.getborderless.com', sandbox: 'https://sandbox.api.getborderless.com' },
+    [ConnectionProvider.RUNA]: { live: 'https://api.runa.io/v2', sandbox: 'https://playground.runa.io/v2' },
+    [ConnectionProvider.TANGO]: { live: 'https://api.tangocard.com/raas/v2', sandbox: 'https://integration-api.tangocard.com/raas/v2' }
 };
 
-const PROBE_TIMEOUT_MS = 5000;
+// MANUAL INTEGRATION (replaced by Nango on 2026-12-12, see event-svc MANUAL-INTEGRATIONS.md): the checks of the providers
+// whose credential this service stored itself. Now `NangoConnections.check`.
+// [ConnectionProvider.TREMENDOUS]: {
+//     method: 'GET',
+//     path: '/api/v2/funding_sources',
+//     origin: (c) => (live(c) ? 'https://api.tremendous.com' : 'https://testflight.tremendous.com'),
+//     authorization: bearer
+// },
+// [ConnectionProvider.HUBSPOT]: { method: 'GET', path: '/account-info/v3/details', origin: () => 'https://api.hubapi.com', authorization: bearer },
+// [ConnectionProvider.SALESFORCE]: {
+//     method: 'GET',
+//     path: '/services/oauth2/userinfo',
+//     origin: (c) => (typeof c.instanceUrl === 'string' ? c.instanceUrl.replace(/\/+$/, '') : null),
+//     authorization: bearer
+// }
 
 /**
- * `POST /v1/connections/{id}/test` (v5.2 API §3.16): an outbound connectivity check with the connection's own
- * credential. Answers null when the provider accepted it, otherwise why not — a status or a missing setting, never
- * the credential. Decryption stays in tenant-service (US1.5.4 AC3), so the check runs here.
+ * The outbound check of the providers Nango cannot hold a credential for: PayPal, Borderless, Runa and Tango
+ * (v5.5 API §3.16 `POST /v1/connections/{id}/test`). Each check only reads.
  */
 @Injectable()
 export class ConnectionTester {
@@ -64,36 +57,82 @@ export class ConnectionTester {
         this.baseUrlOverride = configService.get('connectionConfig.connectionTestBaseUrl', { infer: true }) ?? null;
     }
 
-    async check(provider: ConnectionProvider, credentials: OutboundCredentials, config: Record<string, unknown>): Promise<string | null> {
-        const probe = PROBES[provider];
-        if (!probe) {
-            return `no outbound check exists for ${provider}`;
+    async check(provider: ConnectionProvider, apiKey: string | undefined, config: Record<string, unknown>): Promise<CheckFailure | null> {
+        if (!apiKey) {
+            return invalidCredentials('This connection has no outbound credential');
         }
-        if (!credentials.apiKey) {
-            // TODO(P5): exchange the oauth_code for tokens with each provider's connector; until then only an api_key can be checked.
-            return credentials.oauthCode ? 'oauth_code_not_exchanged' : 'no outbound credential stored';
+        try {
+            return await this.probe(provider, apiKey, config);
+        } catch (error) {
+            return failureOf(error);
         }
-        const origin = this.baseUrlOverride ?? probe.origin(config);
-        const authorization = probe.authorization(credentials.apiKey, config);
-        if (!origin || !authorization) {
-            return provider === ConnectionProvider.PAYPAL ? 'config.client_id is missing' : 'config.instance_url is missing';
-        }
-        return this.call(probe, `${origin.replace(/\/+$/, '')}${probe.path}`, authorization);
     }
 
-    private async call(probe: Probe, url: string, authorization: string): Promise<string | null> {
-        const options = {
-            headers: { Authorization: authorization, ...(probe.body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
-            timeout: PROBE_TIMEOUT_MS,
-            retries: 0,
-            skipCircuitBreaker: true
-        };
-        try {
-            await (probe.method === 'POST' ? this.http.post(url, probe.body, options) : this.http.get(url, options));
-            return null;
-        } catch (error) {
-            const status = (error as { response?: { status?: number } }).response?.status;
-            return status ? `provider answered HTTP ${status}` : 'provider unreachable';
+    private async probe(provider: ConnectionProvider, apiKey: string, config: Record<string, unknown>): Promise<CheckFailure | null> {
+        const origin = this.originOf(provider, config);
+        switch (provider) {
+            case ConnectionProvider.PAYPAL:
+                return this.probePayPal(origin, apiKey, config);
+            case ConnectionProvider.BORDERLESS:
+                return this.probeBorderless(origin, apiKey, config);
+            case ConnectionProvider.RUNA:
+                await this.call(origin, { method: 'GET', path: '/ping', headers: { 'X-Api-Key': apiKey, 'X-Api-Version': RUNA_API_VERSION } });
+                return null;
+            case ConnectionProvider.TANGO:
+                return this.probeTango(origin, apiKey, config);
+            default:
+                return { code: 'account_not_enabled', message: `A ${provider} connection has no outbound check` };
         }
     }
+
+    private async probePayPal(origin: string, apiKey: string, config: Record<string, unknown>): Promise<CheckFailure | null> {
+        if (typeof config.clientId !== 'string') {
+            return invalidCredentials('config.client_id is missing');
+        }
+        const token = await this.call<{ scope?: string }>(origin, {
+            method: 'POST',
+            path: '/v1/oauth2/token',
+            headers: { Authorization: basic(config.clientId, apiKey), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'grant_type=client_credentials'
+        });
+        // PayPal enables payouts per account, on request: without it the token is valid and every payout is refused.
+        return token.scope?.split(' ').includes(PAYPAL_PAYOUTS_SCOPE)
+            ? null
+            : { code: 'account_not_enabled', message: 'Payouts are not enabled on this PayPal account' };
+    }
+
+    /** Signing in is the whole check: the claim-payout API has nothing to read. */
+    private async probeBorderless(origin: string, apiKey: string, config: Record<string, unknown>): Promise<CheckFailure | null> {
+        if (typeof config.issuer !== 'string') {
+            return invalidCredentials('config.issuer is missing');
+        }
+        await this.call(origin, { method: 'POST', path: '/authentication', headers: {}, body: { issuer: config.issuer, secretKey: apiKey } });
+        return null;
+    }
+
+    private async probeTango(origin: string, apiKey: string, config: Record<string, unknown>): Promise<CheckFailure | null> {
+        if (typeof config.platformName !== 'string') {
+            return invalidCredentials('config.platform_name is missing');
+        }
+        await this.call(origin, {
+            method: 'GET',
+            path: '/customers',
+            headers: { Authorization: basic(config.platformName, apiKey), Accept: 'application/json' }
+        });
+        return null;
+    }
+
+    private originOf(provider: ConnectionProvider, config: Record<string, unknown>): string {
+        const origins = ORIGINS[provider];
+        return (this.baseUrlOverride ?? (config.environment === 'live' ? origins?.live : origins?.sandbox) ?? '').replace(/\/+$/, '');
+    }
+
+    private async call<T>(origin: string, call: DirectCall): Promise<T> {
+        const options = { headers: call.headers, timeout: PROBE_TIMEOUT_MS, retries: 0, skipCircuitBreaker: true };
+        const url = `${origin}${call.path}`;
+        const response = call.method === 'POST' ? await this.http.post<T>(url, call.body, options) : await this.http.get<T>(url, options);
+        return response.data;
+    }
 }
+
+const basic = (user: string, password: string): string => `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;

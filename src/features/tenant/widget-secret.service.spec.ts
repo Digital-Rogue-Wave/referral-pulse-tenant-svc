@@ -16,7 +16,7 @@ describe('WidgetSecretService', () => {
     const now = Date.now();
     let service: WidgetSecretService;
     let events: MockProxy<TransactionEventEmitterService>;
-    let tx: { tenant: { findFirst: jest.Mock; update: jest.Mock } };
+    let tx: { tenant: { findFirst: jest.Mock; update: jest.Mock }; $queryRaw: jest.Mock };
     // A transparent stand-in for AES: sealing prefixes, opening strips. Plain 64-hex counts as legacy.
     const vault = new WidgetSecretVault({ encrypt: (raw: string) => 'sealed:' + raw, decrypt: (sealed: string) => sealed.slice(7) } as never);
     jest.spyOn(vault, 'mint').mockImplementation((createdAt: Date) => ({
@@ -37,7 +37,8 @@ describe('WidgetSecretService', () => {
             tenant: {
                 findFirst: jest.fn().mockResolvedValue(storedAs(entry('kid-a', 'sealed:' + 'a'.repeat(64), now - 30 * DAY_MS))),
                 update: jest.fn()
-            }
+            },
+            $queryRaw: jest.fn()
         };
         (prisma as unknown as { $transaction: jest.Mock }).$transaction = jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx));
         events = mock<TransactionEventEmitterService>();
@@ -66,7 +67,7 @@ describe('WidgetSecretService', () => {
 
     it('rotation puts a new kid first, keeps the replaced one for 7 days, drops any older one, and announces it without a secret', async () => {
         tx.tenant.findFirst.mockResolvedValue(
-            storedAs(entry('kid-a', 'sealed:' + 'a'.repeat(64), now - DAY_MS), entry('kid-old', 'sealed:' + 'd'.repeat(64), now - 9 * DAY_MS))
+            storedAs(entry('kid-a', 'sealed:' + 'a'.repeat(64), now - 8 * DAY_MS), entry('kid-old', 'sealed:' + 'd'.repeat(64), now - 9 * DAY_MS))
         );
 
         const { secrets } = await service.rotate('t1', 'owner-1');
@@ -82,6 +83,21 @@ describe('WidgetSecretService', () => {
         const [, event] = events.emitAfterCommit.mock.calls.find(([name]) => name === 'tenant.widget_secret_rotated')!;
         expect(event).toMatchObject({ kid: 'kid-new' });
         expect(JSON.stringify(event)).not.toContain('c'.repeat(64));
+    });
+
+    it('rotation is refused while two secrets are active, and says when it is possible again (v5.5 US1.7.8)', async () => {
+        const rotatedAt = now - 2 * DAY_MS;
+        tx.tenant.findFirst.mockResolvedValue(
+            storedAs(entry('kid-b', 'sealed:' + 'b'.repeat(64), rotatedAt), entry('kid-a', 'sealed:' + 'a'.repeat(64), now - 30 * DAY_MS))
+        );
+
+        await expect(service.rotate('t1', 'owner-1')).rejects.toMatchObject({
+            code: 'widget_secret_rotation_in_progress',
+            status: 409,
+            details: { fields: { retry_after: new Date(rotatedAt + 7 * DAY_MS).toISOString() } }
+        });
+        expect(tx.tenant.update).not.toHaveBeenCalled();
+        expect(events.emitAfterCommit).not.toHaveBeenCalled();
     });
 
     it('the previous kid is served until 7 days after the rotation, then only the newest', async () => {

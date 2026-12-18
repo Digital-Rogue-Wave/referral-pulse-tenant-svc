@@ -17,7 +17,6 @@ import { ALLOW_NO_TENANT_KEY } from '../../../../src/types/app.type';
 import { getTestApp } from '../../support/app.bootstrap';
 import { cleanupTenant, createActiveTenant, ensureMember, fixturesPrisma } from '../../support/db.fixtures';
 import { makeActiveUserToken, makeHydraUserToken, makeInviteeToken } from '../../support/jwt.helper';
-import { sendWithPasswordIfAsked } from '../../support/password';
 import { declares, registeredRoutes } from '../../support/routes';
 import type { BddWorldInterface } from '../../support/world';
 
@@ -107,7 +106,9 @@ Given('tenant A with a member, an invitation, an API key, a connection, a data-s
     const apiKey = await fixturesPrisma.apiKey.create({
         data: { tenantId, label: 'us137', keyHash: hex(32), keyPrefix: 'rai_', createdBy: owner.userId }
     });
-    const connection = await fixturesPrisma.providerConnection.create({ data: { tenantId, provider: 'stripe', direction: 'inbound' } });
+    const connection = await fixturesPrisma.providerConnection.create({
+        data: { tenantId, provider: 'stripe', purpose: 'billing', direction: 'inbound' }
+    });
     const dsr = await fixturesPrisma.dsrRequest.create({
         data: { tenantId, requestType: 'erasure', subjectId: ulid(), dueAt: new Date(Date.now() + 30 * 86_400_000) }
     });
@@ -126,14 +127,11 @@ When("the Owner of tenant B calls each of tenant A's resources by its id", async
     for (const row of table.hashes()) {
         const url = row['path']!.replace(/:([A-Za-z]+)/g, (_match, name: string) => scene.resources[name as Resource] ?? 'missing');
         const given = row['body'] ? (JSON.parse(row['body']) as Record<string, unknown>) : undefined;
-        // On a route that asks for the password again, B's Owner gives theirs: the answer is still 404.
-        const response = await sendWithPasswordIfAsked(token, row['method']!, url, given, (body) =>
-            this.agent()
-                [row['method']!.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](url)
-                .set('Authorization', `Bearer ${token}`)
-                .set('Idempotency-Key', `us137-${ulid()}`)
-                .send(body)
-        );
+        const response = await this.agent()
+            [row['method']!.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](url)
+            .set('Authorization', `Bearer ${token}`)
+            .set('Idempotency-Key', `us137-${ulid()}`)
+            .send(given);
         calls.push({ route: `${row['method']} ${row['path']}`, status: response.status });
     }
 });

@@ -24,7 +24,12 @@ const schema = z.object({
      * The Hydra client ReferralAI staff sign in through (E1 D17). Its tokens carry this audience and are exchanged for a
      * platform token with no tenant, never for a tenant membership.
      */
-    platformConsoleClientId: z.string().min(1).default('platform-console')
+    platformConsoleClientId: z.string().min(1).default('platform-console'),
+    /**
+     * v5.5 API §2: a platform access token needs a Super Admin session at `aal2` (second factor). `aal1` only where the
+     * Kratos instance has no second factor, i.e. the local stack.
+     */
+    platformSignInAal: z.enum(['aal1', 'aal2']).default('aal2')
 });
 
 export type AuthConfig = z.infer<typeof schema>;
@@ -41,7 +46,8 @@ export default registerAs('auth', (): AuthConfig => {
         clockTolerance: process.env.AUTH_CLOCK_TOLERANCE,
         cacheEnabled: process.env.AUTH_CACHE_ENABLED,
         cacheTtl: process.env.AUTH_CACHE_TTL,
-        platformConsoleClientId: process.env.AUTH_PLATFORM_CONSOLE_CLIENT_ID || undefined
+        platformConsoleClientId: process.env.AUTH_PLATFORM_CONSOLE_CLIENT_ID || undefined,
+        platformSignInAal: process.env.AUTH_PLATFORM_SIGN_IN_AAL || undefined
     });
 
     if (!result.success) {

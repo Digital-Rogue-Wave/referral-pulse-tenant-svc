@@ -22,6 +22,7 @@ import { TenantService } from './tenant.service';
 import { AdminTenantService } from './admin-tenant.service';
 import { WidgetSecretService } from './widget-secret.service';
 import { WidgetSecretVault } from './widget-secret.vault';
+import { BrandLogoService } from './brand-logo.service';
 import { ProviderSecretCipher } from '../connection/provider-secret.cipher';
 import { TenantStatsService } from './aware/tenant-stats.service';
 
@@ -62,6 +63,7 @@ import { TenantUnlockProcessor } from './processors/tenant-unlock.processor';
         SignupService,
         WidgetSecretService,
         WidgetSecretVault,
+        BrandLogoService,
         ProviderSecretCipher,
         TenantStatsService,
 

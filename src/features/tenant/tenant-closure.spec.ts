@@ -9,6 +9,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { DateService } from '@common/helper/date.service';
 import { KratosService } from '@common/auth/kratos.service';
+import { RecentAuthenticationService } from '@common/auth/recent-authentication.service';
 import { TenantClosingEvent } from '@domains/tenant/events/tenant.events';
 import type { IAuthenticatedUser } from '@app/types';
 
@@ -17,6 +18,7 @@ import { DnsVerificationService } from '../dns/dns-verification.service';
 import { FilesService } from '../files/files.service';
 import { UsersService } from '../users/users.service';
 import { TenantService } from './tenant.service';
+import { BrandLogoService } from './brand-logo.service';
 import { WidgetSecretVault } from './widget-secret.vault';
 
 const NOW = new Date('2026-12-07T10:00:00.000Z');
@@ -78,19 +80,20 @@ describe('TenantService — account closure', () => {
                 { provide: KratosService, useValue: kratos },
                 { provide: ConfigService, useValue: mock<ConfigService>() },
                 { provide: UsersService, useValue: mock<UsersService>() },
-                { provide: WidgetSecretVault, useValue: mock<WidgetSecretVault>() }
+                { provide: WidgetSecretVault, useValue: mock<WidgetSecretVault>() },
+                { provide: RecentAuthenticationService, useValue: mock<RecentAuthenticationService>() },
+                { provide: BrandLogoService, useValue: mock<BrandLogoService>() }
             ]
         }).compile();
         service = module.get(TenantService);
     });
 
-    it('closes an active account once the password is confirmed: closing, a 30-day export window, tenant.closing', async () => {
+    it('closes an active account: closing, a 30-day export window, tenant.closing', async () => {
         tenantIn('active');
 
-        const closure = await service.close({ password: 'correct-horse' }, owner);
+        const closure = await service.close(owner);
 
         const windowEnd = new Date(NOW.getTime() + 30 * DAY_MS);
-        expect(kratos.verifyPassword).toHaveBeenCalledWith('kratos-1', 'correct-horse');
         expect(tenants.update).toHaveBeenCalledWith({
             where: { id: 'ten_1' },
             data: { status: 'closing', closingAt: NOW, exportWindowEndsAt: windowEnd }
@@ -101,26 +104,17 @@ describe('TenantService — account closure', () => {
         expect(event).toMatchObject({ requestedBy: 'user:usr_1', exportWindowEndsAt: windowEnd });
     });
 
-    it('refuses with 401 and changes nothing when the password is wrong', async () => {
-        tenantIn('active');
-        kratos.verifyPassword.mockResolvedValue(false);
-
-        await expectRefused(service.close({ password: 'wrong' }, owner), HttpStatus.UNAUTHORIZED);
-        expect(tenants.update).not.toHaveBeenCalled();
-    });
-
     it.each(['closing', 'locked', 'suspended'])('refuses to close an account that is %s (409)', async (status) => {
         tenantIn(status);
-        await expectRefused(service.close({ password: 'p' }, owner), HttpStatus.CONFLICT);
+        await expectRefused(service.close(owner), HttpStatus.CONFLICT);
         expect(tenants.update).not.toHaveBeenCalled();
     });
 
-    it('lets a Super Admin close a tenant on the client request, named as the requester, without a password', async () => {
+    it('lets a Super Admin close a tenant on the client request, named as the requester', async () => {
         tenantIn('active');
 
         await service.closeAsAdmin('ten_1', staff);
 
-        expect(kratos.verifyPassword).not.toHaveBeenCalled();
         expect((events.emitAfterCommit.mock.calls[0]![1] as TenantClosingEvent).requestedBy).toBe('super_admin:kratos-ops-1');
     });
 

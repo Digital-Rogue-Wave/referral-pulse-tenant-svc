@@ -8,7 +8,7 @@ import { PlanStateService } from './plan-state.service';
 /** v5.3 Event Model `analytics.referral_arr_computed`, as far as this service reads it. */
 export interface ReferralArrSignal {
     tenantId: string;
-    /** Minor units, in the tenant's billing currency. */
+    /** Minor units of EUR (v5.5 Event Model), the currency of the plan caps. */
     referralArr12m: number;
     computedAt: Date;
 }

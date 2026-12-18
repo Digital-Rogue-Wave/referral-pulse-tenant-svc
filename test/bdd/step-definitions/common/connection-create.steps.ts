@@ -9,32 +9,29 @@ import assert from 'assert';
 
 import { makeActiveUserToken } from '../../support/jwt.helper';
 import { denyKetoFor } from '../../support/nock.setup';
-import { withPassword } from '../../support/password';
 import type { BddWorldInterface } from '../../support/world';
 import { theCompany } from './billing-plan.steps';
 
 type Connection = { id: string; provider: string; direction: string; status: string; inbound_url?: string };
 
-/** What each provider needs on create (v5.2 API §3.16). */
+/** What each provider needs on create (v5.5 API §3.16); HubSpot is authorised by link. */
 export const CREDENTIALS_OF: Record<string, Record<string, string> | undefined> = {
     stripe: { signing_secret: 'whsec_bdd_0123456789abcdef' },
     paddle: { signing_secret: 'pdl_bdd_0123456789abcdef' },
     chargebee: { basic_auth_user: 'cb-bdd', basic_auth_password: 'cb-bdd-password' },
-    hubspot: { signing_secret: 'hubspot_bdd_0123456789ab', api_key: 'pat-bdd-hubspot-0001' },
-    wise: { api_key: 'wise-bdd-api-key-0001' },
+    hubspot: undefined,
+    borderless: { signing_secret: 'borderless_bdd_0123456789', api_key: 'borderless-bdd-secret-0001' },
     crm: { signing_secret: 'crm_bdd_0123456789abcdef' },
     zapier: undefined
 };
 
 export async function postConnection(world: BddWorldInterface, body: Record<string, unknown>): Promise<void> {
-    world.response = await withPassword(world.currentToken, (password) =>
-        world
-            .agent()
-            .post('/api/v1/connections')
-            .set('Authorization', `Bearer ${world.currentToken}`)
-            .set('Idempotency-Key', `bdd-conn-${String(body.provider)}-${Date.now()}-${Math.random()}`)
-            .send({ ...body, password })
-    );
+    world.response = await world
+        .agent()
+        .post('/api/v1/connections')
+        .set('Authorization', `Bearer ${world.currentToken}`)
+        .set('Idempotency-Key', `bdd-conn-${String(body.provider)}-${Date.now()}-${Math.random()}`)
+        .send(body);
 }
 
 const connect = (world: BddWorldInterface, provider: string, extra: Record<string, unknown> = {}): Promise<void> =>

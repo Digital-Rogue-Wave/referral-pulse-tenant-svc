@@ -30,7 +30,8 @@ model Consent {
   /// Event Model §2.4 `consent.marketing_consent`. Null when never captured; marketing and
   /// transactional bases must stay distinguishable (GDPR rules).
   marketingConsent String? @map("marketing_consent") @db.VarChar(20)
-  /// Event Model §2.4 `consent.consent_source` — cmp_banner | signup_form | api | widget | inherited.
+  /// Event Model §2.4 `consent.consent_source` — cmp_banner | signup_form | api | widget | inherited |
+  /// unsubscribe_link.
   consentSource String? @map("consent_source") @db.VarChar(20)
 
   /// Event Model §2.4 `consent.consent_recorded_at` — when the signal was captured, not when stored.
