@@ -110,9 +110,7 @@ export class ConnectionService {
         }
 
         const owner = { id: ulid(), tenantId };
-        const link = isAuthorisedByLink(dto.provider)
-            ? await this.nango.connectLink(dto.provider, config, owner, this.inboundUrlOf(dto.provider, owner.id))
-            : null;
+        const link = isAuthorisedByLink(dto.provider) ? await this.nango.connectLink(dto.provider, config, owner) : null;
         const outbound = await this.storeKey(dto.provider, credentials.outboundKey, config, owner);
 
         try {
@@ -196,9 +194,7 @@ export class ConnectionService {
         const provider = existing.provider as ConnectionProvider;
         const credentials = acceptCredentials(provider, dto.credentials, 'rotate');
         assertConfig(provider, configOf(existing), credentials);
-        const link = isAuthorisedByLink(provider)
-            ? await this.nango.connectLink(provider, configOf(existing), existing, this.inboundUrlOf(provider, id))
-            : null;
+        const link = isAuthorisedByLink(provider) ? await this.nango.connectLink(provider, configOf(existing), existing) : null;
         const outbound = credentials.outboundKey
             ? await this.storeKey(provider, credentials.outboundKey, withoutNangoId(configOf(existing)), existing)
             : null;

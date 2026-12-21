@@ -247,7 +247,7 @@ describe('Connections (v5.5 API §3.16)', () => {
             const response = await service.create('user-1', { provider: ConnectionProvider.HUBSPOT });
 
             expect(response).toMatchObject({ purpose: 'crm', direction: 'both', connectLink: 'https://connect.nango.dev/x' });
-            expect(nango.connectLink).toHaveBeenCalledWith('hubspot', {}, expect.objectContaining({ id: response.id }), response.inboundUrl);
+            expect(nango.connectLink).toHaveBeenCalledWith('hubspot', {}, expect.objectContaining({ id: response.id }));
         });
     });
 
