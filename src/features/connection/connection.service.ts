@@ -270,7 +270,7 @@ export class ConnectionService {
         );
     }
 
-    /** The tenant used the connect link and Nango's webhook has not told us, or never does (Tremendous): we look it up. */
+    /** The tenant used the connect link: self-hosted Nango sends no webhook, so we look the connection up by its tag. */
     private async bindIfAuthorised(row: ConnectionProps): Promise<ConnectionProps> {
         if (!isAuthorisedByLink(row.provider) || this.nango.refOf(row.provider, configOf(row))) {
             return row;

@@ -6,7 +6,8 @@ import { z } from 'zod';
  * key only the connections of those providers fail.
  */
 const schema = z.object({
-    baseUrl: z.string().url().default('https://api.nango.dev'),
+    /** The self-hosted Nango instance (decision of 2026-12-21: no Nango Cloud), e.g. http://localhost:3003 locally. */
+    baseUrl: z.string().url().optional(),
     /** Bearer of the Nango API, from the Nango environment's settings. */
     apiKey: z.string().min(1).optional()
 });
