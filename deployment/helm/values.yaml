@@ -333,7 +333,8 @@ envVars:
   AUTH_PLATFORM_CONSOLE_CLIENT_ID: "platform-console"
   # Assurance a staff sign-in needs before a tenant opens (v5.5): the second factor.
   AUTH_PLATFORM_SIGN_IN_AAL: "aal2"
-  NANGO_BASE_URL: "https://api.nango.dev"
+  # The self-hosted Nango instance (no Nango Cloud since 2026-12-21).
+  NANGO_BASE_URL: ""
   # This service's own JWKS, served at /.well-known/jwks.json outside the API prefix.
   AUTH_INTERNAL_JWKS_URI: "http://referral-pulse-tenant-svc.default.svc.cluster.local:8080/.well-known/jwks.json"
   AUTH_INTERNAL_ISSUER: "referralai-tenant-svc"

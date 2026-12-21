@@ -85,16 +85,15 @@ export class NangoConnections {
     }
 
     /** A CRM's webhooks are forwarded by Nango to the connection's own receiver URL. */
-    async connectLink(provider: string, config: Config, owner: { id: string; tenantId: string }, inboundUrl?: string): Promise<NangoConnectLink> {
+    async connectLink(provider: string, config: Config, owner: { id: string; tenantId: string }): Promise<NangoConnectLink> {
         const bound = this.refOf(provider, config);
         return this.orUnavailable(() =>
             bound
                 ? this.nango.createReconnectLink(bound)
-                : this.nango.createConnectLink(
-                      integrationOf(provider, config),
-                      { [CONNECTION_TAG]: owner.id, [TENANT_TAG]: owner.tenantId },
-                      PURPOSE_OF[provider as ConnectionProvider] === ConnectionPurpose.CRM ? inboundUrl : undefined
-                  )
+                : // NANGO CLOUD ONLY (event-svc MANUAL-INTEGRATIONS.md #11): a CRM's link named its receiver as Nango's webhook URL
+                  // (`webhook_url_override`); self-hosted Nango sends no webhooks and refuses the field (400).
+                  // PURPOSE_OF[provider as ConnectionProvider] === ConnectionPurpose.CRM ? inboundUrl : undefined
+                  this.nango.createConnectLink(integrationOf(provider, config), { [CONNECTION_TAG]: owner.id, [TENANT_TAG]: owner.tenantId })
         );
     }
 

@@ -110,9 +110,7 @@ export class ConnectionService {
         }
 
         const owner = { id: ulid(), tenantId };
-        const link = isAuthorisedByLink(dto.provider)
-            ? await this.nango.connectLink(dto.provider, config, owner, this.inboundUrlOf(dto.provider, owner.id))
-            : null;
+        const link = isAuthorisedByLink(dto.provider) ? await this.nango.connectLink(dto.provider, config, owner) : null;
         const outbound = await this.storeKey(dto.provider, credentials.outboundKey, config, owner);
 
         try {
@@ -196,9 +194,7 @@ export class ConnectionService {
         const provider = existing.provider as ConnectionProvider;
         const credentials = acceptCredentials(provider, dto.credentials, 'rotate');
         assertConfig(provider, configOf(existing), credentials);
-        const link = isAuthorisedByLink(provider)
-            ? await this.nango.connectLink(provider, configOf(existing), existing, this.inboundUrlOf(provider, id))
-            : null;
+        const link = isAuthorisedByLink(provider) ? await this.nango.connectLink(provider, configOf(existing), existing) : null;
         const outbound = credentials.outboundKey
             ? await this.storeKey(provider, credentials.outboundKey, withoutNangoId(configOf(existing)), existing)
             : null;
@@ -270,7 +266,7 @@ export class ConnectionService {
         );
     }
 
-    /** The tenant used the connect link and Nango's webhook has not told us, or never does (Tremendous): we look it up. */
+    /** The tenant used the connect link: self-hosted Nango sends no webhook, so we look the connection up by its tag. */
     private async bindIfAuthorised(row: ConnectionProps): Promise<ConnectionProps> {
         if (!isAuthorisedByLink(row.provider) || this.nango.refOf(row.provider, configOf(row))) {
             return row;

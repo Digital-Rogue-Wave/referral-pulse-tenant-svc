@@ -40,24 +40,24 @@ describe('Connections whose credential Nango holds', () => {
         );
     });
 
-    it('gives a CRM a connect link whose webhooks go to its own receiver URL', async () => {
+    it('gives a CRM a connect link with no webhook URL: self-hosted Nango sends none and refuses the field', async () => {
         const { http, connections } = harness();
 
-        await expect(connections.connectLink('hubspot', {}, OWNER, 'https://api.refrev.io/inbound/hubspot/conn-1')).resolves.toEqual({
+        await expect(connections.connectLink('hubspot', {}, OWNER)).resolves.toEqual({
             url: 'https://connect.nango.dev/x',
             expiresAt: new Date('2026-12-12T10:30:00Z')
         });
         expect(http.post.mock.calls[0].slice(0, 2)).toEqual([
             'https://api.nango.dev/connect/sessions',
-            { tags: TAGS, allowed_integrations: ['hubspot'], webhook_url_override: 'https://api.refrev.io/inbound/hubspot/conn-1' }
+            { tags: TAGS, allowed_integrations: ['hubspot'] }
         ]);
     });
 
     it('gives Tremendous the sandbox page until the connection is live, and no webhook override', async () => {
         const { http, connections } = harness();
 
-        await connections.connectLink('tremendous', {}, OWNER, 'https://api.refrev.io/x');
-        await connections.connectLink('tremendous', { environment: 'live' }, OWNER, 'https://api.refrev.io/x');
+        await connections.connectLink('tremendous', {}, OWNER);
+        await connections.connectLink('tremendous', { environment: 'live' }, OWNER);
 
         expect(http.post.mock.calls.map(([, body]) => body)).toEqual([
             { tags: TAGS, allowed_integrations: ['tremendous-sandbox'] },
