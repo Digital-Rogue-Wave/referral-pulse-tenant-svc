@@ -26,6 +26,8 @@ export interface NangoConnection {
 
 export interface NangoConnectLink {
     url: string;
+    /** The session token the dashboard opens Nango's sign-in screen with (v5.7 API §3.16 `connect-session`). */
+    token: string;
     expiresAt: Date;
 }
 
@@ -130,13 +132,13 @@ export class NangoClient {
     }
 
     private async connectLink(path: string, body: object): Promise<NangoConnectLink> {
-        const response = await this.http.post<{ data: { connect_link: string; expires_at: string } }>(
+        const response = await this.http.post<{ data: { token: string; connect_link: string; expires_at: string } }>(
             `${this.baseUrl()}${path}`,
             body,
             this.options()
         );
-        const { connect_link: url, expires_at: expiresAt } = response.data.data;
-        return { url, expiresAt: new Date(expiresAt) };
+        const { token, connect_link: url, expires_at: expiresAt } = response.data.data;
+        return { url, token, expiresAt: new Date(expiresAt) };
     }
 
     /** No shared breaker: one tenant's refused key must not stop the other tenants' calls to the same host. */

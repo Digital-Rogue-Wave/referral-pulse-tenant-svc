@@ -20,6 +20,8 @@ export const PERMISSION_CATALOG = {
     referrals: ['read', 'reject'],
     rewards: ['read', 'approve', 'reject', 'clawback', 'adjust', 'resend_email'],
     payouts: ['read', 'write', 'cancel'],
+    // v5.7 API §4: Feedback Pulse — `read` without the text for the Analyst and the Support Agent (the reader filters it).
+    feedback: ['read', 'review'],
     analytics: ['read', 'query'],
     webhooks: ['read', 'write', 'delete'],
     // Also gates Connections and the widget signing secret (v5.2 §4).
@@ -87,12 +89,23 @@ export const ROLE_GRANTS: Readonly<Record<RoleEnum, readonly Permission[]>> = {
         'payouts:read',
         'payouts:write',
         'payouts:cancel',
+        'feedback:read',
+        'feedback:review',
         'analytics:read',
         'analytics:query',
         'webhooks:read'
     ],
     /** Analyst — strictly read-only (R-ACT-03): never `analytics:query`, never Connections. */
-    [RoleEnum.VIEWER]: ['programs:read', 'campaigns:read', 'variants:read', 'referrals:read', 'rewards:read', 'payouts:read', 'analytics:read'],
+    [RoleEnum.VIEWER]: [
+        'programs:read',
+        'campaigns:read',
+        'variants:read',
+        'referrals:read',
+        'rewards:read',
+        'payouts:read',
+        'feedback:read',
+        'analytics:read'
+    ],
     /** Support Agent (R-ACT-04): reads, plus three live-checked, audited writes. */
     [RoleEnum.SUPPORT]: [
         'participants:read',
@@ -102,6 +115,7 @@ export const ROLE_GRANTS: Readonly<Record<RoleEnum, readonly Permission[]>> = {
         'rewards:adjust',
         'rewards:resend_email',
         'payouts:read',
+        'feedback:read',
         'analytics:read'
     ]
 };

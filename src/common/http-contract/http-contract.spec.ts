@@ -32,6 +32,12 @@ describe('Wire case (API Contract §1 — snake_case fields and parameters)', ()
         expect(camelCaseKeys(wire)).toEqual(inside);
     });
 
+    it('renames attribute_mapping but keeps the CRM property names it maps (v5.7 API §3.16)', () => {
+        const mapping = { hs_lead_status: 'lead_status', address_2: 'street', a1b2c3: 'seats' };
+        expect(camelCaseKeys({ list_id: '42', attribute_mapping: mapping })).toEqual({ listId: '42', attributeMapping: mapping });
+        expect(snakeCaseKeys({ attributeMapping: mapping })).toEqual({ attribute_mapping: mapping });
+    });
+
     it('handles acronyms and digits the way a reader expects', () => {
         expect(toSnakeCase('apiKeyID')).toBe('api_key_id');
         expect(toSnakeCase('s3Url')).toBe('s3_url');

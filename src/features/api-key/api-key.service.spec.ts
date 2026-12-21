@@ -241,11 +241,19 @@ describe('ApiKeyService', () => {
             );
         });
 
-        it('then a secret key is refused with 400 invalid_request', async () => {
+        it('then a secret key is refused with 422 origins_not_applicable (v5.7 API §3.1)', async () => {
             const error = await service.update('key-1', 'user-1', { allowedOrigins: ['https://shop.example.com'] }).catch((e: BaseException) => e);
 
-            expect((error as BaseException).getStatus()).toBe(HttpStatus.BAD_REQUEST);
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
             expect(delegate.update).not.toHaveBeenCalled();
+        });
+
+        it('then a secret key created with origins is refused before anything is stored (v5.7 API §3.1)', async () => {
+            const error = await service
+                .create('user-1', { label: 'Server', type: ApiKeyType.SECRET, allowedOrigins: ['https://shop.example.com'] })
+                .catch((e: BaseException) => e);
+
+            expect((error as BaseException).getStatus()).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
         });
 
         it('then a rename alone keeps the cached resolution', async () => {

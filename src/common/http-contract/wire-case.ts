@@ -31,6 +31,12 @@ function isOpaque(value: object): boolean {
     );
 }
 
+/**
+ * Fields whose value is a map keyed by someone else's names: v5.7 API §3.16 `attribute_mapping` maps CRM property names
+ * (`hs_lead_status`, `address_2`, Pipedrive field hashes) to attribute keys, and renaming them would map nothing.
+ */
+const DATA_KEYED_FIELDS: ReadonlySet<string> = new Set(['attribute_mapping', 'attributeMapping']);
+
 function convertKeys(value: unknown, convert: (key: string) => string): unknown {
     if (Array.isArray(value)) {
         return value.map((item) => convertKeys(item, convert));
@@ -42,7 +48,9 @@ function convertKeys(value: unknown, convert: (key: string) => string): unknown 
     if (source === null || typeof source !== 'object') {
         return source;
     }
-    return Object.fromEntries(Object.entries(source).map(([key, inner]) => [convert(key), convertKeys(inner, convert)]));
+    return Object.fromEntries(
+        Object.entries(source).map(([key, inner]) => [convert(key), DATA_KEYED_FIELDS.has(key) ? inner : convertKeys(inner, convert)])
+    );
 }
 
 export const snakeCaseKeys = (value: unknown): unknown => convertKeys(value, toSnakeCase);

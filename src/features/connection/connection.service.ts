@@ -34,6 +34,8 @@ import {
     ConnectionTestError,
     ConnectionTestResponse,
     ConnectionVerifiedEvent,
+    ConnectSessionDto,
+    ConnectSessionResponse,
     CreateConnectionDto,
     DIRECTION_OF,
     InternalConnectionCredentialDto,
@@ -143,6 +145,24 @@ export class ConnectionService {
             // over the callbacks of the first.
             throw isUniqueViolation(error) ? alreadyConnected(dto.provider) : error;
         }
+    }
+
+    /**
+     * v5.7 API §3.16: `{ provider }` → a 30-minute Nango session. The pending Connection is created with it, so the
+     * provider's approval binds to a row of this tenant (the Nango connection carries its id as a tag).
+     */
+    async connectSession(userId: string, dto: ConnectSessionDto): Promise<ConnectSessionResponse> {
+        if (!isAuthorisedByLink(dto.provider)) {
+            throw new BaseException(
+                'invalid_request',
+                `A ${dto.provider} connection is created with its credentials`,
+                HttpStatus.BAD_REQUEST,
+                'provider'
+            );
+        }
+        const { id, sessionToken, connectLinkExpiresAt } = await this.create(userId, { provider: dto.provider });
+        // `create` always opens a session for a provider authorised by link.
+        return { sessionToken: sessionToken as string, expiresAt: connectLinkExpiresAt as Date, connectionId: id };
     }
 
     /** The full view for who manages connections, the reduced one for who may read campaigns (v5.5 US1.5.10). */
@@ -488,7 +508,7 @@ export class ConnectionService {
         return {
             ...response,
             ...(response.inboundUrl ? { inboundUrl: this.inboundUrlOf(row.provider, row.id) } : {}),
-            ...(link ? { connectLink: link.url, connectLinkExpiresAt: link.expiresAt } : {})
+            ...(link ? { connectLink: link.url, connectLinkExpiresAt: link.expiresAt, sessionToken: link.token } : {})
         };
     }
 

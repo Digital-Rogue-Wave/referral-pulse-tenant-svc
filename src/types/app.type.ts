@@ -312,6 +312,7 @@ export type ErrorCode =
     | 'widget_secret_rotation_in_progress'
     // 422 - Unprocessable (API Contract §1: semantically invalid)
     | 'retention_out_of_range'
+    | 'origins_not_applicable'
     | 'lawful_basis_required'
     | 'campaign_not_accepting_enrollments'
     // 429 - Rate Limit

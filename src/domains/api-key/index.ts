@@ -47,8 +47,14 @@ export interface ApiKeyProps {
     deletedAt?: Date | null;
 }
 
-/** A browser origin as the `Origin` header sends it: scheme, host and optional port — no path, query or fragment. */
-export const ORIGIN_PATTERN = /^https?:\/\/[^/\s?#]+$/;
+/**
+ * A browser origin as the `Origin` header sends it: host and optional port — no path, query or fragment. v5.7 API §3.1:
+ * https only, no wildcard.
+ */
+export const ORIGIN_PATTERN = /^https:\/\/[^/\s?#*]+$/;
+/** v5.7 API §3.1: at most 20 allowed origins per publishable key. */
+export const MAX_ALLOWED_ORIGINS = 20;
+const ORIGIN_MESSAGE = 'each allowed origin is https, a host and an optional port, e.g. https://www.acme.com';
 
 // ============================================================
 // DTOs
@@ -74,6 +80,14 @@ export class CreateApiKeyDto {
     @IsOptional()
     @IsDateString()
     expiresAt?: string;
+
+    /** v5.7 API §3.1: set at creation, publishable key only (`422 origins_not_applicable` on a secret key). */
+    @ApiPropertyOptional({ type: [String], example: ['https://www.acme.com'] })
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(MAX_ALLOWED_ORIGINS)
+    @Matches(ORIGIN_PATTERN, { each: true, message: ORIGIN_MESSAGE })
+    allowedOrigins?: string[];
 }
 
 export class UpdateApiKeyDto {
@@ -89,8 +103,8 @@ export class UpdateApiKeyDto {
     @ApiPropertyOptional({ type: [String], nullable: true, example: ['https://www.acme.com'] })
     @IsOptional()
     @IsArray()
-    @ArrayMaxSize(50)
-    @Matches(ORIGIN_PATTERN, { each: true, message: 'each allowed origin is a scheme and host, e.g. https://www.acme.com' })
+    @ArrayMaxSize(MAX_ALLOWED_ORIGINS)
+    @Matches(ORIGIN_PATTERN, { each: true, message: ORIGIN_MESSAGE })
     allowedOrigins?: string[] | null;
 }
 

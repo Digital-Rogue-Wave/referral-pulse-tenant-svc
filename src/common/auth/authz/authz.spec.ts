@@ -20,6 +20,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
             referrals: ['read', 'reject'],
             rewards: ['read', 'approve', 'reject', 'clawback', 'adjust', 'resend_email'],
             payouts: ['read', 'write', 'cancel'],
+            feedback: ['read', 'review'],
             analytics: ['read', 'query'],
             webhooks: ['read', 'write', 'delete'],
             api_keys: ['manage'],
@@ -54,6 +55,8 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
                 'campaigns:read',
                 'campaigns:write',
                 'analytics:query',
+                'feedback:read',
+                'feedback:review',
                 'participants:ban',
                 'participants:block',
                 'participants:read',
@@ -86,6 +89,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
         expect([...ROLE_GRANTS[RoleEnum.VIEWER]].sort()).toEqual([
             'analytics:read',
             'campaigns:read',
+            'feedback:read',
             'payouts:read',
             'programs:read',
             'referrals:read',
@@ -97,6 +101,7 @@ describe('Permission catalog (Product Spec v5.2 §4)', () => {
     it('matches the spec Support Agent row — read, plus three live-checked writes', () => {
         expect([...ROLE_GRANTS[RoleEnum.SUPPORT]].sort()).toEqual([
             'analytics:read',
+            'feedback:read',
             'participants:note',
             'participants:read',
             'payouts:read',

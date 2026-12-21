@@ -92,12 +92,21 @@ export class ApiKeyService {
     /** Issues a new key; the raw key is in the response and nowhere else. */
     async create(userId: string, dto: CreateApiKeyDto): Promise<ApiKeyWithRawKeyResponse> {
         const keyType = dto.type ?? dto.keyType ?? ApiKeyType.SECRET;
+        assertOriginsApplicable(keyType, dto.allowedOrigins);
         const tenantId = this.tenantAware.getRequiredTenantId();
         // The key row and its `api_key.created` outbox row commit together.
         const { saved, rawKey } = await this.withFreshKey(keyType, (secret) =>
             this.prisma.$transaction(async (tx) => {
                 const created = (await tx.apiKey.create({
-                    data: { tenantId, label: dto.label, ...secret, keyType, createdBy: userId, expiresAt: dto.expiresAt ?? null }
+                    data: {
+                        tenantId,
+                        label: dto.label,
+                        ...secret,
+                        keyType,
+                        createdBy: userId,
+                        expiresAt: dto.expiresAt ?? null,
+                        ...(dto.allowedOrigins && { allowedOrigins: dto.allowedOrigins })
+                    }
                 })) as ApiKeyProps;
                 this.txEventEmitter.emitAfterCommit(
                     'api-key.created',
@@ -141,14 +150,7 @@ export class ApiKeyService {
     /** Renames a key. */
     async update(id: string, userId: string, dto: UpdateApiKeyDto): Promise<ApiKeyResponse> {
         const existing = await this.findActive(id);
-        if (dto.allowedOrigins && existing.keyType !== ApiKeyType.PUBLISHABLE) {
-            throw new BaseException(
-                'invalid_request',
-                'A secret key is refused from any browser origin; only a publishable key takes allowed origins',
-                HttpStatus.BAD_REQUEST,
-                'allowed_origins'
-            );
-        }
+        assertOriginsApplicable(existing.keyType, dto.allowedOrigins);
         const changes = keyChanges(existing, dto);
         // In a transaction, so the audit row commits with the change (US1.9.1 F8).
         const response = await this.prisma.$transaction(async (tx) => {
@@ -394,4 +396,16 @@ function keyUpdate(dto: UpdateApiKeyDto): Prisma.ApiKeyUpdateInput {
         ...(dto.label !== undefined ? { label: dto.label } : {}),
         ...(dto.allowedOrigins !== undefined ? { allowedOrigins: dto.allowedOrigins ?? Prisma.DbNull } : {})
     };
+}
+
+/** v5.7 API §3.1: a secret key is refused from any browser origin, so it takes none. */
+function assertOriginsApplicable(keyType: string, allowedOrigins: string[] | null | undefined): void {
+    if (allowedOrigins && allowedOrigins.length > 0 && keyType !== ApiKeyType.PUBLISHABLE) {
+        throw new BaseException(
+            'origins_not_applicable',
+            'Only a publishable key takes allowed origins: a secret key is refused from any browser origin',
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'allowed_origins'
+        );
+    }
 }
