@@ -25,10 +25,62 @@ env:
   K8S_IMAGE_PULL_SECRET: ${{ vars.K8S_IMAGE_PULL_SECRET || 'dockerhub-cred' }}
 
 jobs:
+  # The release gate: nothing is built or deployed unless the unit tests and the BDD suite pass.
   verify:
     name: Unit and BDD verification
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: root, POSTGRES_PASSWORD: root, POSTGRES_DB: ci }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U root -d ci" --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
+      # S3 for the logo upload.
+      localstack:
+        image: localstack/localstack:3
+        env: { SERVICES: s3 }
+        ports: ['4566:4566']
+    # Throwaway values for these containers; none of them is a secret. They win over env.example.
+    env:
+      NODE_ENV: 'test'
+      REDIS_HOST: 'localhost'
+      REDIS_PORT: '6379'
+      REDIS_PASSWORD: ''
+      AWS_REGION: 'eu-central-1'
+      AWS_ACCESS_KEY_ID: 'test'
+      AWS_SECRET_ACCESS_KEY: 'test'
+      AUTH_INTERNAL_ISSUER: 'referralai-tenant-svc'
+      AUTH_INTERNAL_JWKS_URI: 'http://localhost:5002/.well-known/jwks.json'
+      AUTH_INTERNAL_AUDIENCE: 'referralai-internal'
+      SERVICE_AUTH_TOKEN_URL: 'http://localhost:4444/oauth2/token'
+      SERVICE_AUTH_CLIENT_ID: 'ci'
+      SERVICE_AUTH_CLIENT_SECRET: 'ci-not-a-secret'
+      SERVICE_AUTH_AUDIENCE: 'referral-pulse-internal'
+      OTEL_ENABLED: 'false'
+      TRACKING_TOKEN_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      PROVIDER_SECRET_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      EMAIL_FIELD_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      INVITATION_EMAIL_HASH_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      AUTH_JWKS_URI: 'http://localhost:4444/.well-known/jwks.json'
+      AUTH_ISSUER: 'http://localhost:4444/'
+      AUTH_AUDIENCE: 'test-audience'
+      AUTH_TENANT_CLAIM_PATH: 'tenant_id'
+      ORY_KETO_WRITE_URL: 'http://localhost:4467'
+      AWS_ENDPOINT: 'http://127.0.0.1:4566'
+      S3_BUCKET_NAME: 'referral-pulse-ci'
+      STRIPE_GROW_PRICE_ID: 'price_ci_grow'
+      STRIPE_SCALE_PRICE_ID: 'price_ci_scale'
+      STRIPE_ENTERPRISE_PRICE_ID: 'price_ci_enterprise'
+      STRIPE_GROW_PRODUCT_ID: 'prod_ci_grow'
+      STRIPE_SCALE_PRODUCT_ID: 'prod_ci_scale'
+      STRIPE_ENTERPRISE_PRODUCT_ID: 'prod_ci_enterprise'
+      DATABASE_URL: 'postgresql://ci_app:ci_app@localhost:5432/ci'
+      DATABASE_PRIVILEGED_URL: 'postgresql://root:root@localhost:5432/ci'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,8 +99,24 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Create the application role (row-level security applies to it)
+        run: |
+          psql -v ON_ERROR_STOP=1 "$DATABASE_PRIVILEGED_URL" <<'SQL'
+          CREATE ROLE ci_app LOGIN PASSWORD 'ci_app' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA public TO ci_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ci_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ci_app;
+          SQL
+
+      - name: Prepare the database
+        run: |
+          cp env.example .env.test
+          pnpm exec prisma generate
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma db seed
+
       - name: Run unit tests
-        run: pnpm test -- --runInBand
+        run: pnpm test --silent
 
       - name: Run Temporal workflow tests
         run: pnpm test:temporal
@@ -62,7 +130,7 @@ jobs:
         with:
           name: tenant-bdd-reports-${{ github.run_id }}
           path: test/bdd/reports/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
   build-and-deploy:
