@@ -42,6 +42,8 @@ Feature: The Campaign Manager runs the program but holds no money-reversing, ter
       | payouts:read        |
       | payouts:write       |
       | payouts:cancel      |
+      | feedback:read       |
+      | feedback:review     |
       | analytics:read      |
       | analytics:query     |
       | webhooks:read       |

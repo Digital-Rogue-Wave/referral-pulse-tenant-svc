@@ -25,6 +25,7 @@ Feature: The Support Agent's only writes are three live-checked, reason-mandator
       | rewards:adjust       |
       | rewards:resend_email |
       | payouts:read         |
+      | feedback:read        |
       | analytics:read       |
     And its only writes are rewards:adjust, rewards:resend_email and participants:note, each checked live
     When Keto no longer holds those three tuples for the Support Agent

@@ -76,9 +76,9 @@ Then('exchanging that key gives a token whose allowed_origins is {string}', asyn
     assert.deepStrictEqual(claims['allowed_origins'], [origin]);
 });
 
-Then('the update is refused with 400 {string}', function (code: string) {
+Then('the update is refused with {int} {string}', function (status: number, code: string) {
     assert.ok(update);
-    assert.strictEqual(update.status, 400, JSON.stringify(update.body));
+    assert.strictEqual(update.status, status, JSON.stringify(update.body));
     assert.ok(JSON.stringify(update.body).includes(code), JSON.stringify(update.body));
 });
 

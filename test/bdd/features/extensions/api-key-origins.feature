@@ -21,7 +21,7 @@ Feature: A publishable key carries its allowed origins and the widget's first lo
     Given the Owner of a fresh tenant has signed in, Keto holding the owner role's tuples for them
     And the Owner creates a "secret" key labelled "Backend"
     When the Owner sets the allowed origins of that key to "https://shop.example.com"
-    Then the update is refused with 400 "invalid_request"
+    Then the update is refused with 422 "origins_not_applicable"
 
   Scenario: The widget's first load is recorded from sdk.script_loaded and kept
     Given the Owner of a fresh tenant has signed in, Keto holding the owner role's tuples for them

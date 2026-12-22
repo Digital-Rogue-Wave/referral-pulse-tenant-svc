@@ -23,7 +23,7 @@ const CREDENTIALS: Record<string, Record<string, string> | undefined> = {
     paddle: { signing_secret: 'pdl_us151_0123456789abcdef' },
     chargebee: { basic_auth_user: 'cb-us151', basic_auth_password: 'cb-us151-password' },
     paypal: { signing_secret: 'paypal_us151_0123456789', api_key: 'paypal-us151-secret-0001' },
-    tremendous: { signing_secret: 'trem_us151_0123456789ab' },
+    tremendous: undefined,
     borderless: { signing_secret: 'borderless_us151_0123456789', api_key: 'borderless-us151-secret-01' },
     runa: { signing_secret: 'runa_us151_0123456789ab', api_key: 'runa-us151-api-key-0001' },
     tango: { signing_secret: 'tango_us151_0123456789a', api_key: 'tango-us151-api-key-0001' },

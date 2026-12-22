@@ -26,7 +26,7 @@ export const CREDENTIALS: Record<string, Record<string, string> | undefined> = {
     stripe: { signing_secret: 'whsec_us152_stripe_0123456789' },
     borderless: { signing_secret: 'borderless_us152_0123456789', api_key: 'borderless-us152-secret-01' },
     paypal: { signing_secret: 'paypal_us152_0123456789', api_key: 'paypal-us152-secret-0001' },
-    tremendous: { signing_secret: 'tremendous_us152_0123456789' },
+    tremendous: undefined,
     hubspot: undefined
 };
 const CONFIG: Record<string, Record<string, string>> = {
