@@ -24,7 +24,7 @@ Feature: The Analyst is strictly read-only (US1.3.3)
 
 @us-1.3.3
 @ac-us-1.3.3-2
-  Scenario: The Analyst reads exactly the seven catalogue reads; of Connections they may see which exist (v5.5 US1.5.10)
+  Scenario: The Analyst reads exactly the eight catalogue reads; of Connections they may see which exist (v5.5 US1.5.10)
     Given an Analyst of a fresh tenant has signed in, Keto holding the viewer role's tuples for them
     Then the Analyst's internal JWT carries exactly these permissions
       | permission     |
@@ -34,6 +34,7 @@ Feature: The Analyst is strictly read-only (US1.3.3)
       | referrals:read |
       | rewards:read   |
       | payouts:read   |
+      | feedback:read  |
       | analytics:read |
     When the Analyst reads their own profile
     Then the response status should be 200

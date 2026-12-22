@@ -11,7 +11,13 @@ import {
     TrialReminderEvent
 } from '@domains/billing';
 import { AuditLoggedEvent } from '@domains/audit-log';
-import { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
+import {
+    ConsentRecordedEvent,
+    DataSubjectCompletedEvent,
+    DataSubjectReceiptEvent,
+    DataSubjectRequestedEvent,
+    DataSubjectRequestType
+} from '@domains/compliance';
 import type { BaseDomainEvent } from '@domains/common/events';
 import {
     ConnectionCreatedEvent,
@@ -60,6 +66,15 @@ const ISO = NOW.toISOString();
 const HASH = 'a'.repeat(64);
 
 /** One representative of every published in-process event. */
+const RECEIPT = {
+    service: 'reward',
+    store: 'postgres',
+    status: 'completed',
+    technique: 'anonymise',
+    records_affected: 3,
+    completed_at: NOW.toISOString(),
+    export_ref: null
+};
 const EVENTS: BaseDomainEvent[] = [
     new TenantCreatedEvent(T, T, 'Acme', 'acme', 'k1', NOW, NOW, 'u1', { dataRegion: 'eu-central-1', retentionMonths: 24 }),
     new TenantUpdatedEvent(T, T, { retentionMonths: { from: 24, to: 12 } }, 'u1'),
@@ -165,16 +180,16 @@ const EVENTS: BaseDomainEvent[] = [
         consentSource: 'cmp_banner',
         recordedAt: NOW
     }),
-    new DsrRequestedEvent('dsr1', T, { requestType: 'erasure', subjectEmailHash: HASH, subjectExternalId: null, subjectId: null, dueAt: NOW }, 'u1'),
-    new ErasureCompletedEvent('dsr1', T, {
-        subjectEmailHash: HASH,
-        subjectExternalId: null,
-        completedAt: NOW,
-        receipts: [
-            { service: 'tenant-service', status: 'completed', retained_under_obligation: true },
-            { service: 'reward-service', status: 'completed', retained_under_obligation: true }
-        ]
-    }),
+    new DataSubjectRequestedEvent(
+        'dsr1',
+        T,
+        { type: 'erasure', subjectKeys: { email_hashes: [HASH] }, requestedAt: NOW, deadline: NOW, submittedBy: 'u1' },
+        'u1'
+    ),
+    ...Object.values(DataSubjectRequestType).flatMap((type) => [
+        new DataSubjectReceiptEvent('dsr1', T, type, RECEIPT),
+        new DataSubjectCompletedEvent('dsr1', T, type, { receipts: [RECEIPT], completedAt: NOW, exportUrl: null })
+    ]),
     new AuditLoggedEvent({
         id: '01JAUDIT00000000000000000A',
         tenantId: T,
@@ -241,14 +256,14 @@ describe('Published events — the wire contract of every tenant-service event',
     });
 
     it('publishes a data-subject request under its v5.1 name, with no dsr_ alias (US1.2.4 F5)', () => {
-        const event = EVENTS.find((e) => e instanceof DsrRequestedEvent)!;
+        const event = EVENTS.find((e) => e instanceof DataSubjectRequestedEvent)!;
 
         const [draft] = toPublishedEvents(event.eventType, event);
 
         expect(draft).toMatchObject({
             eventType: 'data_subject_request.requested',
             externalId: 'data_subject_request.requested:dsr1',
-            properties: expect.objectContaining({ data_subject_request_id: 'dsr1', request_type: 'erasure' })
+            properties: expect.objectContaining({ request_id: 'dsr1', type: 'erasure', subject_keys: JSON.stringify({ email_hashes: [HASH] }) })
         });
         expect(draft!.properties).not.toHaveProperty('dsr_id');
     });

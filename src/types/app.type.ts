@@ -52,7 +52,9 @@ export type EventCategory =
     // Compliance (Product Spec R-CPL-01 names these four as the Event Model's compliance family)
     | 'consent'
     | 'data_subject_request' // v5.1 name; was 'dsr'
-    | 'erasure';
+    | 'erasure'
+    | 'access'
+    | 'portability';
 
 /**
  * Event actions (what happened)
@@ -128,6 +130,7 @@ export type EventAction =
     | 'closure_cancelled'
     | 'verified'
     | 'credential_read'
+    | 'receipt'
     | 'sync_failed'
     | 'owner_setup_link_issued'
     | 'access_granted'
@@ -595,8 +598,8 @@ export const BILLING_USAGE_QUEUE = 'billing-usage-queue';
 export const TENANT_DELETION_QUEUE = 'tenant-deletion-queue';
 export const TENANT_UNLOCK_QUEUE = 'tenant-unlock-queue';
 export const INVITATION_QUEUE = 'invitation-queue';
-/** The data-subject-request erasure fan-out (Product Spec R-CPL-02). */
-export const DSR_FANOUT_QUEUE = 'dsr-fanout-queue';
+/** Starts the data-subject requests whose Temporal workflow could not be started when they were submitted. */
+export const DATA_SUBJECT_REQUEST_QUEUE = 'data-subject-request-queue';
 
 /**
  * BullMQ job names for billing jobs
@@ -605,8 +608,7 @@ export const PAYMENT_STATUS_ESCALATION_JOB = 'payment-status-escalation';
 export const TRIAL_LIFECYCLE_JOB = 'trial-lifecycle';
 export const PLAN_STRIPE_SYNC_JOB = 'plan-stripe-sync';
 export const INVITATION_EXPIRY_JOB = 'invitation-expiry-job';
-export const DSR_FANOUT_JOB = 'dsr-fan-out';
-export const DSR_SWEEP_JOB = 'dsr-sweep';
+export const DATA_SUBJECT_REQUEST_SWEEP_JOB = 'data-subject-request-sweep';
 
 // ============================================================================
 // ERROR MESSAGES
@@ -622,7 +624,7 @@ export type BullMQQueueName =
     | typeof TENANT_DELETION_QUEUE
     | typeof TENANT_UNLOCK_QUEUE
     | typeof INVITATION_QUEUE
-    | typeof DSR_FANOUT_QUEUE;
+    | typeof DATA_SUBJECT_REQUEST_QUEUE;
 
 // ============================================================================
 // BULLMQ JOB DATA TYPES

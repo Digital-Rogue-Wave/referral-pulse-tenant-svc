@@ -25,11 +25,22 @@ const NEW = 'new_';
 /**
  * Published events that are not operator actions: sign-ins, meters and trial clocks.
  *
+ * A data-subject receipt is a service's answer; the request and its completion are the actions on the trail.
+ *
  * `consent.recorded` is the data subject's own choice, arriving off the bus rather than from anyone in
  * the dashboard. `audit.logged` would audit the audit: every published event already becomes a row
  * here, so the event announcing that one exists must not produce a second one.
  */
-const NOT_OPERATOR_ACTIONS = new Set(['user.logged_in', 'trial.reminder', 'trial.expired', 'consent.recorded', 'audit.logged']);
+const NOT_OPERATOR_ACTIONS = new Set([
+    'user.logged_in',
+    'trial.reminder',
+    'trial.expired',
+    'consent.recorded',
+    'erasure.receipt',
+    'access.receipt',
+    'portability.receipt',
+    'audit.logged'
+]);
 
 /** Operator actions that are not published on the bus, keyed by in-process event type. */
 const INTERNAL_ACTIONS: Record<string, (event: EventWithPayload) => Pick<AuditEntry, 'action' | 'targetType' | 'targetId'>> = {

@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
-import { ComplianceEvents, ConsentProps, ConsentRecordedEvent, ConsentStatus } from '@domains/compliance';
+import { CONSENT_RECORDED, ConsentProps, ConsentRecordedEvent, ConsentStatus } from '@domains/compliance';
 
 /** One consent signal, as it arrives off a touch event (Event Model §2.4). */
 export interface ConsentSignal {
@@ -63,7 +63,7 @@ export class ConsentService {
                 }
             })) as ConsentProps;
             this.txEventEmitter.emitAfterCommit(
-                ComplianceEvents.CONSENT_RECORDED,
+                CONSENT_RECORDED,
                 new ConsentRecordedEvent(row.id, signal.tenantId, {
                     subjectEmailHash: row.subjectEmailHash,
                     subjectExternalId: row.subjectExternalId,

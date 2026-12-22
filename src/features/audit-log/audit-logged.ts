@@ -10,7 +10,7 @@ export function isAnnounced(action: string, liveChecked: boolean): boolean {
 }
 
 /** Property names that hold a credential; their values never reach `before` / `after` (US1.9.1 AC2, §5.12 "redacted"). */
-const SECRET_KEY = /(secret|password|passphrase|token|credential|private_key|api_key$|^key$|authorization|cookie)/i;
+const SECRET_KEY = /(secret|password|passphrase|token|credential|private_key|api_key$|^key$|authorization|cookie|^export_url$)/i;
 /** Names about a credential, not the credential itself: when it was rotated, its id, its last 4, its kind. */
 const ABOUT_A_SECRET = /(_at|_until|_id|_ids|_kid|_prefix|_count|_type|_status)$/i;
 export const REDACTED = '[redacted]';

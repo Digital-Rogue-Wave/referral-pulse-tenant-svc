@@ -362,6 +362,13 @@ envVars:
   # tuple like the rest of the fleet, so the token has to carry this as well as the grant.
   SERVICE_AUTH_SCOPE: "dsr.erase"
   SERVICE_NOTIFICATIONS_URL: "http://referral-pulse-notification-svc.default.svc.cluster.local:5005"
+  # The other services a data-subject request reaches (v5.7 Product R-CPL-02).
+  SERVICE_REFERRALS_URL: "http://referral-pulse-workflow-svc.default.svc.cluster.local:5006"
+  SERVICE_REWARDS_URL: "http://referral-pulse-reward-svc.default.svc.cluster.local:5003"
+  SERVICE_SEGMENTATION_URL: "http://referral-pulse-segmentation-svc.default.svc.cluster.local:5007"
+  SERVICE_ANALYTICS_URL: "http://referral-pulse-analytics-svc.default.svc.cluster.local:5004"
+  SERVICE_CONTENT_AI_URL: "http://referral-pulse-intelligence-svc.default.svc.cluster.local:5008"
+  SERVICE_INGESTION_URL: "http://referral-pulse-event-svc.default.svc.cluster.local:5011"
   # v5.2 US1.6.1: the account_verification Temporal workflow. tenant-service's own task queue: sharing another
   # service's queue would let this worker take that service's tasks. The worker runs in the worker deployment.
   # Set per environment: the address of the cluster's Temporal frontend (no other service records one yet).
@@ -371,6 +378,9 @@ envVars:
 
 # -------- Secret (sensitive env) --------
 secretVars:
+  # v5.7 data-subject requests: HMAC key of email hashes (Event Model §4.2). 64 hex, the same value as event-svc and
+  # workflow-svc. Required at boot.
+  INVITATION_EMAIL_HASH_KEY: ""
   # v5.2 DB Model 0.8: the role that bypasses row-level security, for migrations and the audited cross-tenant paths
   # (API-key and Connection lookups, outbox relays, sweepers, provider webhooks, the Super Admin console). DATABASE_URL
   # must be a role without BYPASSRLS. (DATABASE_URL itself is not in this chart yet — pre-existing.)

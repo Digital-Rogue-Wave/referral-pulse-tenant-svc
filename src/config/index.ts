@@ -2,6 +2,7 @@ import appConfig from './app.config';
 import authConfig from './auth.config';
 import awsConfig from './aws.config';
 import billingConfig from './billing.config';
+import complianceConfig from './compliance.config';
 import connectionConfig from './connection.config';
 import databaseConfig from './database.config';
 import httpConfig from './http.config';
@@ -32,6 +33,7 @@ export type { StripeConfig } from './stripe.config';
 export type { TokenIssuerConfig } from './token-issuer.config';
 export type { ConnectionConfig } from './connection.config';
 export type { NangoConfig } from './nango.config';
+export type { ComplianceConfig } from './compliance.config';
 
 export const configLoaders = [
     appConfig,
@@ -49,7 +51,8 @@ export const configLoaders = [
     stripeConfig,
     tokenIssuerConfig,
     connectionConfig,
-    nangoConfig
+    nangoConfig,
+    complianceConfig
 ];
 
 export {
@@ -68,5 +71,6 @@ export {
     stripeConfig,
     tokenIssuerConfig,
     connectionConfig,
-    nangoConfig
+    nangoConfig,
+    complianceConfig
 };

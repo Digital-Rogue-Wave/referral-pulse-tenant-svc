@@ -62,7 +62,7 @@ const STRIPE_PRODUCT: Record<SoldPlan, string> = {
 
 // ─── Setup ────────────────────────────────────────────────────────────────────
 
-const connectionString = process.env.DATABASE_URL;
+const connectionString = process.env.DATABASE_PRIVILEGED_URL;
 if (!connectionString) {
     throw new Error('DATABASE_URL environment variable is required');
 }

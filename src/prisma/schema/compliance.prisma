@@ -51,73 +51,68 @@ model Consent {
   @@map("consents")
 }
 
-/// A data-subject request. Product Spec R-CPL-02: access, erasure or portability, submitted by the
-/// Owner through POST /v1/dsr, "executed within the client's legal deadline (one month)".
-model DsrRequest {
+/// v5.7 DB Model `data_subject_requests` (Product R-CPL-02, API §3.15): the register of access, erasure and
+/// portability requests. A row is the client's proof of having executed the request, so it is never deleted on its own.
+model DataSubjectRequest {
   id       String @id @default(ulid()) @db.VarChar(26)
   tenantId String @map("tenant_id") @db.VarChar(26)
 
-  subjectId         String? @map("subject_id") @db.VarChar(26)
-  subjectEmailHash  String? @map("subject_email_hash") @db.Char(64)
-  subjectExternalId String? @map("subject_external_id") @db.VarChar(255)
+  /// `access` | `erasure` | `portability`.
+  type            String    @db.VarChar(20)
+  /// What the subject is matched on: email hashes, external ids, participant, invitee and visitor ids. The clear email
+  /// is never stored. The workflow adds the ids Referral Workflow resolves from the submitted keys.
+  subjectKeys     Json      @map("subject_keys")
+  /// `in_progress` | `completed` | `failed` (the deadline passed with a service still unanswered).
+  status          String    @default("in_progress") @db.VarChar(20)
+  /// When the person asked the client; the deadline is one month later.
+  requestedAt     DateTime  @map("requested_at") @db.Timestamptz
+  deadline        DateTime  @db.Timestamptz
+  submittedBy     String    @map("submitted_by") @db.VarChar(64)
+  /// The client's own reference, e.g. a support ticket.
+  clientReference String?   @map("client_reference") @db.VarChar(255)
 
-  /// `access` | `erasure` | `portability` (R-CPL-02).
-  requestType String @map("request_type") @db.VarChar(20)
-  /// `pending` | `in_progress` | `completed` | `failed`. R-CPL-02 names the request types but not
-  /// the lifecycle states, so these are this service's — flagged in NOTE.md §V5.12.
-  status String @default("pending") @db.VarChar(20)
-
-  /// The Owner who submitted it, or null when Super Admin logged it on the subject's behalf
-  /// (R-CPL-02: "or logged by Super Admin when a subject writes to the platform directly").
-  requestedBy String? @map("requested_by") @db.VarChar(26)
-  /// R-CPL-02's one-month deadline, stamped at creation so overdue requests are a query.
-  dueAt       DateTime  @map("due_at") @db.Timestamptz
-  completedAt DateTime? @map("completed_at") @db.Timestamptz
-
-  /// The same resumability pattern DB Model §3 applies to `tenant_verifications` (R7): a crashed
-  /// fan-out workflow can be found and resumed rather than silently abandoned mid-erasure.
   temporalWorkflowId String? @map("temporal_workflow_id") @db.VarChar(255)
   temporalRunId      String? @map("temporal_run_id") @db.VarChar(255)
+  /// S3 key of the access / portability export; the signed URL is minted on read. Null once the export is purged.
+  exportRef          String? @map("export_ref")
 
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  receipts DsrReceipt[]
+  tenant   Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  receipts DataSubjectRequestReceipt[]
 
-  @@index([tenantId, status, dueAt], map: "idx_dsr_tenant_status")
-  @@index([tenantId, subjectEmailHash], map: "idx_dsr_subject_email")
-  @@map("dsr_requests")
+  @@index([tenantId, status, deadline], map: "idx_dsr_tenant_status")
+  @@map("data_subject_requests")
 }
 
-/// One receipt per service per request. R-CPL-02: "each service anonymises its share and returns a
-/// receipt; erasure.completed carries all receipts" — so they are stored, not just counted, and the
-/// unique constraint makes a re-delivered receipt idempotent rather than a duplicate.
-model DsrReceipt {
-  id           String @id @default(ulid()) @db.VarChar(26)
-  dsrRequestId String @map("dsr_request_id") @db.VarChar(26)
-  tenantId     String @map("tenant_id") @db.VarChar(26)
+/// v5.7 DB Model `data_subject_request_receipts` (append-only): one receipt per service and store.
+model DataSubjectRequestReceipt {
+  id        String @id @default(ulid()) @db.VarChar(26)
+  requestId String @map("request_id") @db.VarChar(26)
+  tenantId  String @map("tenant_id") @db.VarChar(26)
 
-  /// The service that answered, e.g. `workflow-service`, `reward-service`.
-  serviceName String @map("service_name") @db.VarChar(60)
-  /// `pending` | `completed` | `partial` | `failed`. `pending` is a target that has not answered
-  /// yet, which is what lets a re-run resume at exactly the targets that still owe one
-  /// (NOTE.md §V5.16 D5-10). The CHECK gained it in 20261022060000.
-  status String @db.VarChar(20)
-  /// What the service erased or exported. Evidence of the erasure, which GDPR requires logging.
-  receipt Json?
-  /// Set when a service reports it retained rows under legal obligation — R-CPL-02: "Monetary
-  /// ledger entries are retained under legal obligation, stripped of identifying fields beyond what
-  /// tax law requires, and the subject is told so." Without this the subject cannot be told.
+  service         String  @db.VarChar(60)
+  /// `postgres` | `clickhouse` | `redis` | `s3` | `temporal` | `dlq_archive`.
+  store           String  @db.VarChar(20)
+  /// `completed` | `no_data_found` | `failed`.
+  status          String  @db.VarChar(20)
+  /// `anonymise` | `mutation` | `crypto_shred` | `delete`; null for an access or portability request.
+  technique       String? @db.VarChar(20)
+  recordsAffected Int?    @map("records_affected")
+  exportRef       String? @map("export_ref")
+
+  /// What the service kept and on which basis, so the client can tell the subject (R-CPL-02: ledger entries).
+  details                 Json?
   retainedUnderObligation Boolean @default(false) @map("retained_under_obligation")
 
-  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz
+  completedAt DateTime @default(now()) @map("completed_at") @db.Timestamptz
 
-  /// No second FK to `tenants`: a receipt reaches its tenant through the request, and one cascade
-  /// path is enough to keep it from outliving the subject's data.
-  request DsrRequest @relation(fields: [dsrRequestId], references: [id], onDelete: Cascade)
+  /// No second FK to `tenants`: a receipt reaches its tenant through the request.
+  request DataSubjectRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
-  @@unique([dsrRequestId, serviceName])
+  @@unique([requestId, service, store])
   @@index([tenantId], map: "idx_dsr_receipt_tenant")
-  @@map("dsr_receipts")
+  @@map("data_subject_request_receipts")
 }

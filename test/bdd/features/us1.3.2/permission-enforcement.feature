@@ -32,6 +32,7 @@ Feature: The permission catalogue is enforced — snapshot for coarse checks, li
       | referrals    | read reject                             |
       | rewards      | read approve reject clawback adjust resend_email |
       | payouts      | read write cancel                       |
+      | feedback     | read review                             |
       | analytics    | read query                              |
       | webhooks     | read write delete                       |
       | api_keys     | manage                                  |

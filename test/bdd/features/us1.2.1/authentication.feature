@@ -22,12 +22,12 @@ Feature: A dashboard user's Kratos session becomes a short-lived internal JWT (U
 
 @us-1.2.1
 @ac-us-1.2.1-2
-  Scenario: perms[] is exactly what the member's Keto tuples grant at issuance, across the thirteen namespaces
+  Scenario: perms[] is exactly what the member's Keto tuples grant at issuance, across the fourteen namespaces
     Given a member of tenant "default-tenant" has signed in through Kratos and holds a Hydra access token
     And Keto holds the member's tuples of the "operator" role in that tenant, and nothing else
     When the gateway exchanges the Hydra access token
     Then the response status should be 200
-    And Keto was asked, for that member and tenant, about every permission of the thirteen namespaces
+    And Keto was asked, for that member and tenant, about every permission of the fourteen namespaces
     And the internal JWT's perms equal the member's "operator" tuples
 
 @us-1.2.1

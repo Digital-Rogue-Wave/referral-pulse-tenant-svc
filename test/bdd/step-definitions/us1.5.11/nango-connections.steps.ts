@@ -91,6 +91,7 @@ Then('the enrollment answers 202 with the import_id notification-service was giv
         provider: 'hubspot',
         list_id: '11',
         campaign_id: CAMPAIGN_ID,
+        attribute_mapping: {},
         requested_by: theOwner().userId
     });
 });

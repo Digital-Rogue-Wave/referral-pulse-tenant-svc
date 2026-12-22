@@ -39,11 +39,14 @@ const schema = z.object({
     clientIdentity: serviceSchema,
     workflowOrchestration: serviceSchema,
     /**
-     * notification-service, one of the six erasure targets Product Spec R-CPL-02 names. The default
+     * notification-service, one of the services a data-subject request reaches (R-CPL-02). The default
      * port is the one notification-service actually runs on locally, which `tracking` above also
      * claims — that older default looks wrong, but it is not this change's to move.
      */
-    notifications: serviceSchema
+    notifications: serviceSchema,
+    /** segmentation-service and event-service: two of the stores a data-subject request reaches (v5.7 DB Model). */
+    segmentation: serviceSchema,
+    ingestion: serviceSchema
 });
 
 export type ServicesConfig = z.infer<typeof schema>;
@@ -101,6 +104,14 @@ export default registerAs('services', (): ServicesConfig => {
         },
         notifications: {
             url: process.env.SERVICE_NOTIFICATIONS_URL || 'http://localhost:5005',
+            timeout: defaultTimeout
+        },
+        segmentation: {
+            url: process.env.SERVICE_SEGMENTATION_URL || 'http://localhost:5007',
+            timeout: defaultTimeout
+        },
+        ingestion: {
+            url: process.env.SERVICE_INGESTION_URL || 'http://localhost:5011',
             timeout: defaultTimeout
         }
     });

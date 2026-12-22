@@ -137,10 +137,10 @@ Then("the internal JWT verifies against tenant-service's published JWKS", async 
     assert.ok(typeof verified === 'object');
 });
 
-Then('Keto was asked, for that member and tenant, about every permission of the thirteen namespaces', function () {
+Then('Keto was asked, for that member and tenant, about every permission of the fourteen namespaces', function () {
     const { userId, tenantId } = theMember();
     const checks = ketoChecksFor(`user:${userId}`);
-    assert.strictEqual(Object.keys(PERMISSION_CATALOG).length, 13, 'The v5.2 catalogue has thirteen namespaces');
+    assert.strictEqual(Object.keys(PERMISSION_CATALOG).length, 14, 'The v5.7 catalogue has fourteen namespaces');
     assert.deepStrictEqual(new Set(checks.filter((c) => c.object === tenantId).map((c) => `${c.namespace}:${c.relation}`)), new Set(ALL_PERMISSIONS));
 });
 

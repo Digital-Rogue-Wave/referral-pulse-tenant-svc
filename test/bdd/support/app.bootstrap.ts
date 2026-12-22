@@ -40,6 +40,7 @@ process.env['AUTH_PLATFORM_SIGN_IN_AAL'] = 'aal2';
 import { AppModule } from '../../../src/app.module';
 import { requestIdMiddleware } from '../../../src/common/http-contract/request-id.middleware';
 import { validationExceptionFactory } from '../../../src/common/http-contract/validation-exception.factory';
+import { DataSubjectRequestStarter } from '../../../src/features/compliance/data-subject-request.starter';
 import { StripeService } from '../../../src/features/billing/stripe.service';
 import { fakeStripeService } from './stripe.fake';
 
@@ -54,6 +55,9 @@ export async function bootstrapTestApp(): Promise<INestApplication> {
         // Stripe is an external dependency reached over the network — override with a fake.
         .overrideProvider(StripeService)
         .useValue(fakeStripeService)
+        // Temporal is another process: the workflow has its own spec, the scenarios cover the API and its records.
+        .overrideProvider(DataSubjectRequestStarter)
+        .useValue({ start: () => Promise.resolve() })
         .compile();
 
     // rawBody as in main.ts: Stripe signs the exact bytes it sent.

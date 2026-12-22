@@ -1,29 +1,37 @@
 import { Module } from '@nestjs/common';
 
-import { UsersModule } from '@app/features/users/users.module';
 import { PlanStateModule } from '@app/features/billing/plan-state.module';
 import { ApiKeyModule } from '@app/features/api-key/api-key.module';
 import { ServiceTokenProvider } from '@common/clients/service-token.provider';
 
 import { ConsentConsumer } from './consent.consumer';
 import { ConsentService } from './consent.service';
-import { DsrController } from './dsr.controller';
-import { DsrFanOutService } from './dsr-fanout.service';
-import { DsrFanOutWorker } from './dsr-fanout.worker';
-import { DsrService } from './dsr.service';
-import { ErasureClient } from './erasure.client';
+import { ConsentRegistryShare } from './consent-registry.share';
+import { DataSubjectClient } from './data-subject.client';
+import { DataSubjectExportStore } from './data-subject-export.store';
+import { DataSubjectRequestController } from './data-subject-request.controller';
+import { DataSubjectRequestRunner } from './data-subject-request.runner';
+import { DataSubjectRequestService } from './data-subject-request.service';
+import { DataSubjectRequestStarter } from './data-subject-request.starter';
+import { DataSubjectRequestSweeper } from './data-subject-request.sweeper';
+import { DataSubjectRequestTemporalWorker } from './temporal/data-subject-request.temporal-worker';
 
-/**
- * Compliance — the consent registry, the DSR endpoint, the erasure fan-out and the compliance events,
- * which Product Spec R-CPL-01 assigns to this service as the platform's one coordinating owner.
- *
- * `UsersModule` is imported for `OperatorErasureService`: Identity's share of an erasure is this
- * service's own, so the fan-out calls the handler directly rather than over HTTP to itself.
- */
+/** Compliance (Product R-CPL-01, this service is its one owner): the consent registry and the data-subject requests. */
 @Module({
-    imports: [UsersModule, PlanStateModule, ApiKeyModule],
-    controllers: [DsrController],
-    providers: [DsrService, DsrFanOutService, DsrFanOutWorker, ErasureClient, ServiceTokenProvider, ConsentService, ConsentConsumer],
-    exports: [DsrService]
+    imports: [PlanStateModule, ApiKeyModule],
+    controllers: [DataSubjectRequestController],
+    providers: [
+        ConsentService,
+        ConsentConsumer,
+        ServiceTokenProvider,
+        DataSubjectRequestService,
+        DataSubjectRequestStarter,
+        DataSubjectRequestSweeper,
+        DataSubjectRequestTemporalWorker,
+        DataSubjectRequestRunner,
+        DataSubjectClient,
+        DataSubjectExportStore,
+        ConsentRegistryShare
+    ]
 })
 export class ComplianceModule {}
