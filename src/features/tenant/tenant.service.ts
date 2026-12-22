@@ -594,7 +594,7 @@ export class TenantService {
         const actor = user.userId || (user.identityId ? `staff:${user.identityId}` : undefined);
         const now = this.dateService.nowMoment();
         const closingAt = now.toDate();
-        const exportWindowEndsAt = now.clone().add(CLOSURE_EXPORT_WINDOW_DAYS, 'days').toDate();
+        const exportWindowEndsAt = now.add(CLOSURE_EXPORT_WINDOW_DAYS, 'days').toDate();
         const updated = await this.applyChange(tenantId, { status: TenantStatus.CLOSING, closingAt, exportWindowEndsAt }, () => [
             TenantEvents.CLOSING,
             new TenantClosingEvent(tenantId, tenantId, toAuditActor(actor), exportWindowEndsAt, actor)
