@@ -50,6 +50,9 @@ jobs:
       - name: Run unit tests
         run: pnpm test -- --runInBand
 
+      - name: Run Temporal workflow tests
+        run: pnpm test:temporal
+
       - name: Run Cucumber BDD suite
         run: pnpm test:bdd
 

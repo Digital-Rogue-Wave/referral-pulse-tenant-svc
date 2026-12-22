@@ -4,7 +4,7 @@ import type { BaseDomainEvent } from '@domains/common/events';
 import { toAuditActor } from '@common/events/actor';
 import { toSnakeCase } from '@common/http-contract/wire-case';
 import type { ApiKeyCreatedEvent, ApiKeyDeletedEvent, ApiKeyRotatedEvent } from '@domains/api-key';
-import type { ConsentRecordedEvent, DsrRequestedEvent, ErasureCompletedEvent } from '@domains/compliance';
+import type { ConsentRecordedEvent, DataSubjectCompletedEvent, DataSubjectReceiptEvent, DataSubjectRequestedEvent } from '@domains/compliance';
 import type { AuditLoggedEvent } from '@domains/audit-log';
 import type {
     ConnectionCreatedEvent,
@@ -61,7 +61,7 @@ export type PublishedObjectType =
     | 'invitation'
     | 'connection'
     | 'consent'
-    | 'dsr_request'
+    | 'data_subject_request'
     | 'audit_log';
 
 /**
@@ -531,42 +531,29 @@ const MAPPERS: Record<string, Mapper<never>> = {
             }
         }
     ],
-    'data_subject_request.requested': (e: DsrRequestedEvent) => [
+    'data_subject_request.requested': (e: DataSubjectRequestedEvent) => [
         {
             eventType: 'data_subject_request.requested',
             externalId: `data_subject_request.requested:${e.aggregateId}`,
-            object: { type: 'dsr_request', id: e.aggregateId },
+            object: { type: 'data_subject_request', id: e.aggregateId },
             properties: {
                 tenant_id: e.tenantId,
-                data_subject_request_id: e.aggregateId,
-                request_type: e.payload.requestType,
-                subject_email_hash: e.payload.subjectEmailHash,
-                subject_external_id: e.payload.subjectExternalId,
-                subject_id: e.payload.subjectId,
-                due_at: iso(e.payload.dueAt)
+                request_id: e.aggregateId,
+                type: e.payload.type,
+                // §5.11 names one `subject_keys` property and §2.5 keeps properties flat: the object travels as JSON.
+                subject_keys: JSON.stringify(e.payload.subjectKeys),
+                requested_at: iso(e.payload.requestedAt),
+                deadline: iso(e.payload.deadline),
+                submitted_by: e.payload.submittedBy
             }
         }
     ],
-    'erasure.completed': (e: ErasureCompletedEvent) => [
-        {
-            eventType: 'erasure.completed',
-            externalId: `erasure.completed:${e.aggregateId}`,
-            object: { type: 'dsr_request', id: e.aggregateId },
-            properties: {
-                tenant_id: e.tenantId,
-                dsr_id: e.aggregateId,
-                subject_email_hash: e.payload.subjectEmailHash,
-                subject_external_id: e.payload.subjectExternalId,
-                completed_at: iso(e.payload.completedAt),
-                receipt_count: e.payload.receipts.length,
-                // R-CPL-02 says this event "carries all receipts"; Event Model §2.5 says properties are
-                // flat. Both hold here: every receipt travels, as one JSON string, and the per-service
-                // detail stays readable at `GET /v1/data-subject-requests/{id}`.
-                receipts: JSON.stringify(e.payload.receipts),
-                retained_under_obligation: e.payload.receipts.some((receipt) => receipt.retained_under_obligation)
-            }
-        }
-    ],
+    'erasure.receipt': (e: DataSubjectReceiptEvent) => [receiptDraft(e)],
+    'access.receipt': (e: DataSubjectReceiptEvent) => [receiptDraft(e)],
+    'portability.receipt': (e: DataSubjectReceiptEvent) => [receiptDraft(e)],
+    'erasure.completed': (e: DataSubjectCompletedEvent) => [completedDraft(e)],
+    'access.completed': (e: DataSubjectCompletedEvent) => [completedDraft(e)],
+    'portability.completed': (e: DataSubjectCompletedEvent) => [completedDraft(e)],
     // Event Model v5.2 §5.12: one per audited action, the `audit_log` row as stored (before/after redacted).
     'audit.logged': (e: AuditLoggedEvent) => [
         {
@@ -577,6 +564,32 @@ const MAPPERS: Record<string, Mapper<never>> = {
         }
     ]
 };
+
+/** v5.7 Event Model §5.11 `{erasure,access,portability}.receipt`. */
+function receiptDraft(e: DataSubjectReceiptEvent): PublishedEventDraft {
+    return {
+        eventType: e.eventType,
+        externalId: `${e.eventType}:${e.aggregateId}:${e.receipt.service}:${e.receipt.store}`,
+        object: { type: 'data_subject_request', id: e.aggregateId },
+        properties: { tenant_id: e.tenantId, request_id: e.aggregateId, ...e.receipt }
+    };
+}
+
+/** v5.7 Event Model §5.11 `{erasure,access,portability}.completed`; the receipts travel as JSON (§2.5: flat properties). */
+function completedDraft(e: DataSubjectCompletedEvent): PublishedEventDraft {
+    return {
+        eventType: e.eventType,
+        externalId: `${e.eventType}:${e.aggregateId}`,
+        object: { type: 'data_subject_request', id: e.aggregateId },
+        properties: {
+            tenant_id: e.tenantId,
+            request_id: e.aggregateId,
+            receipts: JSON.stringify(e.payload.receipts),
+            completed_at: iso(e.payload.completedAt),
+            export_url: e.payload.exportUrl
+        }
+    };
+}
 
 type ConnectionEvent = ConnectionCreatedEvent | ConnectionVerifiedEvent | ConnectionRotatedEvent | ConnectionRevokedEvent | ConnectionSyncFailedEvent;
 

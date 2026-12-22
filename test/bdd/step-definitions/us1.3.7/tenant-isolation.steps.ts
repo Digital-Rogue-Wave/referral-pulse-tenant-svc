@@ -38,7 +38,7 @@ const hex = (bytes: number): string => randomBytes(bytes).toString('hex');
 After({ tags: '@tenant-isolation' }, async function () {
     const { resources, tenants } = scene;
     if (resources.file) await fixturesPrisma.file.deleteMany({ where: { id: resources.file } });
-    if (resources.dsr) await fixturesPrisma.dsrRequest.deleteMany({ where: { id: resources.dsr } });
+    if (resources.dsr) await fixturesPrisma.dataSubjectRequest.deleteMany({ where: { id: resources.dsr } });
     if (resources.connection) await fixturesPrisma.providerConnection.deleteMany({ where: { id: resources.connection } });
     if (resources.apiKey) await fixturesPrisma.apiKey.deleteMany({ where: { id: resources.apiKey } });
     if (resources.invitation) await fixturesPrisma.invitation.deleteMany({ where: { id: resources.invitation } });
@@ -109,8 +109,15 @@ Given('tenant A with a member, an invitation, an API key, a connection, a data-s
     const connection = await fixturesPrisma.providerConnection.create({
         data: { tenantId, provider: 'stripe', purpose: 'billing', direction: 'inbound' }
     });
-    const dsr = await fixturesPrisma.dsrRequest.create({
-        data: { tenantId, requestType: 'erasure', subjectId: ulid(), dueAt: new Date(Date.now() + 30 * 86_400_000) }
+    const dsr = await fixturesPrisma.dataSubjectRequest.create({
+        data: {
+            tenantId,
+            type: 'erasure',
+            subjectKeys: { participant_ids: [ulid()] },
+            requestedAt: new Date(),
+            deadline: new Date(Date.now() + 30 * 86_400_000),
+            submittedBy: owner.userId
+        }
     });
     const file = await fixturesPrisma.file.create({ data: { tenantId, path: `us137/${ulid()}.png`, mimeType: 'image/png' } });
     scene.resources = { member, invitation: invitation.id, apiKey: apiKey.id, connection: connection.id, dsr: dsr.id, file: file.id };

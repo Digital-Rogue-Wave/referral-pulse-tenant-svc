@@ -52,7 +52,7 @@ Feature: Every sensitive action writes an append-only audit record (US1.9.1)
 
 @us-1.9.1
 @ac-us-1.9.1-3
-  Scenario: A Keto-live action publishes audit.logged; a snapshot-checked one is audited without it
+  Scenario: A Keto-live action is audited and publishes audit.logged
     When I send a PUT request to "/api/v1/tenant-settings" with body:
       """
       { "currencyCode": "EUR" }
@@ -62,7 +62,7 @@ Feature: Every sensitive action writes an append-only audit record (US1.9.1)
     When I submit a "access" data-subject request
     Then the response status should be 201
     And that company has 1 "data_subject_request.requested" audit row
-    And the outbox holds no audit.logged for that company's "data_subject_request.requested" audit row
+    And the outbox holds one audit.logged for that company's "data_subject_request.requested" audit row, with the Event Model fields
 
 @extension
   Scenario: A refused change leaves no audit row

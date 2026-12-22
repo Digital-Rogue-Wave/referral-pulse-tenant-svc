@@ -1,0 +1,7 @@
+{
+    "rootDir": "../src",
+    "moduleFileExtensions": ["js", "json", "ts"],
+    "testRegex": ".*\\.workflow\\.spec\\.ts$",
+    "transform": { "^.+\\.ts$": "ts-jest" },
+    "testEnvironment": "node"
+}
