@@ -51,6 +51,30 @@ model Consent {
   @@map("consents")
 }
 
+/// v5.7 DB Model `consent_records`: one append-only row per purpose, for the purposes `Consent` has no place for —
+/// `program_terms` (the lawful-contact notice, R-PRT-02) and `offer_claim` (R-SDK-10). Checks and RLS are in the migration.
+model ConsentRecord {
+  id              String   @id @default(ulid()) @db.VarChar(26)
+  tenantId        String   @map("tenant_id") @db.VarChar(26)
+  /// `email_hash` (the tenant's keyed HMAC) | `external_id` | `participant_id` | `invitee_id`.
+  subjectKeyType  String   @map("subject_key_type")
+  subjectKey      String   @map("subject_key")
+  purpose         String
+  state           String
+  source          String
+  /// `program_terms`: the per-country wording acknowledged.
+  noticeVersion   String?  @map("notice_version")
+  evidenceEventId String   @map("evidence_event_id")
+  recordedAt      DateTime @map("recorded_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, evidenceEventId, purpose])
+  @@index([tenantId, subjectKey, purpose, recordedAt(sort: Desc)], map: "idx_consent_records_subject")
+  @@map("consent_records")
+}
+
 /// v5.7 DB Model `data_subject_requests` (Product R-CPL-02, API §3.15): the register of access, erasure and
 /// portability requests. A row is the client's proof of having executed the request, so it is never deleted on its own.
 model DataSubjectRequest {

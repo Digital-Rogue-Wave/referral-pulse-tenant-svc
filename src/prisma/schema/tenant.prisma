@@ -86,6 +86,7 @@ model Tenant {
   apiKeys                     ApiKey[]
   userNotificationPreferences UserNotificationPreference[]
   consents                    Consent[]
+  consentRecords ConsentRecord[]
   dataSubjectRequests         DataSubjectRequest[]
   providerConnections         ProviderConnection[]
 

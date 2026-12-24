@@ -16,6 +16,9 @@ import { ReferralArrService, type ReferralArrSignal } from '@app/features/billin
 import { ApiKeyService } from '@app/features/api-key/api-key.service';
 import { originList } from '@domains/api-key';
 
+import { CONSENT_RECORDED } from '@domains/compliance';
+
+import { ConsentRecordService, type ConsentRecordSignal } from './consent-record.service';
 import { ConsentService, type ConsentSignal } from './consent.service';
 
 /**
@@ -71,6 +74,7 @@ const SDK_SCRIPT_LOADED = 'sdk.script_loaded';
 export class ConsentConsumer {
     constructor(
         private readonly consent: ConsentService,
+        private readonly records: ConsentRecordService,
         private readonly referralArr: ReferralArrService,
         private readonly apiKeys: ApiKeyService,
         private readonly tenantContext: TenantContextService,
@@ -91,6 +95,11 @@ export class ConsentConsumer {
         }
         if (event?.eventType === SDK_SCRIPT_LOADED || event?.event_type === SDK_SCRIPT_LOADED) {
             await this.recordScriptLoaded(event.payload ?? event);
+            return;
+        }
+        if (event?.eventType === CONSENT_RECORDED) {
+            const signal = event.payload as unknown as ConsentRecordSignal;
+            await this.tenantContext.runWithContext({ tenantId: signal.tenant_id }, () => this.records.record(signal));
             return;
         }
         const signal = this.toSignal(message);

@@ -343,20 +343,34 @@ describe('ConsentRegistryShare', () => {
 
     it('deletes the person’s consent rows on erasure', async () => {
         const deleteMany = jest.fn().mockResolvedValue({ count: 2 });
-        const share = new ConsentRegistryShare({ consent: { deleteMany } } as never);
+        const deleteRecords = jest.fn().mockResolvedValue({ count: 1 });
+        const tx = { consent: { deleteMany }, consentRecord: { deleteMany: deleteRecords } };
+        const share = new ConsentRegistryShare({ $transaction: (work: (client: unknown) => unknown) => work(tx) } as never);
 
         await expect(share.answer({ ...REF, type: 'erasure', subjectKeys: keys })).resolves.toMatchObject({
-            receipts: [{ status: 'completed', technique: 'delete', records_affected: 2 }]
+            receipts: [{ status: 'completed', technique: 'delete', records_affected: 3 }]
         });
         expect(deleteMany).toHaveBeenCalledWith({ where });
+        expect(deleteRecords).toHaveBeenCalledWith({
+            where: {
+                tenantId: TENANT,
+                OR: [
+                    { subjectKeyType: 'email_hash', subjectKey: { in: ['h1'] } },
+                    { subjectKeyType: 'external_id', subjectKey: { in: [] } },
+                    { subjectKeyType: 'participant_id', subjectKey: { in: ['p1'] } },
+                    { subjectKeyType: 'invitee_id', subjectKey: { in: ['i1'] } }
+                ]
+            }
+        });
     });
 
     it('returns them on access', async () => {
         const findMany = jest.fn().mockResolvedValue([{ trackingConsent: 'granted' }]);
-        const share = new ConsentRegistryShare({ consent: { findMany } } as never);
+        const findRecords = jest.fn().mockResolvedValue([{ purpose: 'program_terms' }]);
+        const share = new ConsentRegistryShare({ consent: { findMany }, consentRecord: { findMany: findRecords } } as never);
 
         await expect(share.answer({ ...REF, type: 'access', subjectKeys: keys })).resolves.toMatchObject({
-            data: { consents: [{ trackingConsent: 'granted' }] }
+            data: { consents: [{ trackingConsent: 'granted' }], consentRecords: [{ purpose: 'program_terms' }] }
         });
     });
 });
