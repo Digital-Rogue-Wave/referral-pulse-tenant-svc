@@ -1,4 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 import type { Prisma } from '@prisma-gen/generated/client';
 
 import { DatabaseService } from '@app/database/database.service';
@@ -7,7 +9,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { KratosService } from '@common/auth/kratos.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { cursorPage, CursorPage, ListQueryDto } from '@common/http-contract/cursor-page';
 import { RoleEnum } from '@common/enums/role.enum';
 import type { IAuthenticatedUser } from '@app/types';
@@ -64,7 +66,8 @@ export class UsersService {
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly kratos: KratosService,
         private readonly logger: AppLoggerService,
-        private readonly sessions: SessionIndexService
+        private readonly sessions: SessionIndexService,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(UsersService.name);
     }
@@ -125,7 +128,7 @@ export class UsersService {
                 id: params.userId,
                 tenantId: params.tenantId,
                 email: params.email,
-                emailHash: hashEmail(params.email),
+                emailHash: this.hashOf(params.email, params.tenantId),
                 role: params.role,
                 status: 'invited'
             }
@@ -310,7 +313,7 @@ export class UsersService {
         const member = {
             kratosIdentityId: input.identity.identityId,
             email: input.identity.email,
-            emailHash: hashEmail(input.identity.email),
+            emailHash: this.hashOf(input.identity.email, input.tenantId),
             name: input.identity.name ?? null,
             role: input.role,
             status: 'active'
@@ -333,6 +336,10 @@ export class UsersService {
         );
         this.logger.log('Member provisioned', { userId: saved.id, tenantId: saved.tenantId, role: input.role });
         return saved;
+    }
+
+    private hashOf(email: string, tenantId: string): string {
+        return hashEmail(email, tenantId, this.config.getOrThrow('compliance.emailHashKey', { infer: true }));
     }
 
     /** Never yourself, never a rank at or above your own (an Owner outranks everyone). */

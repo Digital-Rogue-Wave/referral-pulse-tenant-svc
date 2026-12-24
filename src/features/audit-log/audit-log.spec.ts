@@ -5,7 +5,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { MetricsService } from '@common/monitoring/metrics.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { BeforeCommitHook, TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
-import { sha256Hex } from '@common/helper/hashing';
+import { hashIp } from '@common/helper/keyed-hash';
 import { DatabaseService } from '@app/database/database.service';
 import { ApiKeyDeletedEvent } from '@domains/api-key';
 import { TenantDeletedEvent, TenantUpdatedEvent } from '@domains/tenant/events/tenant.events';
@@ -116,7 +116,9 @@ describe('AuditLogWriter', () => {
         metrics.createCounter.mockReturnValue(failures as never);
         failures.add.mockClear();
         outbox = mock<EventOutboxWriter>();
-        writer = new AuditLogWriter(prisma, txEvents, context, mock<AppLoggerService>(), metrics, outbox);
+        writer = new AuditLogWriter(prisma, txEvents, context, mock<AppLoggerService>(), metrics, outbox, {
+            getOrThrow: () => 'a'.repeat(64)
+        } as never);
     });
 
     it('writes the row with the transaction client before commit, with a hashed IP and the request id', async () => {
@@ -136,7 +138,7 @@ describe('AuditLogWriter', () => {
             actor: 'user:u1',
             action: 'api_key.revoked',
             requestId: 'req_01',
-            ipHash: sha256Hex('203.0.113.9')
+            ipHash: hashIp('203.0.113.9', event.tenantId!, 'a'.repeat(64))
         });
         // Already recorded in the transaction: the post-commit emission must not write it again.
         await writer.onEmitted(event);
@@ -182,7 +184,7 @@ describe('AuditLogWriter', () => {
             actor: 'user:u1',
             action: 'api_key.revoked',
             request_id: 'req_01',
-            ip_hash: sha256Hex('203.0.113.9')
+            ip_hash: hashIp('203.0.113.9', event.tenantId!, 'a'.repeat(64))
         });
     });
 

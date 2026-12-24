@@ -6,6 +6,7 @@ import type { ComplianceConfig } from './compliance.config';
 import type { ConnectionConfig } from './connection.config';
 import type { DatabaseConfig } from './database.config';
 import type { HttpConfig } from './http.config';
+import type { IpHashConfig } from './ip-hash.config';
 import type { NangoConfig } from './nango.config';
 import type { OryConfig } from './ory.config';
 import type { RedisConfig } from './redis.config';
@@ -30,6 +31,7 @@ export interface AllConfigType {
     auth: AuthConfig;
     tracing: TracingConfig;
     http: HttpConfig;
+    ipHash: IpHashConfig;
     resilience: ResilienceConfig;
     services: ServicesConfig;
     oryConfig: OryConfig;

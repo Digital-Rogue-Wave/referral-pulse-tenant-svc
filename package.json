@@ -17,6 +17,7 @@
         "start:prod": "node dist/main",
         "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
         "lint:check": "eslint \"{src,apps,libs,test}/**/*.ts\"",
+        "rehash:emails": "tsx src/prisma/rehash-emails.ts",
         "test": "jest",
         "test:temporal": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-temporal.json",
         "test:watch": "jest --watch",

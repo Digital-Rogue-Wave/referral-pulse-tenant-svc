@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { createHash } from 'crypto';
-
+import { hashEmail } from '@common/helper/keyed-hash';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { KratosService } from '@common/auth/kratos.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
@@ -31,7 +32,8 @@ export class SignupService {
         private readonly tenants: TenantService,
         private readonly redis: RedisService,
         private readonly txEventEmitter: TransactionEventEmitterService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(SignupService.name);
     }
@@ -88,8 +90,11 @@ export class SignupService {
 
     private async enforceRateLimit(email: string, clientIp: string): Promise<void> {
         const [byEmail, byIp] = await Promise.all([
-            // The address is keyed by its hash: no clear email in Redis.
-            this.redis.countInWindow(`signup:email:${createHash('sha256').update(email).digest('hex')}`, WINDOW_SECONDS),
+            // The address is keyed by its hash: no clear email in Redis. Nobody has a tenant yet, hence the platform's own scope.
+            this.redis.countInWindow(
+                `signup:email:${hashEmail(email, 'system', this.config.getOrThrow('compliance.emailHashKey', { infer: true }))}`,
+                WINDOW_SECONDS
+            ),
             this.redis.countInWindow(`signup:ip:${clientIp}`, WINDOW_SECONDS)
         ]);
         if (byEmail > LIMIT_PER_EMAIL || byIp > LIMIT_PER_IP) {

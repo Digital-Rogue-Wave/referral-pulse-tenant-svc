@@ -51,6 +51,7 @@ jobs:
       REDIS_HOST: 'localhost'
       REDIS_PORT: '6379'
       REDIS_PASSWORD: ''
+      IP_HASH_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
       AWS_REGION: 'eu-central-1'
       AWS_ACCESS_KEY_ID: 'test'
       AWS_SECRET_ACCESS_KEY: 'test'

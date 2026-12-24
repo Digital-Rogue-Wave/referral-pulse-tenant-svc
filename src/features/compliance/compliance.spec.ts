@@ -2,7 +2,7 @@ import { mock, MockProxy } from 'jest-mock-extended';
 
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { JsonService } from '@common/helper/json.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { CONSENT_RECORDED } from '@domains/compliance';
@@ -14,7 +14,7 @@ import { ConsentService } from './consent.service';
 
 const TENANT = 't1';
 const EMAIL = 'ada@acme.io';
-const HASH = hashEmail(EMAIL);
+const HASH = hashEmail(EMAIL, TENANT, 'a'.repeat(64));
 const NOW = new Date('2026-10-21T10:00:00Z');
 
 const logger = () => mock<AppLoggerService>();
@@ -114,7 +114,8 @@ describe('ConsentConsumer — reading consent off the bus', () => {
             apiKeys,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
-            logger()
+            logger(),
+            { getOrThrow: () => 'a'.repeat(64) } as never
         );
     });
 

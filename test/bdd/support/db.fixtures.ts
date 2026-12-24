@@ -10,6 +10,7 @@
 
 import { createHash } from 'crypto';
 import pg from 'pg';
+import { hashEmail } from '../../../src/common/helper/keyed-hash';
 import { Prisma, PrismaClient, type Billing, type TenantSetting } from '../../../src/prisma/generated/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 
@@ -197,7 +198,7 @@ export async function ensureMember(params: {
         tenantId: params.tenantId,
         kratosIdentityId: params.kratosIdentityId,
         email: params.email,
-        emailHash: sha256(params.email.toLowerCase()),
+        emailHash: hashEmail(params.email, params.tenantId, process.env['INVITATION_EMAIL_HASH_KEY']!),
         role: params.role,
         deletedAt: null
     };

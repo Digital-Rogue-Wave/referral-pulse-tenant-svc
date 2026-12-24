@@ -3,8 +3,8 @@ import { IsOptional, IsString, Length, Matches, ValidateIf } from 'class-validat
 
 /**
  * One data-subject erasure, as the compliance orchestrator asks it of tenant-service (Product Spec "DSR
- * Propagation"). The subject is named by their email hash (DB Model `email_hash`: SHA-256 of the
- * lower-cased address) or, when the orchestrator already knows it, by the operator id.
+ * Propagation"). The subject is named by their email hash (DB Model `email_hash`: HMAC-SHA-256 of
+ * the lower-cased address, under a tenant's key) or, when the orchestrator already knows it, by the operator id.
  */
 export class OperatorErasureDto {
     @ApiProperty({ description: 'The data-subject request this erasure belongs to; echoed in the receipt' })
@@ -12,9 +12,9 @@ export class OperatorErasureDto {
     @Length(1, 64)
     dsrId!: string;
 
-    @ApiPropertyOptional({ description: 'SHA-256 hex of the lower-cased email address' })
+    @ApiPropertyOptional({ description: 'HMAC-SHA-256 hex of the lower-cased email address, under the key of a tenant the person belongs to' })
     @ValidateIf((dto: OperatorErasureDto) => !dto.userId)
-    @Matches(/^[0-9a-f]{64}$/, { message: 'subject_email_hash must be a lower-case SHA-256 hex digest' })
+    @Matches(/^[0-9a-f]{64}$/, { message: 'subject_email_hash must be a lower-case HMAC-SHA-256 hex digest' })
     subjectEmailHash?: string;
 
     @ApiPropertyOptional({ description: 'Operator id, when known' })

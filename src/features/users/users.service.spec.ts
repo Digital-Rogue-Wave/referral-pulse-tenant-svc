@@ -1,4 +1,5 @@
 import { SessionIndexService } from '@app/features/session/session-index.service';
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpStatus } from '@nestjs/common';
 import { mock, MockProxy } from 'jest-mock-extended';
@@ -9,7 +10,7 @@ import { TransactionEventEmitterService } from '@common/events/transaction-event
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { KratosService } from '@common/auth/kratos.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { RoleEnum } from '@common/enums/role.enum';
 import type { IAuthenticatedUser } from '@app/types';
 
@@ -117,6 +118,7 @@ describe('UsersService — tenant membership', () => {
                 { provide: TransactionEventEmitterService, useValue: events },
                 { provide: KratosService, useValue: kratos },
                 { provide: AppLoggerService, useValue: mock<AppLoggerService>() },
+                { provide: ConfigService, useValue: { getOrThrow: () => 'a'.repeat(64) } },
                 { provide: SessionIndexService, useValue: (sessions = mock<SessionIndexService>()) }
             ]
         }).compile();
@@ -135,7 +137,7 @@ describe('UsersService — tenant membership', () => {
                     tenantId: TENANT,
                     kratosIdentityId: 'kratos-9',
                     role: RoleEnum.OWNER,
-                    emailHash: hashEmail('ada@acme.io')
+                    emailHash: hashEmail('ada@acme.io', TENANT, 'a'.repeat(64))
                 })
             });
             expect(tx.userRole.create).toHaveBeenCalledWith({
@@ -155,7 +157,13 @@ describe('UsersService — tenant membership', () => {
             await service.addInvited(tx as never, { tenantId: TENANT, email: 'Bob@Acme.io', role: RoleEnum.OWNER });
 
             expect(tx.user.create).toHaveBeenCalledWith({
-                data: { tenantId: TENANT, email: 'Bob@Acme.io', emailHash: hashEmail('bob@acme.io'), role: RoleEnum.OWNER, status: 'invited' }
+                data: {
+                    tenantId: TENANT,
+                    email: 'Bob@Acme.io',
+                    emailHash: hashEmail('bob@acme.io', TENANT, 'a'.repeat(64)),
+                    role: RoleEnum.OWNER,
+                    status: 'invited'
+                }
             });
             expect(tx.userRole.create).not.toHaveBeenCalled();
             expect(events.emitAfterCommit).not.toHaveBeenCalled();

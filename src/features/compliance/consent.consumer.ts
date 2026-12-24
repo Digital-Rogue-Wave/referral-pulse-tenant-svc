@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 
 import type { Message } from '@aws-sdk/client-sqs';
 import { SqsConsumerEventHandler, SqsMessageHandler } from '@ssut/nestjs-sqs';
 
 import { TENANT_SVC_FIFO } from '@app/types';
 import { PLAN_CAP_CURRENCY } from '@common/enums/billing.enum';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { JsonService } from '@common/helper/json.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
@@ -73,7 +75,8 @@ export class ConsentConsumer {
         private readonly apiKeys: ApiKeyService,
         private readonly tenantContext: TenantContextService,
         private readonly json: JsonService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(ConsentConsumer.name);
     }
@@ -114,7 +117,9 @@ export class ConsentConsumer {
         }
         return {
             tenantId,
-            subjectEmailHash: event.invitee_email ? hashEmail(event.invitee_email) : null,
+            subjectEmailHash: event.invitee_email
+                ? hashEmail(event.invitee_email, tenantId, this.config.getOrThrow('compliance.emailHashKey', { infer: true }))
+                : null,
             subjectExternalId: event.invitee_external_id ?? null,
             trackingConsent,
             marketingConsent: event.consent?.marketing_consent ?? null,

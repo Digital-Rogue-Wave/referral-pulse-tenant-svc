@@ -6,6 +6,7 @@ import complianceConfig from './compliance.config';
 import connectionConfig from './connection.config';
 import databaseConfig from './database.config';
 import httpConfig from './http.config';
+import ipHashConfig from './ip-hash.config';
 import nangoConfig from './nango.config';
 import oryConfig from './ory.config';
 import redisConfig from './redis.config';
@@ -24,6 +25,7 @@ export type { RedisConfig } from './redis.config';
 export type { AuthConfig } from './auth.config';
 export type { TracingConfig } from './tracing.config';
 export type { HttpConfig } from './http.config';
+export type { IpHashConfig } from './ip-hash.config';
 export type { ResilienceConfig } from './resilience.config';
 export type { ServicesConfig } from './services.config';
 export type { OryConfig } from './ory.config';
@@ -43,6 +45,7 @@ export const configLoaders = [
     authConfig,
     tracingConfig,
     httpConfig,
+    ipHashConfig,
     resilienceConfig,
     servicesConfig,
     oryConfig,
@@ -63,6 +66,7 @@ export {
     authConfig,
     tracingConfig,
     httpConfig,
+    ipHashConfig,
     resilienceConfig,
     servicesConfig,
     oryConfig,

@@ -4,14 +4,14 @@ import { DatabaseService } from '@app/database/database.service';
 import { KratosService } from '@common/auth/kratos.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 
 import { SessionIndexService } from '@app/features/session/session-index.service';
 
 import { OperatorErasureService } from './operator-erasure.service';
 
 const NOW = new Date('2026-09-22T10:00:00Z');
-const HASH = hashEmail('ada@acme.io');
+const HASH = hashEmail('ada@acme.io', 't1', 'a'.repeat(64));
 const member = (overrides: Record<string, unknown> = {}) => ({
     id: '01J0000000000000000000000A',
     tenantId: 't1',
@@ -46,7 +46,9 @@ describe('OperatorErasureService — identity step of a data-subject erasure', (
         kratos = mock<KratosService>();
         txEvents = mock<TransactionEventEmitterService>();
         sessions = mock<SessionIndexService>();
-        service = new OperatorErasureService(prisma as never, kratos, txEvents, sessions, mock<AppLoggerService>());
+        service = new OperatorErasureService(prisma as never, kratos, txEvents, sessions, mock<AppLoggerService>(), {
+            getOrThrow: () => 'a'.repeat(64)
+        } as never);
     });
 
     it('anonymises the operator in place, deletes their identity and invitations, and returns a completed receipt', async () => {
@@ -61,6 +63,14 @@ describe('OperatorErasureService — identity step of a data-subject erasure', (
         expect(tx.invitation!.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ email: { equals: 'Ada@acme.io', mode: 'insensitive' } }] } });
         expect(receipt).toMatchObject({ dsrId: 'dsr_1', service: 'tenant-service', status: 'completed', erasedUserIds: [member().id] });
         expect(receipt.retained.length).toBeGreaterThan(0);
+    });
+
+    it('erases the records of the same address in other tenants, whose hashes differ', async () => {
+        await service.erase({ dsrId: 'dsr_1', subjectEmailHash: HASH }, NOW);
+
+        expect(prisma.user.findMany).toHaveBeenLastCalledWith(
+            expect.objectContaining({ where: { OR: [{ email: { equals: 'Ada@acme.io', mode: 'insensitive' } }] } })
+        );
     });
 
     it('ends the erased member’s sessions, so their tokens are refused on the next request (US1.2.4)', async () => {

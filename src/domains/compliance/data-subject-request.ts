@@ -40,7 +40,7 @@ const DAY_MS = 86_400_000;
  * stored, published and sent to the other services as it is.
  */
 export interface SubjectKeys {
-    /** Both forms the platform stores: SHA-256 of the lower-cased address, and its keyed HMAC (Event Model §4.2). */
+    /** The form every service stores: HMAC-SHA-256 of the lower-cased address under the tenant's key (Architecture §8). */
     email_hashes?: string[];
     external_ids?: string[];
     participant_ids?: string[];
