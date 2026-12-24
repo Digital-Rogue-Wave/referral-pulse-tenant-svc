@@ -245,7 +245,8 @@ export class NangoConnections {
         await this.nango.proxy(ref, 'POST', `/api/v2/coupons/${id}/delete`);
     }
 
-    private async orUnavailable<T>(call: () => Promise<T>): Promise<T> {
+    /** A failed call as the 503 the caller answers. */
+    async orUnavailable<T>(call: () => Promise<T>): Promise<T> {
         try {
             return await call();
         } catch (error) {

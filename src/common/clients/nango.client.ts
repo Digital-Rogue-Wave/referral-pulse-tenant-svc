@@ -112,7 +112,7 @@ export class NangoClient {
     }
 
     /** Calls the provider's own API, `path` being the provider's; its status and body come back unchanged. */
-    async proxy<T>(ref: NangoConnectionRef, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+    async proxy<T>(ref: NangoConnectionRef, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
         const url = `${this.baseUrl()}/proxy${path}`;
         const options = this.options({
             'Provider-Config-Key': ref.providerConfigKey,
@@ -124,6 +124,8 @@ export class NangoClient {
                 return (await this.http.get<T>(url, options)).data;
             case 'POST':
                 return (await this.http.post<T>(url, body, options)).data;
+            case 'PUT':
+                return (await this.http.put<T>(url, body, options)).data;
             case 'PATCH':
                 return (await this.http.patch<T>(url, body, options)).data;
             case 'DELETE':

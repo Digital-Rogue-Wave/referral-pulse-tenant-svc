@@ -131,6 +131,7 @@ export interface ConnectionProps {
     previousSigningSecretEncrypted?: string | null;
     previousSecretValidUntil?: Date | null;
     config: unknown;
+    sources?: unknown;
     lastVerifiedAt?: Date | null;
     lastSyncAt?: Date | null;
     createdBy?: string | null;
@@ -138,6 +139,23 @@ export interface ConnectionProps {
     updatedAt: Date;
     revokedAt?: Date | null;
 }
+
+/** What is kept of one form or list a campaign names on a survey or email-platform connection (v5.7 API §3.16). */
+export interface ConnectionSource {
+    /** The webhook this service created at the provider; null where the Owner creates it. */
+    webhookId: string | null;
+    signingSecretEncrypted: string | null;
+    /** ISO time of the first signed response Event Ingestion received from the form. */
+    firstReceivedAt: string | null;
+}
+
+/** By the provider's own id of the form or list. */
+export type ConnectionSources = Record<string, ConnectionSource>;
+
+export const sourcesOf = (row: { sources?: unknown }): ConnectionSources => (row.sources ?? {}) as ConnectionSources;
+
+/** It becomes part of the provider's URL and a key of `sources`. */
+export const isSourceId = (value: string): boolean => /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
 /** The outbound credentials of a connection, opened; never the inbound signing secret. */
 export interface OutboundCredentials {
@@ -400,6 +418,9 @@ export class InternalConnectionDto {
     @ApiProperty({ nullable: true })
     previousSecretValidUntil!: Date | null;
 
+    @ApiProperty({ type: [String], description: 'The secrets of the webhooks created on single forms or lists; any of them may sign' })
+    sourceSigningSecrets!: string[];
+
     @ApiProperty({ type: 'object', additionalProperties: true })
     config!: Record<string, unknown>;
 }
@@ -439,6 +460,41 @@ export class ConnectionVerifiedDto {
     @IsString()
     @Length(1, 255)
     nangoConnectionId?: string;
+
+    @ApiPropertyOptional({ maxLength: 255, description: 'Survey tools: the form whose first signed response was just received' })
+    @IsOptional()
+    @IsString()
+    @Length(1, 255)
+    sourceId?: string;
+}
+
+/** `PUT /internal/connections/{id}/sources/{sourceId}`. */
+export class PrepareConnectionSourceDto {
+    @ApiProperty({ description: "The campaign's tenant: a connection of another one is answered 404" })
+    @IsString()
+    @Length(26, 26)
+    tenantId!: string;
+}
+
+/** The form or list a campaign names, as its go-live checks and its survey link need it (v5.7 API §3.2, §4.7). */
+export class InternalConnectionSourceDto {
+    @ApiProperty()
+    connectionId!: string;
+
+    @ApiProperty()
+    sourceId!: string;
+
+    @ApiProperty({ description: 'False when the provider has no such form or list, or the form has no public address' })
+    available!: boolean;
+
+    @ApiProperty({ type: String, nullable: true, description: "Survey tools: the form's address, ending where the signed reference is appended" })
+    surveyLink!: string | null;
+
+    @ApiProperty({ type: Boolean, nullable: true, description: 'Mailchimp only; null where the platform does not tell' })
+    doubleOptIn!: boolean | null;
+
+    @ApiProperty({ type: String, format: 'date-time', nullable: true })
+    firstReceivedAt!: string | null;
 }
 
 /** What a service reports when an outbound job on a connection failed (US1.5.2 AC3). */
@@ -507,6 +563,10 @@ export function toConnectionResponse(entity: ConnectionProps): ConnectionRespons
 
 /** API §6.5 — the path Event Ingestion hosts, not this service. */
 export const receiverPath = (provider: string, connectionId: string): string => `/inbound/${provider}/${connectionId}`;
+
+/** Absolute when the public base URL is configured (US1.5.1 F4). */
+export const receiverUrl = (publicBaseUrl: string | null | undefined, provider: string, connectionId: string): string =>
+    `${(publicBaseUrl ?? '').replace(/\/+$/, '')}${receiverPath(provider, connectionId)}`;
 
 // ============================================================
 // Domain Events (v5.2 Event Model §5.11: connection.created · verified · rotated · revoked; credentials never travel)
