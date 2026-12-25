@@ -45,6 +45,8 @@ export enum ServiceCapability {
      * so Event Ingestion never holds an outbound credential (US1.5.4 AC1).
      */
     CONNECTION_CREDENTIAL_READ = 'connection_credential.read',
+    /** Campaign-service having the webhook created on the form or list a campaign names (v5.7 API §3.16). */
+    CONNECTION_SOURCE_WRITE = 'connection_source.write',
     /**
      * The email-tracking token key. Notification-service signs `/t/o` and `/t/c` tokens with it and
      * Event Ingestion verifies them, so both hold this capability — separate from

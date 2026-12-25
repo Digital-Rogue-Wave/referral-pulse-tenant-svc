@@ -310,6 +310,8 @@ export type ErrorCode =
     | 'foreign_key_violation'
     | 'optimistic_lock_error'
     | 'connection_exists'
+    | 'connection_not_authorised'
+    | 'connection_source_busy'
     | 'user_already_member'
     | 'owner_email_in_use'
     | 'widget_secret_rotation_in_progress'

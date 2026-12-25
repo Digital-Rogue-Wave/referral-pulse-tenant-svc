@@ -409,6 +409,8 @@ secretVars:
   CH_PASSWORD: "sa"
   REDIS_USERNAME: "appuser"
   REDIS_PASSWORD: "super-secret"
+  # HMAC key of the stored IP hashes: 64 hex characters, the same value as event-svc. Required at boot.
+  IP_HASH_KEY: ''
   TP_API_KEY: ""
   AWS_ACCESS_KEY_ID: ""         # leave empty if using IRSA
   AWS_SECRET_ACCESS_KEY: ""     # leave empty if using IRSA

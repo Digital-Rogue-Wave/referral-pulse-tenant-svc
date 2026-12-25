@@ -6,6 +6,7 @@ import { PERMISSIONS_KEY, PLATFORM_ADMIN_KEY, SERVICE_CAPABILITIES_KEY } from '@
 import { ConnectionProvider } from '@domains/connection';
 
 import { ConnectionService } from './connection.service';
+import { ConnectionSourceService } from './connection-source.service';
 import { InternalConnectionController } from './internal-connection.controller';
 
 const CONNECTION_ID = '01HQZX000000000000000CON';
@@ -19,6 +20,7 @@ const resolved = {
     signingSecret: 'whsec_live_abcdefghijklmnop',
     previousSigningSecret: null,
     previousSecretValidUntil: null,
+    sourceSigningSecrets: [],
     config: {}
 };
 
@@ -31,10 +33,38 @@ describe('Resolving a connection for the inbound receiver', () => {
     const findForReceiver = jest.fn();
     const credentialFor = jest.fn();
     const markVerifiedByCallback = jest.fn();
-    const controller = new InternalConnectionController({ findForReceiver, credentialFor, markVerifiedByCallback } as unknown as ConnectionService);
+    const prepare = jest.fn();
+    const markReceived = jest.fn();
+    const controller = new InternalConnectionController(
+        { findForReceiver, credentialFor, markVerifiedByCallback } as unknown as ConnectionService,
+        { prepare, markReceived } as unknown as ConnectionSourceService
+    );
     const caller = { clientId: 'payout-worker', userId: 'payout-worker' } as never;
 
     beforeEach(() => jest.resetAllMocks());
+
+    describe('given the form or list a campaign names (v5.7 API §3.16)', () => {
+        it('then only a service holding connection_source.write prepares it, for the tenant it names', async () => {
+            prepare.mockResolvedValueOnce({ available: true }).mockResolvedValueOnce(null);
+
+            await expect(controller.prepareSource(CONNECTION_ID, 'aBc123', { tenantId: 't1' }, caller)).resolves.toEqual({ available: true });
+            expect(prepare).toHaveBeenCalledWith(CONNECTION_ID, 'aBc123', 't1', 'payout-worker');
+            await expect(controller.prepareSource(CONNECTION_ID, 'aBc123', { tenantId: 't2' }, caller)).rejects.toBeInstanceOf(NotFoundException);
+            expect(new Reflector().get(SERVICE_CAPABILITIES_KEY, InternalConnectionController.prototype.prepareSource)).toEqual([
+                ServiceCapability.CONNECTION_SOURCE_WRITE
+            ]);
+        });
+
+        it("then a report that names the form records its first response, a connection's plain report does not", async () => {
+            markVerifiedByCallback.mockResolvedValue({ connectionId: CONNECTION_ID, status: 'active' });
+
+            await controller.verified(CONNECTION_ID, {}, caller);
+            expect(markReceived).not.toHaveBeenCalled();
+
+            await controller.verified(CONNECTION_ID, { sourceId: 'aBc123' }, caller);
+            expect(markReceived).toHaveBeenCalledWith(CONNECTION_ID, 'aBc123');
+        });
+    });
 
     describe('given a live connection', () => {
         it('then the secret and the tenant it belongs to come back', async () => {

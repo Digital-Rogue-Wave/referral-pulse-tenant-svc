@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
 import { KratosService } from '@common/auth/kratos.service';
@@ -33,16 +35,14 @@ export class OperatorErasureService {
         private readonly kratos: KratosService,
         private readonly txEventEmitter: TransactionEventEmitterService,
         private readonly sessions: SessionIndexService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(OperatorErasureService.name);
     }
 
     async erase(dto: OperatorErasureDto, now = new Date()): Promise<ErasureReceiptResponse> {
-        const members: Member[] = await this.prisma.user.findMany({
-            where: dto.userId ? { id: dto.userId } : { emailHash: dto.subjectEmailHash },
-            select: { id: true, tenantId: true, role: true, email: true, kratosIdentityId: true, deletedAt: true }
-        });
+        const members = await this.recordsOf(dto);
         if (members.length === 0) {
             return this.receipt(dto, 'not_found', [], now);
         }
@@ -54,9 +54,10 @@ export class OperatorErasureService {
         for (const identity of new Set(live.flatMap((member) => (member.kratosIdentityId ? [member.kratosIdentityId] : [])))) {
             await this.kratos.deleteIdentity(identity);
         }
+        const emailHashKey = this.config.getOrThrow('compliance.emailHashKey', { infer: true });
         await this.prisma.$transaction(async (tx) => {
             for (const member of live) {
-                await tx.user.update({ where: { id: member.id }, data: erasedMemberData(member.id, member.deletedAt ?? now) });
+                await tx.user.update({ where: { id: member.id }, data: erasedMemberData(member, member.deletedAt ?? now, emailHashKey) });
                 await tx.userRole.deleteMany({ where: { userId: member.id } });
                 await tx.userNotificationPreference.deleteMany({ where: { userId: member.id } });
                 if (!member.deletedAt) {
@@ -83,6 +84,22 @@ export class OperatorErasureService {
             members.map((member) => member.id),
             now
         );
+    }
+
+    /** A hash is one tenant's (Architecture §8): the address found through it leads to the subject's records elsewhere. */
+    private async recordsOf(dto: OperatorErasureDto): Promise<Member[]> {
+        const select = { id: true, tenantId: true, role: true, email: true, kratosIdentityId: true, deletedAt: true };
+        if (dto.userId) {
+            return this.prisma.user.findMany({ where: { id: dto.userId }, select });
+        }
+        const named = await this.prisma.user.findMany({ where: { emailHash: dto.subjectEmailHash }, select: { email: true } });
+        if (named.length === 0) {
+            return [];
+        }
+        return this.prisma.user.findMany({
+            where: { OR: named.map(({ email }) => ({ email: { equals: email, mode: 'insensitive' as const } })) },
+            select
+        });
     }
 
     private async ownsOpenTenant(members: Member[]): Promise<boolean> {

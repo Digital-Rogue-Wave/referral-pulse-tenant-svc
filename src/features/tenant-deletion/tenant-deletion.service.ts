@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 import { Prisma } from '@prisma-gen/generated/client';
 
 import { PrivilegedDatabaseService } from '@app/database/privileged-database.service';
@@ -36,7 +38,8 @@ export class TenantDeletionService {
         private readonly billing: BillingService,
         private readonly kratos: KratosService,
         private readonly txEventEmitter: TransactionEventEmitterService,
-        private readonly logger: AppLoggerService
+        private readonly logger: AppLoggerService,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(TenantDeletionService.name);
     }
@@ -76,10 +79,11 @@ export class TenantDeletionService {
             }
         }
 
+        const emailHashKey = this.config.getOrThrow('compliance.emailHashKey', { infer: true });
         await this.prisma.$transaction(async (tx) => {
             await tx.apiKey.updateMany({ where: { tenantId, revokedAt: null }, data: { revokedAt: now, deletedAt: now } });
             for (const member of members.filter((m) => !isErasedMember(m))) {
-                await tx.user.update({ where: { id: member.id }, data: erasedMemberData(member.id, now) });
+                await tx.user.update({ where: { id: member.id }, data: erasedMemberData({ id: member.id, tenantId }, now, emailHashKey) });
             }
             await tx.userRole.deleteMany({ where: { tenantId } });
             await tx.invitation.deleteMany({ where: { tenantId } });

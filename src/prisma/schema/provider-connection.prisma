@@ -33,6 +33,10 @@ model ProviderConnection {
   /// `nangoConnectionId`, the connection's id in Nango, written by this service only.
   config Json @default("{}")
 
+  /// v5.7 API §3.16, survey tools and email platforms: per form or list a campaign names, the webhook this service created
+  /// on it, that webhook's own secret (sealed) and when its first response arrived. Never returned to a tenant.
+  sources Json @default("{}")
+
   lastVerifiedAt DateTime? @map("last_verified_at") @db.Timestamptz
   lastSyncAt     DateTime? @map("last_sync_at") @db.Timestamptz
 

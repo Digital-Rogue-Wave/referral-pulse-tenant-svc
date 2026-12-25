@@ -1,5 +1,3 @@
-import { createHmac } from 'node:crypto';
-
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma-gen/generated/client';
@@ -7,7 +5,7 @@ import type { Prisma } from '@prisma-gen/generated/client';
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
 import { BaseException } from '@common/exceptions/base.exceptions';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { cursorPage, type CursorPage, type ListQueryDto } from '@common/http-contract/cursor-page';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { TenantAwareService } from '@common/tenant-aware/tenant-aware.service';
@@ -118,16 +116,20 @@ export class DataSubjectRequestService {
 
     private keysOf(subject: DataSubjectDto): SubjectKeys {
         return {
-            ...(subject.email ? { email_hashes: [hashEmail(subject.email), this.keyedHash(subject.email)] } : {}),
+            ...(subject.email
+                ? {
+                      email_hashes: [
+                          hashEmail(
+                              subject.email,
+                              this.tenantAware.getRequiredTenantId(),
+                              this.configService.getOrThrow('compliance.emailHashKey', { infer: true })
+                          )
+                      ]
+                  }
+                : {}),
             ...(subject.externalId ? { external_ids: [subject.externalId] } : {}),
             ...(subject.participantId ? { participant_ids: [subject.participantId] } : {})
         };
-    }
-
-    /** The form invitations, claims and consent signals carry (Event Model §4.2). */
-    private keyedHash(email: string): string {
-        const key = Buffer.from(this.configService.getOrThrow('compliance.emailHashKey', { infer: true }), 'hex');
-        return createHmac('sha256', key).update(email.trim().toLowerCase()).digest('hex');
     }
 }
 

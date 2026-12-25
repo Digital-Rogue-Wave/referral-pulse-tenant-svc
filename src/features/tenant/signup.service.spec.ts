@@ -33,7 +33,9 @@ describe('SignupService', () => {
         kratos.registerWithPassword.mockResolvedValue({ outcome: 'created', identityId: 'kratos-1' });
         kratos.deleteIdentity.mockResolvedValue();
         tenants.create.mockResolvedValue({ id: 't1' } as never);
-        service = new SignupService(prisma as unknown as PrivilegedDatabaseService, kratos, tenants, redis, events, mock<AppLoggerService>());
+        service = new SignupService(prisma as unknown as PrivilegedDatabaseService, kratos, tenants, redis, events, mock<AppLoggerService>(), {
+            getOrThrow: () => 'a'.repeat(64)
+        } as never);
     });
 
     it('registers the address in Kratos, then creates the tenant with its website and its Owner', async () => {

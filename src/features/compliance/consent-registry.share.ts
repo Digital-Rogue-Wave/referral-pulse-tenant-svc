@@ -12,16 +12,26 @@ export class ConsentRegistryShare {
 
     async answer(question: DataSubjectQuestion): Promise<DataSubjectAnswer> {
         const where = { tenantId: question.tenantId, OR: matchers(question.subjectKeys) };
+        const recordsOf = { tenantId: question.tenantId, OR: recordMatchers(question.subjectKeys) };
         if (question.type === (DataSubjectRequestType.ERASURE as string)) {
-            const { count } = await this.prisma.consent.deleteMany({ where });
-            return receipt(count, 'delete');
+            return this.prisma.$transaction(async (tx) => {
+                const consents = await tx.consent.deleteMany({ where });
+                const records = await tx.consentRecord.deleteMany({ where: recordsOf });
+                return receipt(consents.count + records.count, 'delete');
+            });
         }
         const consents = await this.prisma.consent.findMany({
             where,
             select: { trackingConsent: true, marketingConsent: true, consentSource: true, recordedAt: true, withdrawnAt: true },
             orderBy: { recordedAt: 'asc' }
         });
-        return { ...receipt(consents.length, null), data: consents.length > 0 ? { consents } : null };
+        const consentRecords = await this.prisma.consentRecord.findMany({
+            where: recordsOf,
+            select: { purpose: true, state: true, source: true, noticeVersion: true, recordedAt: true },
+            orderBy: { recordedAt: 'asc' }
+        });
+        const found = consents.length + consentRecords.length;
+        return { ...receipt(found, null), data: found > 0 ? { consents, consentRecords } : null };
     }
 }
 
@@ -37,4 +47,11 @@ const matchers = (keys: SubjectKeys) => [
     { subjectEmailHash: { in: keys.email_hashes ?? [] } },
     { subjectExternalId: { in: keys.external_ids ?? [] } },
     { subjectId: { in: [...(keys.participant_ids ?? []), ...(keys.invitee_ids ?? [])] } }
+];
+
+const recordMatchers = (keys: SubjectKeys) => [
+    { subjectKeyType: 'email_hash', subjectKey: { in: keys.email_hashes ?? [] } },
+    { subjectKeyType: 'external_id', subjectKey: { in: keys.external_ids ?? [] } },
+    { subjectKeyType: 'participant_id', subjectKey: { in: keys.participant_ids ?? [] } },
+    { subjectKeyType: 'invitee_id', subjectKey: { in: keys.invitee_ids ?? [] } }
 ];

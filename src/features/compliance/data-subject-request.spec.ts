@@ -1,5 +1,3 @@
-import { createHmac } from 'node:crypto';
-
 import { ConfigService } from '@nestjs/config';
 
 import { mock, MockProxy } from 'jest-mock-extended';
@@ -7,7 +5,7 @@ import { mock, MockProxy } from 'jest-mock-extended';
 import { DatabaseService } from '@app/database/database.service';
 import { ServiceTokenProvider } from '@common/clients/service-token.provider';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { HttpClientService } from '@common/http/http-client.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { S3Service } from '@common/storage/s3.service';
@@ -108,12 +106,11 @@ describe('DataSubjectRequestService — API §3.15', () => {
     });
     afterEach(() => jest.useRealTimers());
 
-    it('given an email, stores both of its hashes and never the address, starts the workflow and publishes the request', async () => {
+    it("given an email, stores its hash under the tenant's key and never the address, starts the workflow and publishes the request", async () => {
         const response = await service.create({ type: DataSubjectRequestType.ERASURE, subject: { email: EMAIL }, reference: 'ticket-4471' }, 'u1');
 
         const stored = create.mock.calls[0]![0].data;
-        const keyed = createHmac('sha256', Buffer.from(KEY, 'hex')).update('ada@acme.io').digest('hex');
-        expect(stored.subjectKeys).toEqual({ email_hashes: [hashEmail(EMAIL), keyed] });
+        expect(stored.subjectKeys).toEqual({ email_hashes: [hashEmail(EMAIL, TENANT, KEY)] });
         expect(JSON.stringify(stored).toLowerCase()).not.toContain('ada@acme.io');
         expect(starter.start).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', tenantId: TENANT }));
         expect(txEvents.emitAfterCommit).toHaveBeenCalledWith(DATA_SUBJECT_REQUESTED, expect.objectContaining({ tenantId: TENANT, userId: 'u1' }));
@@ -346,20 +343,34 @@ describe('ConsentRegistryShare', () => {
 
     it('deletes the person’s consent rows on erasure', async () => {
         const deleteMany = jest.fn().mockResolvedValue({ count: 2 });
-        const share = new ConsentRegistryShare({ consent: { deleteMany } } as never);
+        const deleteRecords = jest.fn().mockResolvedValue({ count: 1 });
+        const tx = { consent: { deleteMany }, consentRecord: { deleteMany: deleteRecords } };
+        const share = new ConsentRegistryShare({ $transaction: (work: (client: unknown) => unknown) => work(tx) } as never);
 
         await expect(share.answer({ ...REF, type: 'erasure', subjectKeys: keys })).resolves.toMatchObject({
-            receipts: [{ status: 'completed', technique: 'delete', records_affected: 2 }]
+            receipts: [{ status: 'completed', technique: 'delete', records_affected: 3 }]
         });
         expect(deleteMany).toHaveBeenCalledWith({ where });
+        expect(deleteRecords).toHaveBeenCalledWith({
+            where: {
+                tenantId: TENANT,
+                OR: [
+                    { subjectKeyType: 'email_hash', subjectKey: { in: ['h1'] } },
+                    { subjectKeyType: 'external_id', subjectKey: { in: [] } },
+                    { subjectKeyType: 'participant_id', subjectKey: { in: ['p1'] } },
+                    { subjectKeyType: 'invitee_id', subjectKey: { in: ['i1'] } }
+                ]
+            }
+        });
     });
 
     it('returns them on access', async () => {
         const findMany = jest.fn().mockResolvedValue([{ trackingConsent: 'granted' }]);
-        const share = new ConsentRegistryShare({ consent: { findMany } } as never);
+        const findRecords = jest.fn().mockResolvedValue([{ purpose: 'program_terms' }]);
+        const share = new ConsentRegistryShare({ consent: { findMany }, consentRecord: { findMany: findRecords } } as never);
 
         await expect(share.answer({ ...REF, type: 'access', subjectKeys: keys })).resolves.toMatchObject({
-            data: { consents: [{ trackingConsent: 'granted' }] }
+            data: { consents: [{ trackingConsent: 'granted' }], consentRecords: [{ purpose: 'program_terms' }] }
         });
     });
 });

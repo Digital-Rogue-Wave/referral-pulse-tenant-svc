@@ -44,11 +44,12 @@ import {
     OutboundCredentials,
     PREVIOUS_SIGNING_SECRET_GRACE_MS,
     PURPOSE_OF,
-    receiverPath,
+    receiverUrl,
     receivesCallbacks,
     REVOKED_CONNECTION_MARKER_TTL_SECONDS,
     revokedConnectionMarkerKey,
     RotateConnectionDto,
+    sourcesOf,
     toConnectionResponse,
     toConnectionSummary
 } from '@domains/connection';
@@ -57,6 +58,7 @@ import { invalidCredentials } from './connection-check';
 import { AcceptedCredentials, acceptCredentials } from './connection-credentials';
 import { ConnectionTester } from './connection-tester';
 import { isAuthorisedByLink, isHeldByNango, NangoConnections } from './nango-connections';
+import { ProviderWebhooks } from './provider-webhooks';
 import { ProviderSecretCipher } from './provider-secret.cipher';
 
 const LIVE = { not: ConnectionStatus.REVOKED } as const;
@@ -85,7 +87,8 @@ export class ConnectionService {
         private readonly authorization: AuthorizationService,
         private readonly logger: AppLoggerService,
         private readonly redis: RedisService,
-        private readonly configService: ConfigService<AllConfigType>
+        private readonly configService: ConfigService<AllConfigType>,
+        private readonly webhooks: ProviderWebhooks
     ) {
         this.logger.setContext(ConnectionService.name);
     }
@@ -297,6 +300,10 @@ export class ConnectionService {
             );
         });
         await this.markRevoked(id);
+        const ref = this.nango.refOf(existing.provider, configOf(existing));
+        if (ref) {
+            await this.webhooks.removeAll(existing.provider, ref, sourcesOf(existing));
+        }
         await this.forgetInNango(existing.provider, configOf(existing));
         this.logger.log('Connection revoked', { connectionId: id, provider: existing.provider });
     }
@@ -324,6 +331,9 @@ export class ConnectionService {
             signingSecret: row.signingSecretEncrypted ? this.cipher.decrypt(row.signingSecretEncrypted) : null,
             previousSigningSecret: previousValid ? this.cipher.decrypt(row.previousSigningSecretEncrypted!) : null,
             previousSecretValidUntil: previousValid ? row.previousSecretValidUntil! : null,
+            sourceSigningSecrets: Object.values(sourcesOf(row)).flatMap(({ signingSecretEncrypted }) =>
+                signingSecretEncrypted ? [this.cipher.decrypt(signingSecretEncrypted)] : []
+            ),
             config: configOf(row)
         };
     }
@@ -508,10 +518,8 @@ export class ConnectionService {
         };
     }
 
-    /** US1.5.1 F4: absolute when the public base URL is configured, so it can be pasted as is. */
     private inboundUrlOf(provider: string, id: string): string {
-        const base = this.configService.get('connectionConfig.inboundPublicBaseUrl', { infer: true }) ?? '';
-        return `${base.replace(/\/+$/, '')}${receiverPath(provider, id)}`;
+        return receiverUrl(this.configService.get('connectionConfig.inboundPublicBaseUrl', { infer: true }), provider, id);
     }
 
     /**

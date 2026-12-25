@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import type { IAuthenticatedUser } from '@app/types';
@@ -11,17 +11,21 @@ import {
     ConnectionVerifiedDto,
     InternalConnectionCredentialDto,
     InternalConnectionDto,
+    InternalConnectionSourceDto,
     InternalConnectionVerifiedDto,
+    PrepareConnectionSourceDto,
     isConnectionProvider
 } from '@domains/connection';
 
 import { ConnectionService } from './connection.service';
+import { ConnectionSourceService } from './connection-source.service';
 
 /**
  * The service-token-only connection routes, each under its own capability so no caller gets more than it needs:
  * - Event Ingestion reads the inbound signing secret to verify callbacks (`provider_connection.read`) and reports the
  *   first verified one (`connection_status.write`);
  * - a service whose outbound job on a connection failed reports it (`connection_status.write`, US1.5.2 AC3);
+ * - campaign-service has a provider's webhook created on the form or list a campaign names (`connection_source.write`);
  * - reward- and notification-service read an outbound credential for one call (`connection_credential.read`, audited).
  *
  * `:connectionId/credential` is declared before `:provider/:connectionId`, which would otherwise take it.
@@ -30,7 +34,10 @@ import { ConnectionService } from './connection.service';
 @ApiBearerAuth()
 @Controller({ path: 'internal/connections', version: '1' })
 export class InternalConnectionController {
-    constructor(private readonly connections: ConnectionService) {}
+    constructor(
+        private readonly connections: ConnectionService,
+        private readonly sources: ConnectionSourceService
+    ) {}
 
     @ApiOperation({ summary: 'The outbound credential of a connection, for one provider call (audited)' })
     @ApiOkResponse({ type: InternalConnectionCredentialDto })
@@ -55,7 +62,24 @@ export class InternalConnectionController {
         @CurrentUser() caller: IAuthenticatedUser
     ): Promise<InternalConnectionVerifiedDto> {
         // Express leaves the body undefined when the caller sends none, as every non-CRM report does.
-        return found(await this.connections.markVerifiedByCallback(connectionId, clientOf(caller), report?.nangoConnectionId), connectionId);
+        const verified = await this.connections.markVerifiedByCallback(connectionId, clientOf(caller), report?.nangoConnectionId);
+        if (verified && report?.sourceId) {
+            await this.sources.markReceived(connectionId, report.sourceId);
+        }
+        return found(verified, connectionId);
+    }
+
+    @ApiOperation({ summary: "Make sure the provider's webhook is on the form or list a campaign names, and describe it (idempotent)" })
+    @ApiOkResponse({ type: InternalConnectionSourceDto })
+    @AllowServices(ServiceCapability.CONNECTION_SOURCE_WRITE)
+    @Put(':connectionId/sources/:sourceId')
+    async prepareSource(
+        @Param('connectionId') connectionId: string,
+        @Param('sourceId') sourceId: string,
+        @Body() { tenantId }: PrepareConnectionSourceDto,
+        @CurrentUser() caller: IAuthenticatedUser
+    ): Promise<InternalConnectionSourceDto> {
+        return found(await this.sources.prepare(connectionId, sourceId, tenantId, clientOf(caller)), connectionId);
     }
 
     @ApiOperation({ summary: 'Report a failed outbound job on a connection; emits connection.sync_failed' })

@@ -1,4 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AllConfigType } from '@app/config/config.type';
 import { OnEvent } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma-gen/generated/client';
 
@@ -6,7 +8,7 @@ import { AppLoggerService } from '@common/logging/app-logger.service';
 import { MetricsService } from '@common/monitoring/metrics.service';
 import { TenantContextService } from '@common/tenant-aware/tenant-context.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
-import { sha256Hex } from '@common/helper/hashing';
+import { hashIp } from '@common/helper/keyed-hash';
 import { DatabaseService } from '@app/database/database.service';
 import { EventOutboxWriter } from '@common/events/outbox/event-outbox.writer';
 import { AUDIT_LOGGED, AuditLoggedEvent } from '@domains/audit-log';
@@ -42,7 +44,8 @@ export class AuditLogWriter implements OnModuleInit {
         private readonly context: TenantContextService,
         private readonly logger: AppLoggerService,
         private readonly metrics: MetricsService,
-        private readonly outbox: EventOutboxWriter
+        private readonly outbox: EventOutboxWriter,
+        private readonly config: ConfigService<AllConfigType>
     ) {
         this.logger.setContext(AuditLogWriter.name);
     }
@@ -106,7 +109,6 @@ export class AuditLogWriter implements OnModuleInit {
         if (!actor || !entry || !event.tenantId) {
             return null;
         }
-        const ip = this.context.getIp();
         return {
             id: event.eventId,
             tenantId: event.tenantId,
@@ -116,7 +118,7 @@ export class AuditLogWriter implements OnModuleInit {
             targetId: entry.targetId,
             reason: entry.reason,
             requestId: this.context.getRequestId() ?? null,
-            ipHash: ip ? sha256Hex(ip) : null,
+            ipHash: hashIp(this.context.getIp(), event.tenantId, this.config.getOrThrow('ipHash.key', { infer: true })),
             before: entry.before ?? undefined,
             after: entry.after ?? undefined,
             occurredAt: event.occurredAt ?? new Date()

@@ -2,7 +2,7 @@ import { mock, MockProxy } from 'jest-mock-extended';
 
 import { DatabaseService } from '@app/database/database.service';
 import { TransactionEventEmitterService } from '@common/events/transaction-event-emitter.service';
-import { hashEmail } from '@common/helper/hashing';
+import { hashEmail } from '@common/helper/keyed-hash';
 import { JsonService } from '@common/helper/json.service';
 import { AppLoggerService } from '@common/logging/app-logger.service';
 import { CONSENT_RECORDED } from '@domains/compliance';
@@ -14,7 +14,7 @@ import { ConsentService } from './consent.service';
 
 const TENANT = 't1';
 const EMAIL = 'ada@acme.io';
-const HASH = hashEmail(EMAIL);
+const HASH = hashEmail(EMAIL, TENANT, 'a'.repeat(64));
 const NOW = new Date('2026-10-21T10:00:00Z');
 
 const logger = () => mock<AppLoggerService>();
@@ -100,6 +100,7 @@ describe('ConsentConsumer — reading consent off the bus', () => {
     let referralArr: MockProxy<ReferralArrService>;
     let apiKeys: MockProxy<ApiKeyService>;
     let consumer: ConsentConsumer;
+    let records: { record: jest.Mock };
 
     beforeEach(() => {
         consent = mock<ConsentService>();
@@ -108,13 +109,16 @@ describe('ConsentConsumer — reading consent off the bus', () => {
         referralArr.record.mockResolvedValue('applied');
         apiKeys = mock<ApiKeyService>();
         apiKeys.recordScriptLoaded.mockResolvedValue(true);
+        records = { record: jest.fn().mockResolvedValue(true) };
         consumer = new ConsentConsumer(
             consent,
+            records as never,
             referralArr,
             apiKeys,
             { runWithContext: (_: unknown, work: () => Promise<unknown>) => work() } as never,
             new JsonService(),
-            logger()
+            logger(),
+            { getOrThrow: () => 'a'.repeat(64) } as never
         );
     });
 
@@ -138,6 +142,15 @@ describe('ConsentConsumer — reading consent off the bus', () => {
             consentSource: 'cmp_banner',
             recordedAt: NOW
         });
+    });
+
+    it("hands Ingestion's own consent.recorded to the registry of purposes (v5.7 R-PRT-02)", async () => {
+        const payload = { tenant_id: TENANT, purpose: 'program_terms', notice_version: 'de-2026-11' };
+
+        await deliver({ messageId: 'm1', eventType: 'consent.recorded', tenantId: TENANT, payload });
+
+        expect(records.record).toHaveBeenCalledWith(payload);
+        expect(consent.record).not.toHaveBeenCalled();
     });
 
     /** Ingestion publishes the canonical envelope and the flat keys it has always emitted (§2.6). */

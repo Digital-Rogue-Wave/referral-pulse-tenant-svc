@@ -35,6 +35,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     createdBy: 'user-1',
     createdAt: new Date('2026-11-19T10:00:00Z'),
     updatedAt: new Date('2026-11-19T10:00:00Z'),
+    sources: {},
     revokedAt: null,
     ...overrides
 });
@@ -64,6 +65,7 @@ const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: { code:
     };
     const userHas = jest.fn().mockResolvedValue(options.manages ?? true);
     const redisSet = jest.fn().mockResolvedValue('OK');
+    const removeAll = jest.fn().mockResolvedValue(undefined);
 
     const prisma = { providerConnection: delegate, $transaction: (fn: (tx: unknown) => unknown) => fn({ providerConnection: delegate }) };
     const service = new ConnectionService(
@@ -81,9 +83,10 @@ const harness = (options: { inboundPublicBaseUrl?: string; testFailure?: { code:
         { userHas } as never,
         { setContext: jest.fn(), log: jest.fn(), warn: jest.fn() } as never,
         { getClient: () => ({ set: redisSet }) } as never,
-        { get: () => options.inboundPublicBaseUrl } as never
+        { get: () => options.inboundPublicBaseUrl } as never,
+        { removeAll } as never
     );
-    return { service, delegate, scopedFindFirst, emitted, check, nango, userHas, redisSet };
+    return { service, delegate, scopedFindFirst, emitted, check, nango, userHas, redisSet, removeAll };
 };
 
 const expectBadRequest = async (promise: Promise<unknown>, param: string): Promise<void> => {
@@ -358,6 +361,36 @@ describe('Connections (v5.5 API §3.16)', () => {
             await expect(service.rotate(CONNECTION_ID, 'user-1', { credentials: { signingSecret: STRIPE_SECRET } })).rejects.toMatchObject({
                 status: HttpStatus.NOT_FOUND
             });
+        });
+    });
+
+    describe('given webhooks this service created on forms of the connection (v5.7 API §3.16)', () => {
+        const source = (secret: string) => ({ webhookId: 'refrev-1', signingSecretEncrypted: cipher.encrypt(secret), firstReceivedAt: null });
+        const typeform = () =>
+            row({
+                provider: 'typeform',
+                status: 'active',
+                config: { nangoConnectionId: 'nango-1' },
+                sources: { a: source('secret-a'), b: source('secret-b') }
+            });
+
+        it('then Event Ingestion receives the secret of each', async () => {
+            const { service, delegate } = harness();
+            delegate.findFirst.mockResolvedValue(typeform());
+
+            await expect(service.findForReceiver(ConnectionProvider.TYPEFORM, CONNECTION_ID)).resolves.toMatchObject({
+                sourceSigningSecrets: ['secret-a', 'secret-b']
+            });
+        });
+
+        it('then revoking deletes them at the provider while Nango still holds the authorisation', async () => {
+            const { service, scopedFindFirst, removeAll, nango } = harness();
+            scopedFindFirst.mockResolvedValue(typeform());
+
+            await service.revoke(CONNECTION_ID, 'user-1');
+
+            expect(Object.keys(removeAll.mock.calls[0][2])).toEqual(['a', 'b']);
+            expect(removeAll.mock.invocationCallOrder[0]).toBeLessThan(nango.remove.mock.invocationCallOrder[0]!);
         });
     });
 

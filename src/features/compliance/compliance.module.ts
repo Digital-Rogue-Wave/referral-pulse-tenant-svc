@@ -5,6 +5,7 @@ import { ApiKeyModule } from '@app/features/api-key/api-key.module';
 import { ServiceTokenProvider } from '@common/clients/service-token.provider';
 
 import { ConsentConsumer } from './consent.consumer';
+import { ConsentRecordService } from './consent-record.service';
 import { ConsentService } from './consent.service';
 import { ConsentRegistryShare } from './consent-registry.share';
 import { DataSubjectClient } from './data-subject.client';
@@ -22,6 +23,7 @@ import { DataSubjectRequestTemporalWorker } from './temporal/data-subject-reques
     controllers: [DataSubjectRequestController],
     providers: [
         ConsentService,
+        ConsentRecordService,
         ConsentConsumer,
         ServiceTokenProvider,
         DataSubjectRequestService,

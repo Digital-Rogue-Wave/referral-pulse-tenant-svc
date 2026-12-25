@@ -24,6 +24,7 @@ interface ProxiedCall {
     connectionId: string;
     method: string;
     path: string;
+    body: unknown;
 }
 
 const held = new Map<string, HeldConnection>();
@@ -79,7 +80,18 @@ const HUBSPOT_LISTS = {
     offset: 2
 };
 
-function answerOfProvider(path: string): object {
+const MAILCHIMP_WEBHOOK = { id: 'mc-hook-1', signing_secret: 'mailchimp-bdd-signing-secret' };
+
+function answerOfProvider(path: string, method: string): object {
+    if (path.startsWith('/forms/')) {
+        return { _links: { display: 'https://acme.typeform.com/to/aBc123' } };
+    }
+    if (/^\/3\.0\/lists\/[^/]+\/webhooks/.test(path)) {
+        return method === 'POST' ? MAILCHIMP_WEBHOOK : { webhooks: [] };
+    }
+    if (path.startsWith('/3.0/lists/')) {
+        return { double_optin: path.includes('confirmed') };
+    }
     if (path.startsWith('/crm/v3/lists/search')) {
         return HUBSPOT_LISTS;
     }
@@ -120,14 +132,14 @@ export function setupNango(): void {
         .query(true)
         .reply((uri) => [held.delete(idIn(uri)) ? 200 : 404, {}]);
 
-    for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
+    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
         nango
             .intercept(/^\/proxy\//, method)
             .query(true)
-            .reply(function (uri) {
+            .reply(function (uri, body) {
                 const path = uri.replace(/^\/proxy/, '');
-                proxied.push({ connectionId: String(this.req.headers['connection-id']), method, path });
-                return refusal ? [refusal, {}] : [200, answerOfProvider(path)];
+                proxied.push({ connectionId: String(this.req.headers['connection-id']), method, path, body });
+                return refusal ? [refusal, {}] : [200, answerOfProvider(path, method)];
             });
     }
 }

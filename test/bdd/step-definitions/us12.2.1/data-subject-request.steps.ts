@@ -71,7 +71,7 @@ Then('every service that holds personal data reads {string}', function (this: Bd
 Then('the stored request names the person only by hash', async function () {
     const row = await fixturesPrisma.dataSubjectRequest.findUniqueOrThrow({ where: { id: requestId } });
     const { email_hashes: hashes } = row.subjectKeys as { email_hashes: string[] };
-    assert.strictEqual(hashes.length, 2);
+    assert.strictEqual(hashes.length, 1);
     assert.ok(hashes.every((hash) => /^[0-9a-f]{64}$/.test(hash)));
     assert.ok(!JSON.stringify(row).includes(EMAIL));
 });
